@@ -1,0 +1,6 @@
+# Eidetic gitignore
+*.db-wal
+*.db-shm
+*.log
+*.tmp
+.DS_Store

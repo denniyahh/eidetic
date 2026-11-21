@@ -46,6 +46,36 @@ Verification: each finding below marked **verified** was checked by the orchestr
 - macOS `BaseDirs::config_dir()` ignoring XDG (agy S-02): speculation, no macOS target in this phase.
 - NaN/infinity rows unreachable through serde (pi S4): the rows exist for mutation coverage; no change.
 
+
+# Round 2 — adversarial, 1325b9c (2026-11-21)
+
+Lanes: agy gemini-4-neon-high exit 0, 53 citations; pi deepseek-flash exit 0, 23 citations; **codex DROPPED** (usage limit, retry after 2026-11-23) — this round ran on two lanes.
+
+## Critical
+
+- [ ] **R17 — Probabilities are never required to sum to 1.** 03-05-PLAN.md:160 checks each value in 0..=1 but not the sum, so {benign 0.9333, project_exception 0.73, policy_shift 0.73} with confidence 0.90 passes every check (margin 0.2033, derived 0.89995, agreement 0.00005) and publishes; the derived-confidence formula and RESEARCH F3 hold only on a normalised distribution. Fix direction: fail closed unless |sum − 1| ≤ a named tolerance; add this row. *agy F1; plan-text verified (no sum check in 03-05).*
+- [ ] **R18 — LocalDeleted ignores push Gate 2, so the deletion messages can be false.** `push_updates` applies template_has_logic to LocallyModified **and** LocalDeleted (`src/sync/mod.rs:1753-1761`), but 03-06-PLAN.md:131-132 passes template_has_logic only for LocallyModified and prints "under --force the deletion is published" (03-06-PLAN.md:27) — push then skips it and exits 1. Without --force the "published only with --force" advice contradicts `src/main.rs:854-857`. Fix direction: compute template_has_logic for LocalDeleted too; its own message; e2e rows with a logic template, with and without --force. *pi C1, agy F3; verified.*
+
+## Major
+
+- [ ] **R19 — Init's include.path step now hard-fails a valid multi-include repo.** `git config --local include.path ../.gitconfig` exits 5 when include.path already has several values (reproduced, git 2.56.1); 03-09 routes it through run_git_step → exit 2 after templates are written. Fix direction: skip when ../.gitconfig is already among the values (`--get-all`), else `--add`; row with two existing includes. *agy F2; reproduced.*
+- [ ] **R20 — 03-09's init fixture never reaches the git steps.** Init registers git config only when `<project>/.git` exists (`src/main.rs:490`); GitFixture is not a repository and project_with_local_templates returns a child dir, so the lock rows (03-09-PLAN.md:118) cannot fail and the controls prove nothing. Fix direction: `git init` at the project path in the fixture and assert the step ran. *pi C2; verified.*
+- [ ] **R21 — 03-06's classification runs unconditionally and first.** 03-06-PLAN.md:132 runs scan_project "whatever TYPESAFE_API_KEY says" and prints a TypeSafe skip line on any scan error, contradicting 03-06-PLAN.md:221 ("prints nothing new" without TypeSafe); it adds a second full scan per push; it makes the existing symlink refusal unreachable (scan_project refuses symlinks first, `src/sync/mod.rs:896,904`); and 03-06-PLAN.md:222's "missing template only by race" is false (`src/sync/mod.rs:786-787` gives LocallyModified with no ancestor and no template). Fix direction: classify only when the key is set; keep the symlink message reachable or retire it explicitly; add the missing-template row. *pi C3, agy F5; plan-text + code verified.*
+- [ ] **R22 — The signer parser still disagrees with OpenSSH 10.6p2.** agy probed: `namespaces="a"b"c"` passes the plan's rule but OpenSSH exits 252; `namespaces="a\"b"` and empty comma items (`cert-authority,,namespaces=…`, `,cert-authority`) are accepted by OpenSSH but rejected by the plan; principal fields `,` and `a"b"c` can never match. The probe treats exit 210 (no principal matched) the same as 252 (parse error), so a mismatched-principal row can mask a syntax disagreement. Fix direction: implement OpenSSH's option grammar (backslash-escaped quotes, empty items skipped, quote only at value boundaries) and require exit 252 for reject rows; add these rows to the fixture. *agy F4 (probed by reviewer, not re-run here).*
+
+## Minor
+
+- [ ] **R23** — 03-06 removes the last production caller of check_secrets/SanitizationResult; in this binary-only crate clippy -D warnings then fails on dead code in `src/sanitizer/mod.rs`, which is not in files_modified; and the doc at `src/sanitizer/mod.rs:206-209` goes stale. Decide removal vs #[cfg(test)] and list the file (agy F6, pi C4).
+- [ ] **R24** — More exit-0-on-failure paths under the operator's "add them" decision: init's scan_project failure (`src/main.rs:653-659`) and ancestor read error (`src/main.rs:597`); an unreadable or invalid `.ude.toml` silently ignored (`src/main.rs:738-740`); and a no-op remote push on read-only `.ude/` would print "Published to the remote, but the sync state could not be saved" (exit 2) when nothing was published (`src/sync/mod.rs:1996`). Plan them or record each deferral (agy F7).
+- [ ] **R25** — Mutation gaps: thresholds compared with SCORE_TOLERANCE survive `>=`→`>` mutants on every planned row; the push_updates digest enforcement site is outside 03-07's regex. Add exact-edge rows and the call site to the regex (agy F8).
+- [ ] **R26** — The probe for the agreement check treats any non-zero exit as reject; the plan tells the executor to "follow OpenSSH" on disagreement, so a future row with another principal records a phantom reject (pi S2). Fold into R22's exit-code rule.
+- [ ] **R27** — No SEC-05 row runs push against a remote cache checkout (different root_template_dir, EOL style for the 03-08 digest); add one remote row in 03-08 (pi S3, unverified).
+- [ ] **R28** — ROADMAP progress table still says `0/7` for Phase 3 while the plan list has 9 (`.planning/ROADMAP.md:224`); `state.planned-phase` did not update it (agy F7; verified). Correct through GSD tooling if a verb covers it.
+
+## Needs live evidence (not a plan defect yet)
+
+- **R29** — The agreement check assumes TypeSafe's confidence equals (3·p_max − 1)/2 within 0.01 (docs citation only; 03-05-PLAN.md:231 records no live call). If live answers do not satisfy it, every real benign verdict fails closed and agent rules can never publish with a key set, while all synthetic tests pass. The repo's own fixture (`src/semantic/mod.rs:255-266`, 0.92/0.08 with 0.89) sits right at the tolerance. One recorded live call would settle it (pi S1).
+
 ## Process notes
 
 - 2026-11-21: this round's replan (`/gsd-plan-phase 3 --reviews`) ran outside DevFlow by operator choice, because DevFlow's Plan stage has no `--reviews` route (denniyahh/devflow#250). Later stages are meant to run through DevFlow.

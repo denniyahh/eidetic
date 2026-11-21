@@ -167,12 +167,25 @@ Plans:
 **Plans**: 0/7 plans executed
 
 Plans:
+**Wave 1**
 - [ ] 03-01-PLAN.md — Strict OpenSSH allowed_signers parser in host doctor (CLI-01)
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 03-02-PLAN.md — Exit-code contract for doctor and sync status, optional tools as Info (CLI-04)
+
+**Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 03-03-PLAN.md — rev-parse repo detection and canonical include.path resolution, git failures as Fail (CLI-03)
+
+**Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 03-04-PLAN.md — Two-sided hook audit: disk exec bit and git index mode (CLI-02)
+
+**Wave 5** *(blocked on Wave 4 completion)*
 - [ ] 03-05-PLAN.md — TypeSafe confidence and margin gate that fails closed, bounded transport (SEC-05)
+
+**Wave 6** *(blocked on Wave 5 completion)*
 - [ ] 03-06-PLAN.md — TypeSafe never sends unscanned, local-only or overridden text; policy_shift and --force (SEC-05)
+
+**Wave 7** *(blocked on Wave 6 completion)*
 - [ ] 03-07-PLAN.md — Exit-contract table across all subcommands and phase gates (CLI-04)
 
 ### Phase 4: Templates, Archetypes & Manifest Decoupling

@@ -422,11 +422,11 @@ Covered inline in Patterns 1, 2, 3 and 5 (sources: probes and files cited there)
 | A3 | `println!` on a closed pipe panics (exit 101) | Pitfall 9 | an extra contract row may be unnecessary |
 | A4 | curl exit 28 is its timeout code | Pattern 5 | timeout row tests a generic failure instead; still fails closed |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Sync-status variant mapping (D-05).** Recommendation in Pattern 2; planner states it in the plan. No operator input needed unless they disagree with `Merged` (ready to pull) counting as drift.
-2. **Worktree include rule (F2).** Recommendation above is Claude's call under the delegation; if the operator prefers "worktree must have its own include", that needs `extensions.worktreeConfig`, which is init work (deferred).
-3. **allowed_signers location.** Doctor reads `$XDG_CONFIG/git/allowed_signers` (audit/mod.rs:97), not `gpg.ssh.allowedSignersFile`. Out of scope for CLI-01; log as a todo if wanted.
+1. **Sync-status variant mapping (D-05).** Recommendation in Pattern 2; planner states it in the plan. No operator input needed unless they disagree with `Merged` (ready to pull) counting as drift. **(RESOLVED)** Settled in 03-02-PLAN.md, `## Decisions and assumptions recorded here`, "Status mapping": `Merged` exits 1; `Overridden`, `MissingUpstream`, `Unmanaged` and `Absent` exit 0.
+2. **Worktree include rule (F2).** Recommendation above is Claude's call under the delegation; if the operator prefers "worktree must have its own include", that needs `extensions.worktreeConfig`, which is init work (deferred). **(RESOLVED)** Settled in 03-03-PLAN.md, `## Decisions and assumptions recorded here`, "Main-worktree rule": in a linked worktree an include resolving to the main checkout's `.gitconfig` passes.
+3. **allowed_signers location.** Doctor reads `$XDG_CONFIG/git/allowed_signers` (audit/mod.rs:97), not `gpg.ssh.allowedSignersFile`. Out of scope for CLI-01; log as a todo if wanted. **(RESOLVED)** Logged as a todo, outside phase 3: `.planning/todos/pending/2026-11-20-doctor-checks-a-fixed-allowed-signers-path-not-gpg-ssh-allow.md`.
 
 ## Environment Availability
 

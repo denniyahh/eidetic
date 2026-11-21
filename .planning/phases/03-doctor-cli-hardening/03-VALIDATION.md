@@ -3,8 +3,9 @@ phase: "03"
 slug: "doctor-cli-hardening"
 # status lifecycle: draft (seeded by plan-phase) → validated (set by validate-phase §6)
 # audit-milestone §5.5 distinguishes NOT-VALIDATED (draft) from PARTIAL (validated + nyquist_compliant: false) (#2117)
+# status stays draft: only validate-phase §6 sets validated, after it reconciles this file with what ran.
 status: draft
-nyquist_compliant: false
+nyquist_compliant: true
 wave_0_complete: false
 created: "2026-11-20"
 ---
@@ -12,6 +13,7 @@ created: "2026-11-20"
 # Phase 03 — Validation Strategy
 
 > Per-phase validation contract for feedback sampling during execution.
+> Source: `03-RESEARCH.md` § Validation Architecture, and the `<verify>` blocks of plans 03-01 to 03-07.
 
 ---
 
@@ -19,20 +21,20 @@ created: "2026-11-20"
 
 | Property | Value |
 |----------|-------|
-| **Framework** | {pytest 7.x / jest 29.x / vitest / go test / other} |
-| **Config file** | {path or "none — Wave 0 installs"} |
-| **Quick run command** | `{quick command}` |
-| **Full suite command** | `{full command}` |
-| **Estimated runtime** | ~03 seconds |
+| **Framework** | Rust built-in test harness run through cargo-nextest 0.9.152; proptest 1.11.0 (Cargo.lock) |
+| **Config file** | `.config/nextest.toml` |
+| **Quick run command** | `cargo nextest run --bin ude audit:: semantic::` (the crate is binary-only, so `--lib` does not apply) |
+| **Full suite command** | `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test && cargo deny check && cargo machete` |
+| **Estimated runtime** | not measured at plan time; each task's own nextest filter is the per-commit sample, the full suite is the wave gate |
 
 ---
 
 ## Sampling Rate
 
-- **After every task commit:** Run `{quick run command}`
-- **After every plan wave:** Run `{full suite command}`
-- **Before `/gsd-verify-work`:** Full suite must be green
-- **Max feedback latency:** 03 seconds
+- **After every task commit:** run that task's `<verify>` commands (its nextest filters; nextest exits 4 when a filter matches nothing)
+- **After every plan wave:** run the full suite command (each plan's last task already ends with it)
+- **Before `/gsd-verify-work`:** full suite green, plus plan 03-07 Task 3: scoped `cargo mutants` runs over src/audit/ssh.rs, the semantic gate, the audit helpers and the main.rs predicates with no missed mutant, and the coverage record
+- **Max feedback latency:** one module's unit filter or the named e2e tests of the task; no watch mode anywhere
 
 ---
 
@@ -40,39 +42,55 @@ created: "2026-11-20"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 03-01-01 | 01 | 1 | REQ-{XX} | T-03-01 / — | {expected secure behavior or "N/A"} | unit | `{command}` | ✅ / ❌ W0 | ⬜ pending |
+| 03-01-01 | 01 | 1 | CLI-01 | T-03-01, T-03-02 | Truncated ed25519 signer is Critical (exit 2); message names file and line, never key bytes | e2e + unit | `cargo nextest run --bin ude audit::ssh:: test_audit_host_malformed_signer_is_critical_without_key_bytes` and `cargo nextest run --test e2e_lifecycle test_doctor_reports_truncated_ed25519_signer_as_critical` | ❌ W0 (src/audit/ssh.rs created in this task) | ⬜ pending |
+| 03-01-02 | 01 | 1 | CLI-01 | T-03-01, T-03-03, T-03-SC | OpenSSH accept/reject rows, RSA/ECDSA/sk structure, no panic on any input; real ssh-keygen keys pass | unit + proptest + binary probe | `cargo nextest run --bin ude audit::ssh::` plus the ssh-keygen probe and `cargo deny check && cargo machete` | ✅ after 03-01-01 | ⬜ pending |
+| 03-02-01 | 02 | 2 | CLI-04 | T-03-04 | doctor exits 0 / 1 / 2 with its stderr line; optional tools are Info | e2e + unit | `cargo nextest run --bin ude test_doctor_exit_code_rows test_optional_tools_are_info_not_warning` and `--test e2e_lifecycle test_doctor_host_exit_codes_follow_the_contract` | ❌ W0 (tests added here) | ⬜ pending |
+| 03-02-02 | 02 | 2 | CLI-04 | T-03-05 | JSON mode same codes, no panic; doctor --repo on a non-repository exits 2 | e2e + unit | `cargo nextest run --test e2e_lifecycle test_doctor_json_exit_codes_match_text_mode test_doctor_repo_on_non_repository_exits_2` | ❌ W0 | ⬜ pending |
+| 03-02-03 | 02 | 2 | CLI-04 | T-03-04 | sync status exits 1 on drift, 0 in sync; SecretBlocked on EXIT_DRIFT | e2e + unit | `cargo nextest run --bin ude test_status_needs_attention_rows` and `--test e2e_lifecycle test_sync_status_exit_code_follows_drift` | ❌ W0 | ⬜ pending |
+| 03-03-01 | 03 | 3 | CLI-03 | T-03-07 | doctor from a subdirectory audits the enclosing repo | e2e + unit | `cargo nextest run --bin ude test_repo_paths_from_rev_parse` and `--test e2e_lifecycle test_doctor_from_subdirectory_audits_enclosing_repo` | ❌ W0 | ⬜ pending |
+| 03-03-02 | 03 | 3 | CLI-03 | T-03-06, T-03-08 | include.path resolved canonically; .gitconfig value warns, absolute passes, worktree passes; config bytes unchanged | e2e + unit | `cargo nextest run --bin ude test_parse_show_origin_z test_resolve_include test_include_status_rows` and `--test e2e_lifecycle test_doctor_include_resolution_rows test_doctor_include_passes_in_linked_worktree` | ❌ W0 | ⬜ pending |
+| 03-03-03 | 03 | 3 | CLI-03 | T-03-07 | a failed repository git call is Fail, never empty | unit | `cargo nextest run --bin ude test_git_config_value_maps_exit_codes test_include_check_fails_when_config_cannot_be_read test_hooks_path_check_fails_when_config_cannot_be_read test_sync_state_check_fails_when_git_fails` | ❌ W0 | ⬜ pending |
+| 03-04-01 | 04 | 4 | CLI-02 | T-03-09 | hook 100755 in index but not executable on disk warns with chmod remedy; exit 1 | e2e | `cargo nextest run --test e2e_lifecycle test_doctor_hook_modes_disk_and_index` | ❌ W0 | ⬜ pending |
+| 03-04-02 | 04 | 4 | CLI-02 | T-03-09, T-03-10 | every disk/index combination has one verdict; corrupt index is Fail (exit 2) | unit + e2e | `cargo nextest run --bin ude test_hook_mode_status_rows test_hook_disk_exec_bits test_hook_reports_keep_fixed_order` and `--test e2e_lifecycle test_doctor_hook_index_failure_is_fail` | ❌ W0 | ⬜ pending |
+| 03-05-01 | 05 | 5 | SEC-05 | T-03-11 | benign at confidence 0.84 fails closed (exit 1, not published); under --force advisory and published | e2e + unit | `cargo nextest run --bin ude test_authorize_benign_confidence_rows test_typesafe_not_authorised_line_follows_force` and `--test e2e_lifecycle test_typesafe_low_confidence_fails_closed` | ❌ W0 (typesafe_stub_reply created here) | ⬜ pending |
+| 03-05-02 | 05 | 5 | SEC-05 | T-03-11, T-03-12, T-03-13 | margin and probability checks; timeout and bad body fail closed; no body or key in output; bounded transport | unit + e2e | `cargo nextest run --bin ude semantic::` and `--test e2e_lifecycle test_typesafe_fail_closed_rows` | ❌ W0 | ⬜ pending |
+| 03-06-01 | 06 | 6 | SEC-05 | T-03-14 | a secret in the upstream template means zero requests | e2e | `cargo nextest run --test e2e_lifecycle test_typesafe_upstream_secret_is_never_sent` | ❌ W0 | ⬜ pending |
+| 03-06-02 | 06 | 6 | SEC-05 | T-03-15 | no request for overridden, local-only, upstream-only or keyless pushes, or a local secret | unit + e2e | `cargo nextest run --bin ude test_typesafe_send_refusal_rows` and `--test e2e_lifecycle test_typesafe_never_sends_unscanned_or_unpublishable_text` | ❌ W0 | ⬜ pending |
+| 03-06-03 | 06 | 6 | SEC-05 | T-03-16 | policy_shift refuses, --force publishes, project_exception holds back only agent rules; no bare exit literal | e2e + source gate | `cargo nextest run --test e2e_lifecycle test_typesafe_policy_shift_and_force` and the process::exit source gate | ❌ W0 | ⬜ pending |
+| 03-07-01 | 07 | 7 | CLI-04 | T-03-17 | exit-contract table harness with reachable-set self-check (doctor rows) | e2e | `cargo nextest run --test e2e_lifecycle test_exit_contract_table` | ❌ W0 | ⬜ pending |
+| 03-07-02 | 07 | 7 | CLI-04 | T-03-17 | every command and reachable exit value in the table, with stderr | e2e + source gate | `cargo nextest run --test e2e_lifecycle test_exit_contract_table` and the process::exit source gate | ✅ after 03-07-01 | ⬜ pending |
+| 03-07-03 | 07 | 7 | CLI-01, CLI-02, CLI-03, CLI-04, SEC-05 | T-03-18, T-03-SC | no missed mutant in the new guards; full gates; coverage recorded | mutation + suite | four scoped `cargo mutants` runs, then `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test && cargo deny check && cargo machete`, then `cargo +nightly llvm-cov --bin ude --branch --summary-only --show-missing-lines` | ✅ | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
+
+Every row's test file is `tests/e2e_lifecycle.rs` or the module's own `#[cfg(test)] mod tests`; "❌ W0" means the test is written in that task's RED step, before its implementation.
 
 ---
 
 ## Wave 0 Requirements
 
-- [ ] `{tests/test_file.py}` — stubs for REQ-{XX}
-- [ ] `{tests/conftest.py}` — shared fixtures
-- [ ] `{framework install}` — if no framework detected
+No separate Wave 0 plan: each scaffold is created in the RED step of the first task that needs it (03-RESEARCH.md § Wave 0 Gaps).
 
-*If none: "Existing infrastructure covers all phase requirements."*
+- [ ] `src/audit/ssh.rs` with its test module and proptests: 03-01 Task 1 (RED), filled in 03-01 Task 2
+- [ ] e2e signer line built from bytes (`signer_line`, `ed25519_blob`, `ed25519_signer_line`), replacing the truncated literal at tests/e2e_lifecycle.rs:297: 03-01 Task 1
+- [ ] e2e fake home where every host check passes (`DoctorHome`): 03-01 Task 1
+- [ ] curl stub with a canned response and a request counter (`StubReply`, `typesafe_stub_reply`): 03-05 Task 1
 
 ---
 
 ## Manual-Only Verifications
 
-| Behavior | Requirement | Why Manual | Test Instructions |
-|----------|-------------|------------|-------------------|
-| {behavior} | REQ-{XX} | {reason} | {steps} |
-
-*If none: "All phase behaviors have automated verification."*
+All phase behaviors have automated verification. The one check that is not a committed test, plan 03-01 Task 2's ssh-keygen probe against real RSA and ECDSA keys, is an `<automated>` command too; sk key types need a hardware key and are covered by runtime-built unit rows only.
 
 ---
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 03s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies (18 of 18 tasks; every `<automated>` has a `<fails_when>`)
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references (no task uses a MISSING sentinel)
+- [x] No watch-mode flags
+- [x] Feedback latency: per-task filters, not the full suite, gate each commit
+- [x] `nyquist_compliant: true` set in frontmatter (planner's check of the plan set; validate-phase re-checks it against what ran)
 
-**Approval:** {pending / approved YYYY-MM-DD}
+**Approval:** pending: validate-phase sets `status: validated` after execution

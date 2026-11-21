@@ -16,7 +16,7 @@
     {
       "number": "3",
       "name": "Doctor & CLI Hardening",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "4",
@@ -26,8 +26,8 @@
   ],
   "next": {
     "command": "/gsd-progress --next",
-    "label": "Advance to the next step (plan phase 3)",
-    "reason": "Phase 3 of 4 — needs a plan"
+    "label": "Advance to the next step",
+    "reason": "Phase 3 of 4 · 50% · executing"
   },
-  "updated_at": "2026-11-20T15:57:16.981Z"
+  "updated_at": "2026-11-21T02:53:13.167Z"
 }

@@ -164,11 +164,11 @@ Plans:
   4. All CLI invocations return POSIX exit code `0` on clean success, `1` on non-critical warning/drift, and `2` on critical security/system failures.
   5. TypeSafe drift verdicts with confidence < 0.85 or a top-two margin < 0.20 fail closed (never authorize publication); both local and upstream texts are secret-scanned and local-only/overridden files are never transmitted to the API.
 
-**Plans**: 0/7 plans executed
+**Plans**: 0/9 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 03-01-PLAN.md — Strict OpenSSH allowed_signers parser in host doctor (CLI-01)
+- [ ] 03-01-PLAN.md — Strict OpenSSH allowed_signers parser in host doctor, checked against ssh-keygen (CLI-01)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 03-02-PLAN.md — Exit-code contract for doctor and sync status, optional tools as Info (CLI-04)
@@ -177,15 +177,21 @@ Plans:
 - [ ] 03-03-PLAN.md — rev-parse repo detection and canonical include.path resolution, git failures as Fail (CLI-03)
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 03-04-PLAN.md — Two-sided hook audit: disk exec bit and git index mode (CLI-02)
+- [ ] 03-04-PLAN.md — Two-sided hook audit: disk exec bit and git index mode, metadata errors as Fail (CLI-02)
 
 **Wave 5** *(blocked on Wave 4 completion)*
-- [ ] 03-05-PLAN.md — TypeSafe confidence and margin gate that fails closed, bounded transport (SEC-05)
+- [ ] 03-05-PLAN.md — TypeSafe confidence, margin and agreement gate that fails closed, bounded transport (SEC-05)
 
 **Wave 6** *(blocked on Wave 5 completion)*
-- [ ] 03-06-PLAN.md — TypeSafe never sends unscanned, local-only or overridden text; policy_shift and --force (SEC-05)
+- [ ] 03-06-PLAN.md — TypeSafe never sends unscanned, local-only, overridden or unpublishable text; every outcome stated (SEC-05)
 
 **Wave 7** *(blocked on Wave 6 completion)*
+- [ ] 03-08-PLAN.md — TypeSafe authorisation bound to the evaluated bytes; parameterized request text (SEC-05)
+
+**Wave 8** *(blocked on Wave 7 completion)*
+- [ ] 03-09-PLAN.md — Remaining exit-0-on-failure paths: doctor --format, init git steps, push state save (CLI-04)
+
+**Wave 9** *(blocked on Wave 8 completion)*
 - [ ] 03-07-PLAN.md — Exit-contract table across all subcommands and phase gates (CLI-04)
 
 ### Phase 4: Templates, Archetypes & Manifest Decoupling

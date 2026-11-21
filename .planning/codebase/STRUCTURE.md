@@ -1,96 +1,126 @@
 ---
-last_mapped_commit: 61850bfdb6b4b42c0d948b51354d3dbd1ebe7fb9
-last_mapped_at: 2026-10-12
+last_mapped_commit: 4c989438704756ce0fc9ee95f24d3f493f6606d3
+last_mapped_at: 2026-11-21
 ---
-# Directory Structure & Organization
+# Codebase Structure
 
-**Analysis Date:** 2026-10-11
+**Analysis Date:** 2026-11-21
 
-## Repository Layout
+## Directory Layout
 
 ```
 universal-dev-env/
-├── Cargo.toml                    # Package manifest, dependencies, and edition settings
-├── Cargo.lock                    # Pinned dependency lockfile
-├── README.md                     # Project overview and usage guide
-├── docs/                         # System architecture, specs, and remediation roadmap
-│   ├── ARCHITECTURE.md           # High-level architecture specification
-│   ├── GLOBAL_MACHINE_BASELINE.md # Machine-level configuration requirements
-│   ├── PORTABLE_PROJECT_BASELINE.md # Repository-level configuration standard
-│   ├── REMEDIATION_PLAN.md       # Defect remediation roadmap across 4 tracks
-│   └── SPECIFICATION.md          # Functional specifications and CLI contracts
-├── reviews/                      # External code review artifacts and audits
-│   └── adversarial/
-│       └── review-codex.md       # Deep adversarial review findings (P1-P3)
-├── src/                          # Rust application source tree
-│   ├── main.rs                   # Executable entry point and command dispatcher
-│   ├── cli/                      # Command line interface argument parsing
-│   │   └── mod.rs                # Clap structs, enums, and argument derivations
-│   ├── audit/                    # Host and repository drift auditing subsystem
-│   │   └── mod.rs                # Auditor, check runner, and report formatting
-│   ├── manifest/                 # Archetype and template manifest parsing
-│   │   └── mod.rs                # Template file mapping and manifest models
-│   ├── sanitizer/                # Token parameterization and secret screening
-│   │   └── mod.rs                # Sanitizer rules, token mapping, and regex filters
-│   ├── semantic/                 # Semantic rule and policy enforcement
-│   │   └── mod.rs                # Policy compliance checkers
-│   ├── sync/                     # Bidirectional synchronization engine
-│   │   ├── mod.rs                # SyncManager, git operations, and publication gates
-│   │   ├── merge.rs              # 3-way text reconciliation and conflict generation
-│   │   └── state.rs              # Ancestor ledger (.ude/state.json) persistence
-│   └── template/                 # Minijinja template renderer
-│       └── mod.rs                # Scaffolding rendering and file emission
-├── templates/                    # Jinja templates and archetype baselines
-│   ├── projects/                 # Project-level templates
-│   │   ├── generic/              # Common project hooks and configs
-│   │   │   ├── container/        # Container check scripts
-│   │   │   ├── hooks/            # Git hook templates (commit-msg, pre-commit, pre-push)
-│   │   │   ├── gitconfig.repo    # Tracked repo git configuration
-│   │   │   └── gitignore.repo    # Standard ignore rules
-│   │   └── agents/               # AI agent scaffolding templates
-│   │       ├── scratch/          # Helper scripts (new-worktree, sync-personal-env)
-│   │       ├── agents.md.jinja   # AGENTS.md instructions template
-│   │       ├── mempalace.yaml.jinja # MemPalace memory configuration
-│   │       └── mise.toml.jinja   # Mise toolchain configuration
-│   └── universal/                # Global machine configuration templates
-│       ├── generic/              # Global git and security baselines
-│       │   ├── gitconfig.global.jinja # Global git configuration template
-│       │   ├── allowed_signers.jinja  # SSH commit signing allowed signers
-│       │   ├── rules/                 # Global agent behavior rules (RULE_ZERO)
-│       │   └── security/              # Security configurations (gitleaks.toml)
-│       └── agents/               # IDE and agent settings templates
-│           ├── claude/           # Claude settings templates
-│           └── codex/            # Codex hook templates
-├── tests/                        # Integration test suite
-│   └── e2e_lifecycle.rs          # End-to-end CLI workflow tests
-└── .planning/                    # GSD project management and codebase intel
-    └── codebase/                 # Codebase map documents (STACK, ARCHITECTURE, etc.)
+├── src/                 # Rust crate `ude` (single binary)
+│   ├── main.rs          # entry, command handlers, module declarations
+│   ├── process.rs       # bounded subprocess runner
+│   ├── cli/             # clap argument types
+│   ├── audit/           # doctor checks
+│   ├── template/        # minijinja rendering + context detection
+│   ├── sync/            # SyncEngine + state, merge, staging
+│   ├── sanitizer/       # secret scan, path parameterisation; rules/ vendored gitleaks
+│   ├── manifest/        # .ude.toml parsing
+│   └── semantic/        # TypeSafe System One client
+├── tests/               # integration tests (e2e_lifecycle.rs)
+├── templates/           # template tree read by `ude init`/`ude sync` (2x2 matrix)
+│   ├── universal/{generic,agents}/
+│   └── projects/{generic,agents}/
+├── template/            # Copier template (used with copier.yaml)
+├── scripts/             # this repo's hooks and checks
+├── docs/                # specification, architecture contract, baselines, backlog
+├── reviews/             # external review outputs
+├── .github/             # workflows, dependabot, secret scanning config
+├── .config/nextest.toml # nextest profile
+├── Cargo.toml / Cargo.lock / deny.toml / mise.toml / copier.yaml
+└── .planning/           # GSD planning artifacts
 ```
 
-## Key Module Responsibilities
+## Directory Purposes
 
-| Path | Primary Responsibility | Key Types / Functions |
-| :--- | :--- | :--- |
-| `src/main.rs` | CLI execution routing, output formatting, process exits | `main`, `format_report` |
-| `src/cli/mod.rs` | Argument definition, subcommands, flags | `Cli`, `Commands`, `DoctorArgs`, `InitArgs`, `SyncArgs` |
-| `src/audit/mod.rs` | System and repository health checks | `Auditor`, `AuditReport`, `CheckStatus` |
-| `src/sync/mod.rs` | Git upstream interactions, advisory locking, push/pull | `SyncManager`, `SyncFileState`, `pull_updates`, `push_to_remote` |
-| `src/sync/state.rs` | State ledger loading and saving | `StateLedger`, `AncestorRecord`, `.ude/state.json` |
-| `src/sync/merge.rs` | 3-way diffing and conflict handling | `MergeEngine`, `MergeResult`, `resolve_3way` |
-| `src/sanitizer/mod.rs` | Secret redaction, path tokenization | `Sanitizer`, `TokenMapping`, `sanitize_content` |
-| `src/template/mod.rs` | Jinja template evaluation and filesystem writing | `TemplateEngine`, `render_template`, `write_scaffold` |
-| `src/manifest/mod.rs` | Template archetype manifest definitions | `ProjectManifest`, `TemplateFile` |
+**src/sync/:**
+- Purpose: bidirectional sync with the central repo
+- Key files: `src/sync/mod.rs` (engine, `MANAGED_FILES`), `src/sync/state.rs`, `src/sync/merge.rs`, `src/sync/staging.rs`
 
-## Naming & Organization Conventions
+**src/sanitizer/:**
+- Purpose: publication safety gate
+- Key files: `src/sanitizer/mod.rs`, `src/sanitizer/gitleaks.rs` (rule engine), `src/sanitizer/entropy.rs`, `src/sanitizer/rules/gitleaks.toml` (vendored, with `LICENSE-gitleaks`)
 
-- **Submodules:** Each major domain resides in its own subdirectory under `src/` with a `mod.rs` entry point.
-- **Error Handling:** Return idiomatic `Result<T, Box<dyn std::error::Error>>` with context.
-- **Tests:**
-  - Unit tests: Located in `mod.rs` or adjacent `tests.rs` modules using `#[cfg(test)]`.
-  - Integration tests: Placed in `tests/*.rs`, executing the compiled binary or public interfaces.
-- **Templates:** Jinja templates use `.jinja` suffix if dynamic, or raw filename if static (e.g. `gitleaks.toml`).
+**templates/:**
+- Purpose: sources rendered into projects/host by `ude`; quadrant layout per `docs/ARCHITECTURE.md`
+- Key files: `templates/projects/generic/hooks/{commit-msg,pre-commit,pre-push}`, `templates/projects/generic/container/check-in-container.sh`, `templates/projects/agents/agents.md.jinja`, `templates/projects/agents/mise.toml.jinja`, `templates/universal/agents/claude/settings.json.jinja`, `templates/universal/generic/rules/RULE_ZERO.md`
+
+**template/:**
+- Purpose: Copier project template (`copier.yaml` questions: project_name, project_type, enable_mempalace, enable_graphify)
+- Key files: `template/mise.toml.jinja`, `template/README.md.jinja`, `template/scripts/hooks/`, `template/scratch/`
+
+**docs/:** `docs/SPECIFICATION.md`, `docs/ARCHITECTURE.md` (design contract), `docs/REMEDIATION_PLAN.md`, `docs/PORTABLE_PROJECT_BASELINE.md`, `docs/GLOBAL_MACHINE_BASELINE.md`, `docs/BACKLOG.md`
+
+## Key File Locations
+
+**Entry Points:**
+- `src/main.rs`: `main()` and all handlers
+- `src/cli/mod.rs`: command surface
+
+**Configuration:**
+- `Cargo.toml`: crate, pinned `diffy`/`process-wrap`
+- `deny.toml`: cargo-deny policy
+- `mise.toml`: pinned gitleaks/cargo-deny, tasks `supply-chain`, `install-hooks`
+- `.config/nextest.toml`: test runner config
+- `.github/workflows/hygiene.yml`, `.github/workflows/supply-chain.yml`
+
+**Core Logic:**
+- `src/sync/mod.rs`, `src/audit/mod.rs`, `src/sanitizer/mod.rs`, `src/process.rs`
+
+**Testing:**
+- Unit tests in `#[cfg(test)] mod tests` at the bottom of each module
+- `tests/e2e_lifecycle.rs`: binary-level lifecycle tests
+
+## Naming Conventions
+
+**Files:**
+- Module dirs with `mod.rs`: `src/audit/mod.rs`; submodules as siblings: `src/sync/merge.rs`
+- Rendered templates end `.jinja`: `agents.md.jinja`; literal files keep a role suffix: `gitconfig.repo`
+
+**Directories:**
+- lowercase single word per domain: `src/semantic/`
+- templates by `{universal|projects}/{generic|agents}`
+
+## Where to Add New Code
+
+**New CLI command or flag:**
+- Args: `src/cli/mod.rs`; handler: a function in `src/main.rs` called from the match arm (or a new module)
+- Tests: module unit tests + `tests/e2e_lifecycle.rs`
+
+**New doctor check:**
+- `src/audit/mod.rs` in `audit_host` or `audit_repo`, returning `AuditReport` with the right `CheckStatus`
+
+**New managed project file:**
+- Template under `templates/projects/...`; add to `MANAGED_FILES` (`src/sync/mod.rs:264`) and the init list in `src/main.rs` (`managed_rels`)
+
+**New sync concern:**
+- New sibling file in `src/sync/`, declared in `src/sync/mod.rs`
+
+**Subprocess calls:**
+- Always via `src/process.rs` (`run_bounded`, `run_bounded_with_input`)
+
+**New secret rule:**
+- `src/sanitizer/` (do not edit vendored `rules/gitleaks.toml` except on upstream refresh)
+
+## Special Directories
+
+**.planning/:**
+- Purpose: GSD artifacts; `.planning/codebase/` holds these maps
+- Generated: by GSD; Committed: yes
+
+**graphify-out/:**
+- Purpose: knowledge graph output; not present in this worktree
+- Generated: yes
+
+**target/:**
+- Purpose: cargo build output; Generated: yes; Committed: no
+
+**reviews/:**
+- Purpose: external review transcripts (`reviews/adversarial/review-codex.md`); Committed: yes
 
 ---
 
-*Structure analysis: 2026-10-11*
-<!-- refreshed: 2026-10-11 -->
+*Structure analysis: 2026-11-21*

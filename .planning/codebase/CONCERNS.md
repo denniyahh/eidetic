@@ -1,95 +1,163 @@
 ---
-last_mapped_commit: 61850bfdb6b4b42c0d948b51354d3dbd1ebe7fb9
-last_mapped_at: 2026-10-12
+last_mapped_commit: 4c989438704756ce0fc9ee95f24d3f493f6606d3
+last_mapped_at: 2026-11-21
 ---
-# Technical Debt, Concerns & Known Risks
+# Codebase Concerns
 
-**Analysis Date:** 2026-10-11
+**Analysis Date:** 2026-11-21
 
-## Overview
+## Tech Debt
 
-A comprehensive adversarial code review ([`reviews/adversarial/review-codex.md`](file:///home/denniyahh/Github/universal-dev-env/reviews/adversarial/review-codex.md)) and remediation roadmap ([`docs/REMEDIATION_PLAN.md`](file:///home/denniyahh/Github/universal-dev-env/docs/REMEDIATION_PLAN.md)) identified 25 confirmed defects and 7 architectural risks. The top 5 critical P1 security and sync defects were remediated in commit `26f5d0e`. The remaining 20 defects and structural concerns are categorized below.
+**Monolithic sync module:**
+- Issue: `src/sync/mod.rs` is 19,867 lines (production code plus ~147 inline `#[test]` functions), about 57% of all Rust in the repo. Scan, render, merge, push, remote clone and path-safety logic share one file.
+- Files: `src/sync/mod.rs`, siblings `src/sync/merge.rs`, `src/sync/staging.rs`, `src/sync/state.rs`
+- Impact: Hard to review, slow to navigate, high merge-conflict rate across phase branches; graph/grep results are dominated by this file.
+- Fix approach: Split by responsibility (scan/classify, push, pull, remote/git plumbing, path safety) into submodules under `src/sync/`; move inline tests into per-submodule `#[cfg(test)]` blocks. Refactor with the full suite green before and after.
 
-## Critical Sync & State Concerns (Track 1)
+**Exit paths scattered through `main`:**
+- Issue: `src/main.rs` calls `std::process::exit` at ~30 sites (lines 63-484) with a mix of literals `1`/`2` and `EXIT_HARD_FAILURE`.
+- Files: `src/main.rs`, `src/cli/mod.rs`
+- Impact: The POSIX exit contract (0 clean / 1 drift / 2 critical, CLI-04) is enforced by convention only; easy to regress.
+- Fix approach: One pure `outcome -> exit code` mapping per command (Pattern 2 in `.planning/phases/03-doctor-cli-hardening/03-RESEARCH.md`), commands return a result, a single exit site in `main`.
 
-### 1. Deletion Lifecycle Propagation (Defect #4)
+**Heavy `unwrap`/`expect` use:**
+- Issue: `src/sync/mod.rs` has ~890 `unwrap()`/`expect(` occurrences, `src/sync/state.rs` ~70, `src/process.rs` ~24 (counts include inline tests; production share not separated).
+- Files: `src/sync/mod.rs`, `src/sync/state.rs`, `src/process.rs`
+- Impact: Any production unwrap is a panic, which bypasses the exit-code contract.
+- Fix approach: Audit non-test occurrences; replace with `?` and typed errors; add `clippy::unwrap_used` for non-test code.
 
-- **Current Behavior:** When a template file is deleted upstream, `pull_updates` does not distinguish between an intentionally deleted file and a missing local file.
-- **Risk:** Stale deleted files remain in developer repositories or resurrect indefinitely on subsequent pushes.
-- **Remediation Plan:** Track deletion tombstones in `.ude/state.json`.
+**Semantic gate (Gate 4) is a placeholder:**
+- Issue: `src/semantic/mod.rs` implements `TypeSafeClient` and verdict models, but pipeline wiring, config (`[sync.semantic]`), credential resolution and timeouts are not done.
+- Files: `src/semantic/mod.rs`, `src/main.rs`, `docs/BACKLOG.md` item 1
+- Impact: AGENTS.md policy drift is not audited semantically; fail-closed behaviour (SEC-05) is phase 03 scope.
+- Fix approach: Follow Pattern 5 in `03-RESEARCH.md`; add mock-HTTP tests.
 
-### 2. Non-Atomic Multi-File Materialization (Defect #7)
+**Duplicated template trees:**
+- Issue: `template/` and `templates/projects/` carry near-identical scripts and hooks (e.g. `template/scratch/new-worktree.sh` and `templates/projects/agents/scratch/new-worktree.sh`, both `pre-commit` hooks).
+- Files: `template/`, `templates/projects/agents/`, `templates/projects/generic/`
+- Impact: Fixes must be applied twice; drift between copies goes unnoticed.
+- Fix approach: Pick one source tree (or generate one from the other) and add a test asserting equality until merged.
 
-- **Current Behavior:** Files are written to the target workspace iteratively during `pull_updates`. If a write fails midway (e.g. disk full or permission error), the workspace is left in a partially updated state.
-- **Risk:** Inconsistent state where some files are updated and others are stale or broken.
-- **Remediation Plan:** Implement two-phase staging: write to a temporary shadow directory and atomically swap/copy once all files pass validation.
+**Vendored gitleaks config uses deprecated syntax:**
+- Issue: `# TODO: change to [[allowlists]]` on the singular `[allowlist]` table.
+- Files: `src/sanitizer/rules/gitleaks.toml:21`
+- Impact: Breaks when gitleaks drops the old key; also its 16 public example keys trip GitHub secret scanning (handled by `.github/secret_scanning.yml`).
+- Fix approach: Track upstream gitleaks rule updates; migrate on next vendor refresh.
 
-### 3. CRLF Line Ending Normalization Drift (Defect #8)
+## Known Bugs
 
-- **Current Behavior:** Cryptographic SHA-256 hashes are computed over raw bytes. If Git converts `\n` to `\r\n` (via `core.autocrlf`), hashes diverge unexpectedly.
-- **Risk:** Files falsely flagged as `LocallyModified` or `Conflict` despite identical semantic content.
-- **Remediation Plan:** Normalize line endings (`\r\n` -> `\n`) before computing canonical state hashes.
+All below are logged in `.planning/todos/pending/`.
 
-### 4. Unbounded Subprocess Execution Timeouts (Defect #17)
+**Init-kept files are published as shared templates (major):**
+- Symptoms: A custom `.gitignore` kept by `ude init` reads "Locally Modified"; the next `ude sync push` overwrites upstream `gitignore.repo` for every project. Same when the template is absent.
+- Files: `src/main.rs`, `src/sync/mod.rs`, `src/sync/state.rs`
+- Trigger: init over a custom `.gitignore`, then push.
+- Workaround: `git revert` upstream.
 
-- **Current Behavior:** Calls to `Command::new("git")` and `Command::new("gh")` do not enforce execution timeouts.
-- **Risk:** If a network operation hangs or an SSH prompt waits for stdin, `ude` hangs indefinitely in background workflows.
-- **Remediation Plan:** Wrap child process execution with bounded timeouts (e.g. 30–60s) and capture/kill hung processes.
+**One symlinked managed file aborts all sync commands (major):**
+- Symptoms: `scan_project` propagates the symlink refusal with `?`; status/pull/push exit 2 for all managed files. Init still reports the symlink as "kept".
+- Files: `src/sync/mod.rs` (`read_if_present` in `scan_project`), `src/main.rs` (`kept_committed`)
+- Trigger: committed `.agents/AGENTS.md -> ../CLAUDE.md`.
+- Workaround: replace the link with a regular file.
 
-## Sanitizer & Boundary Concerns (Track 2)
+**Symlinked project root (major):**
+- Symptoms: `refuse_symlink_under` never checks the root; `ude init --path link` writes into the target and then fails to save `.ude/state.json` (now exits 2, but files are already written).
+- Files: `src/main.rs`, `src/sync/mod.rs`
+- Workaround: pass the canonical path.
 
-### 1. High-Entropy Credential Detection Gaps (Defects #11 & #12)
+**Init refusals after writes (minor):** unreadable `.gitignore` or committed file refusal happens after `.gitconfig`/scaffolding are written. Files: `src/main.rs`.
 
-- **Current Behavior:** Sanitization primarily relies on known regex token patterns and hardcoded path prefixes.
-- **Risk:** Novel API keys, raw Base64-encoded bearer tokens, or private secrets without known prefixes can bypass filters.
-- **Remediation Plan:** Integrate Shannon entropy calculation and comprehensive secret scanning patterns modeled on Gitleaks.
+**Home-path placeholder leak (minor, latent):** `{{ user.home }}` followed by `, ; . ) }` is not reversed on push, publishing the pusher's absolute home path. Files: `src/sync/mod.rs`.
 
-### 2. Punctuation Boundary Over-Parameterization (Defect #13)
+**push_updates renders with host home (minor):** `dummy_ctx` from `TemplateContext::detect_for_project` ignores the `user_home`/`xdg_config` arguments. Files: `src/sync/mod.rs` (`push_updates`).
 
-- **Current Behavior:** Path parameterization matches paths that share common substrings without strict word boundaries.
-- **Risk:** Unintended replacement of common sub-paths inside source code or configuration comments.
-- **Remediation Plan:** Enforce strict boundary assertions (regex `\b` or delimiter checks) on path parameterization.
+**Doctor audits a fixed allowed_signers path (minor):** reads `$XDG_CONFIG_HOME/git/allowed_signers`, not `gpg.ssh.allowedSignersFile`. Files: `src/audit/mod.rs` (`audit_host`). Reasoned, not reproduced.
 
-## Doctor & CLI Robustness Concerns (Track 3)
+## Security Considerations
 
-### 1. SSH Public Key Format Parsing (Defect #14)
+**TOCTOU symlink writes:**
+- Risk: Init/sync check symlinks once, then write with link-following APIs; a symlink planted mid-run redirects a write outside the project (reproduced for init).
+- Files: `src/main.rs` (`copy_template_file`, `render_and_write`), `src/sync/staging.rs` (`StagedTransaction`)
+- Current mitigation: pre-flight `refuse_symlink_under`; committed symlinks refused.
+- Recommendations: dir-handle-relative opens with `O_NOFOLLOW`/`openat2 RESOLVE_BENEATH` (cap-std or rustix), with a Windows story.
 
-- **Current Behavior:** Host doctor checks verify SSH key presence via simplistic string searches.
-- **Risk:** Malformed keys or unsupported key algorithms (e.g. non-Ed25519) pass validation but fail at signing time.
-- **Remediation Plan:** Parse SSH public keys strictly according to OpenSSH public key format (`ssh-ed25519 <key> <comment>`).
+**Missing `--` before clone URL:**
+- Risk: `ensure_remote_repo` runs `git clone --depth 1 -b <branch> <remote_url> <target>`; a manifest URL beginning with `-` is parsed as an option.
+- Files: `src/sync/mod.rs` (`ensure_remote_repo`)
+- Current mitigation: none on clone; `ls-remote`/`push` already use `--`.
+- Recommendations: insert `--`; test with a `-`-prefixed URL plus a normal control.
 
-### 2. Executable Bit Divergence (Defect #15)
+**Generated projects' pre-commit does not scan secrets:**
+- Risk: Template hooks chain to the developer's global hook for gitleaks; with none or no gitleaks on PATH, commits proceed unscanned.
+- Files: `template/scripts/hooks/pre-commit`, `templates/projects/generic/hooks/pre-commit`
+- Current mitigation: this repo's own `scripts/hooks/pre-commit` with pinned gitleaks in `mise.toml`.
+- Recommendations: template hook runs `gitleaks git --pre-commit --staged --redact` and fails hard when absent.
 
-- **Current Behavior:** Hook validation checks filesystem executable permissions (`0o755`) on disk, but does not verify whether the Git index preserves the executable bit (`100755` vs `100644`).
-- **Risk:** Hooks execute locally but lose executable status when committed or checked out on other platforms.
-- **Remediation Plan:** Audit both on-disk permissions and Git index mode flags for hooks in `templates/` and target repos.
+**Accepted residual: global git redirect keys:**
+- Risk: global `url.*.insteadOf` and other redirect keys can reroute pushes (T-02-77, accepted by operator).
+- Files: `src/sync/mod.rs`; register in `.planning/phases/02-sanitizer-boundaries-security-hardening/`
+- Recommendations: revisit when hermetic git config is extended.
 
-### 3. Relative Path Resolution in Git Includes (Defect #16)
+## Performance Bottlenecks
 
-- **Current Behavior:** Repo doctor checks resolve included configs relative to current working directory rather than relative to `.git/`.
-- **Risk:** False positive audit failures when running `ude doctor` from subdirectories.
-- **Remediation Plan:** Canonicalize include paths relative to the Git repository root.
+**Shallow clone per sync operation:**
+- Problem: `ensure_remote_repo` clones/fetches the template remote with external `git` subprocesses.
+- Files: `src/sync/mod.rs`, `src/process.rs`
+- Cause: subprocess-based git plumbing; not measured.
+- Improvement path: measure first; cache checkout reuse if it shows up.
 
-## Template & Manifest Concerns (Track 4)
+No measured bottleneck detected.
 
-### 1. Hardcoded Personal Repository References (Defect #18)
+## Fragile Areas
 
-- **Current Behavior:** Several templates and scripts reference specific personal upstream URLs (`github.com/d10475u5/...`).
-- **Risk:** Portability friction when sharing UDE across different developer teams or organizations.
-- **Remediation Plan:** Decouple all repository URLs into parameterized manifest variables and `.ude.toml`.
+**Path-safety and staging:**
+- Files: `src/sync/staging.rs`, `src/sync/mod.rs` (`validate_safe_write_target`, `refuse_symlink_under`, unsafe-path refusal ~line 4053)
+- Why fragile: Several independent guards must agree; review rounds repeatedly reproduced bypasses that green tests missed.
+- Safe modification: Add a reproducing e2e test with a negative control before changing any guard; run external review.
+- Test coverage: unit table at `src/sync/mod.rs` ~7586 and `tests/e2e_lifecycle.rs`.
 
-### 2. Unsafe Re-Initialization Customization Loss (Defect #19)
+**Sanitizer/entropy detection:**
+- Files: `src/sanitizer/entropy.rs`, `src/sanitizer/gitleaks.rs`, `src/sanitizer/mod.rs`
+- Why fragile: Thresholds tuned by sample; 64-char base36 tokens need recalibration (todo 2026-10-23).
+- Safe modification: keep known-positive and known-negative samples in tests for every threshold change.
 
-- **Current Behavior:** Re-running `ude init` on an existing project can overwrite customized hooks or configuration without warning.
-- **Risk:** User loses local modifications to scripts or hooks.
-- **Remediation Plan:** Detect existing files, compare against baseline hashes, and prompt or create backup copies before overwriting.
+**Platform-conditional code:**
+- Files: `src/` (~458 `cfg(unix)`/`cfg(windows)` lines)
+- Why fragile: Windows paths are not exercised in CI (phase 999.1 backlog).
 
-## Architectural Risks
+## Scaling Limits
 
-- **Advisory Flock Contention:** The synchronization cache uses advisory file locks. If a process is abruptly killed (`SIGKILL`), stale lock files could block future runs until manually cleared.
-- **Cross-Platform Parity:** While designed for Linux and macOS, Windows NTFS symlink semantics and path separators require continual regression testing.
+Not applicable: single-user CLI; managed file set is small (11 files).
+
+## Dependencies at Risk
+
+**Vendored gitleaks rules:** `src/sanitizer/rules/gitleaks.toml` (with `LICENSE-gitleaks`) must be refreshed by hand; no update automation. Migration: scripted vendor refresh pinned to a gitleaks tag.
+
+## Missing Critical Features
+
+**Per-file refused status:** no `SyncStatus` variant for refused files, blocking partial sync (see symlink bug).
+**Project-only override state class:** needed to stop init-kept files from publishing.
+**CI test/lint job:** `.github/workflows/` contains only `hygiene.yml` and `supply-chain.yml`; neither runs tests or clippy (`supply-chain.yml` runs gitleaks and `mise run supply-chain`, which is cargo-deny only). No hook runs them either (`scripts/hooks/pre-push` runs cargo-deny), so tests are run by hand only.
+
+## Test Coverage Gaps
+
+**Generated hook behaviour:**
+- What's not tested: commit-msg, pre-commit branch protection, pre-push scrubbing of generated hooks.
+- Files: `template/scripts/hooks/`, `templates/projects/generic/hooks/`; planned `tests/hooks_chaining.rs` (`docs/BACKLOG.md` item 2)
+- Risk: broken hooks ship silently. Priority: High
+
+**Live GitHub remote:**
+- What's not tested: `gh` auth failures, rate limits, real push/PR.
+- Files: `src/sync/mod.rs` (`push_to_remote`)
+- Risk: offline fixtures miss real failure modes. Priority: Medium
+
+**Push assertions after init:**
+- What's not tested: `test_init_keeps_uncommitted_gitignore_when_template_is_absent` stops at pull; two push gaps from phase 01 verification (todo 2026-10-22).
+- Files: `tests/e2e_lifecycle.rs`
+- Risk: template-publishing regressions. Priority: High
+
+**Windows runtime:** no Windows execution of sync engine (`.planning/phases/999.1-windows-runtime-checks-for-phase-01-sync-engine`). Priority: Medium
 
 ---
 
-*Concerns analysis: 2026-10-11*
-<!-- refreshed: 2026-10-11 -->
+*Concerns audit: 2026-11-21*

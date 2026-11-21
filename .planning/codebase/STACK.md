@@ -1,99 +1,81 @@
 ---
-last_mapped_commit: 61850bfdb6b4b42c0d948b51354d3dbd1ebe7fb9
-last_mapped_at: 2026-10-12
+last_mapped_commit: 4c989438704756ce0fc9ee95f24d3f493f6606d3
+last_mapped_at: 2026-11-21
 ---
 # Technology Stack
 
-**Analysis Date:** 2026-10-11
+**Analysis Date:** 2026-11-21
 
 ## Languages
 
 **Primary:**
-- Rust (Edition 2024) - All core CLI commands, synchronization engine, audit routines, template renderer, and boundary sanitizers (`src/`).
+- Rust, edition 2024 - the whole `ude` CLI (`src/`, ~35k lines including `tests/e2e_lifecycle.rs`)
 
 **Secondary:**
-- Bash / POSIX Shell - Repository lifecycle hooks (`templates/projects/generic/hooks/`), scratch utilities (`templates/projects/agents/scratch/`), and container validation scripts (`templates/projects/generic/container/check-in-container.sh`).
-- Jinja2 (MiniJinja) - Configuration templates for Git, Mise, MemPalace, Claude, Codex, and agent guidelines (`templates/`).
-- TOML - Configuration manifests (`Cargo.toml`, `templates/projects/agents/mise.toml.jinja`, `.ude.toml`).
+- POSIX sh/bash - git hooks (`scripts/hooks/pre-commit`, `scripts/hooks/pre-push`), guard script `scripts/check-personal-artifacts.sh`, and template scripts under `template/scratch/` and `templates/projects/*/`
+- Jinja (MiniJinja dialect) - templates `*.jinja` under `template/` and `templates/`
+- TOML / YAML - config (`Cargo.toml`, `mise.toml`, `deny.toml`, `copier.yaml`, `src/sanitizer/rules/gitleaks.toml`)
 
 ## Runtime
 
 **Environment:**
-- Target: Linux (Fedora Kinoite / Blue / immutable OS, Ubuntu/Debian), macOS, portable POSIX environments.
-- Compiled binary: Single statically-linked or dynamic native executable `ude`.
-- Host Toolchain: Managed via `mise` (`~/.local/share/mise/installs/`).
+- Native binary `ude` (crate `ude` v0.1.0, `Cargo.toml`); no rust-toolchain file is committed, so the toolchain is whatever stable rustc supports edition 2024 (1.85+)
+- Runtime shells out to host tools: `git`, `curl`, `sh`, `kill`, `setsid`, `flock`, `sleep` (see INTEGRATIONS.md)
 
-**Package Manager & Build:**
-- Cargo (Rust package manager)
-- Lockfile: `Cargo.lock` present and tracked.
-- MiniJinja template syntax: Jinja2-compatible without external Python runtime dependencies.
+**Package Manager:**
+- Cargo; lockfile `Cargo.lock` present and committed
+- mise pins dev tools (`mise.toml`): gitleaks 8.30.1, cargo-deny 0.20.2; CI uses mise 2026.10.3
 
-## Frameworks & Core Libraries
+## Frameworks
 
-**Core CLI & Ergonomics:**
-- `clap` 4.5 (`derive`, `env`) - Command-line parsing with subcommands, environment variable fallback, and typed structures in `src/cli/mod.rs`.
-- `colored` 3.0 - Terminal output styling, color-coded doctor diagnostics, and status reports.
+**Core:**
+- clap 4.5 (`derive`, `env`) - CLI parsing, `src/cli/mod.rs`
+- minijinja 2.7 (`loader`) - template rendering, `src/template/mod.rs`
 
-**Serialization & Configuration:**
-- `serde` 1.0 (`derive`) - Struct serialization/deserialization.
-- `serde_json` 1.0 - JSON serialization for `.ude/state.json` and machine-readable doctor output (`--format json`).
-- `toml` 0.8 - TOML parsing for project manifests and toolchain configurations.
+**Testing:**
+- Built-in `cargo test` harness; unit tests inline in `src/**`, e2e in `tests/e2e_lifecycle.rs`
+- proptest 1.6 (dev-dependency) - property tests
+- cargo-nextest - JUnit XML report via `.config/nextest.toml` (`target/nextest/default/junit.xml`), used as TDD RED evidence
 
-**Template Engine:**
-- `minijinja` 2.7 (`loader`) - In-memory and file-based Jinja template rendering for scaffolding files and global configurations.
-
-**Filesystem & Path Utilities:**
-- `walkdir` 2.5 - Recursive directory traversal for scanning repository templates and project state.
-- `tempfile` 3.17 - Isolated temporary directories for atomic synchronization staging and hermetic unit/integration test fixtures.
-- `directories` 6.0 - Standard cross-platform XDG base directory resolution (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`).
-
-**Hashing & Comparison:**
-- `sha2` 0.10 - Cryptographic SHA-256 computation for ancestor ledger state tracking and file drift detection.
-- `similar` 2.7 - Myers text diffing engine for 3-way reconciliation and conflict markers.
-
-**Process & System:**
-- `which` 7.0 - Runtime binary discovery on `$PATH` for doctor checks (`git`, `gh`, `mise`, `gitleaks`).
-- `regex` 1.11 - Sanitizer expression matching, token boundary detection, and secret pattern screening in `src/sanitizer/mod.rs`.
-
-**Testing Framework:**
-- Rust built-in test harness (`cargo test`).
-- `proptest` 1.6 (`dev-dependencies`) - Property-based testing for template parsing and path validation.
+**Build/Dev:**
+- cargo-deny 0.20.2 - advisories/bans/licenses/sources, policy in `deny.toml`, run with `mise run supply-chain`
+- gitleaks 8.30.1 - secret scan in pre-commit hook and CI
+- Copier (>= 9.0.0, `copier.yaml`) - project template scaffolding definition for `template/`
 
 ## Key Dependencies
 
 **Critical:**
-- `clap` 4.5 - Dictates CLI argument structure and subcommand routing (`doctor`, `init`, `project`, `sync`).
-- `minijinja` 2.7 - Powers all baseline scaffolding rendering without requiring Python or external runtimes.
-- `sha2` 0.10 - Forms the integrity foundation of `.ude/state.json` ancestor tracking.
-- `similar` 2.7 - Generates unified diffs and detects conflict regions during sync operations.
-- `tempfile` 3.17 - Ensures staging operations do not pollute production directories or leak partial states.
+- serde 1.0 / serde_json 1.0 / toml 0.8 - manifest, state and API payload (de)serialisation (`src/manifest/mod.rs`, `src/sync/state.rs`, `src/semantic/mod.rs`)
+- regex 1.11 - gitleaks rule matching in `src/sanitizer/gitleaks.rs`
+- sha2 0.10 - content hashing (sync state, pinned SHA-256 of vendored `src/sanitizer/rules/gitleaks.toml`)
+- diffy =0.5.2 (exact pin) - three-way merge in `src/sync/merge.rs`
+- process-wrap =10.0.1 (exact pin, no default features; `std`, `process-group`, `job-object`) - child process groups/timeouts in `src/process.rs`
 
 **Infrastructure:**
-- `walkdir` 2.5 - Scans projects and template trees for change detection.
-- `regex` 1.11 - Enforces credential sanitization before upstream synchronization.
+- walkdir 2.5 - tree traversal; tempfile 3.17 - atomic writes/staging (`src/sync/staging.rs`)
+- directories 6.0 - platform home/config dirs; which 7.0 - locating host binaries
+- colored 3.0 - terminal output
 
 ## Configuration
 
 **Environment:**
-- Subprocess execution respects standard Git environment isolation (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_CONFIG`).
-- Host doctor inspects `XDG_CONFIG_HOME`, `SSH_AUTH_SOCK`, `GPG_AGENT_INFO`.
+- `TYPESAFE_API_KEY` - optional; enables semantic drift check (`src/semantic/mod.rs`)
+- `HOME` / `USERPROFILE` - home resolution; `PATH` - tool lookup; `UDE_PARITY_DIR` - directory of the gitleaks parity corpus, read by a test in `src/sanitizer/gitleaks.rs`
+- No `.env` files in the repo
 
-**Build Configuration:**
-- `Cargo.toml` specifies edition 2024 and compiler profiles.
-- Clippy rules enforce `-D warnings` across workspace targets.
+**Build:**
+- `Cargo.toml`, `Cargo.lock`, `deny.toml`, `.config/nextest.toml`, `mise.toml`
+- Hooks enabled with `mise run install-hooks` (sets `core.hooksPath scripts/hooks`)
 
 ## Platform Requirements
 
 **Development:**
-- Rust compiler 1.85+ (Edition 2024 support).
-- Git 2.38+ (supports `diff-tree --root`, `sparse-checkout`, and safe directory configurations).
-- External tools (optional/recommended): `gh`, `gitleaks`, `mise`.
+- Rust toolchain with edition 2024, git, mise (then `mise trust && mise install && mise run install-hooks`)
+- Unix assumptions in code paths using `setsid`, `flock`, `kill`; Windows handled via process-wrap `job-object`
 
 **Production:**
-- Native binary `ude` installed to user path (e.g. `~/.local/bin/ude`).
-- File system access to target git repositories and user config paths.
+- Distributed as a local CLI binary; no server deployment
 
 ---
 
-*Stack analysis: 2026-10-11*
-<!-- refreshed: 2026-10-11 -->
+*Stack analysis: 2026-11-21*

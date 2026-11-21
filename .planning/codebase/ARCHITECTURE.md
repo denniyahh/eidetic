@@ -1,123 +1,184 @@
 ---
-last_mapped_commit: 61850bfdb6b4b42c0d948b51354d3dbd1ebe7fb9
-last_mapped_at: 2026-10-12
+last_mapped_commit: 4c989438704756ce0fc9ee95f24d3f493f6606d3
+last_mapped_at: 2026-11-21
 ---
+<!-- refreshed: 2026-11-21 -->
 # Architecture
 
-**Analysis Date:** 2026-10-11
+**Analysis Date:** 2026-11-21
+
+## System Overview
+
+```text
+┌─────────────────────────────────────────────────────────────┐
+│              CLI layer (clap derive) + dispatch              │
+│   `src/cli/mod.rs` (args)   `src/main.rs` main() (handlers) │
+├───────────────┬──────────────────┬──────────────────────────┤
+│ ude doctor    │ ude init /       │ ude sync status|pull|     │
+│ (main.rs L23) │ project init     │ push|resolve (L721)       │
+└──────┬────────┴────────┬─────────┴──────────┬───────────────┘
+       ▼                 ▼                    ▼
+┌────────────┐  ┌────────────────┐  ┌──────────────────────────┐
+│ audit      │  │ template       │  │ sync (SyncEngine)        │
+│ src/audit/ │  │ src/template/  │  │ src/sync/{mod,state,     │
+│            │  │ (minijinja)    │  │  merge,staging}.rs       │
+└─────┬──────┘  └───────┬────────┘  └───┬─────────┬────────────┘
+      │                 │               │         │
+      │                 ▼               ▼         ▼
+      │        ┌────────────────┐ ┌──────────┐ ┌────────────────┐
+      │        │ sanitizer      │ │ manifest │ │ semantic       │
+      │        │ src/sanitizer/ │ │ .ude.toml│ │ TypeSafe (curl)│
+      │        └────────────────┘ └──────────┘ └────────────────┘
+      ▼                 ▼               ▼
+┌─────────────────────────────────────────────────────────────┐
+│ process: bounded subprocess runner (git, gh, curl)           │
+│ `src/process.rs`                                             │
+└─────────────────────────────────────────────────────────────┘
+      ▼
+┌─────────────────────────────────────────────────────────────┐
+│ Filesystem: project checkout, `.ude/` state, remote cache     │
+│ checkout, central git repo; template tree `templates/`        │
+└─────────────────────────────────────────────────────────────┘
+```
+
+## Component Responsibilities
+
+| Component | Responsibility | File |
+|-----------|----------------|------|
+| CLI definitions | `Cli`, `Commands` (Doctor, Init, Project, Sync), `SyncAction` (Status, Pull, Push{force,pr}, Resolve{file}) | `src/cli/mod.rs` |
+| Command handlers | Dispatch, human/JSON output, exit codes, init materialisation, push boundary checks, template-dir discovery | `src/main.rs` |
+| Auditor | Host checks (`audit_host`) and repo baseline checks (`audit_repo`); `CheckStatus` Pass/Warning/Fail/Critical | `src/audit/mod.rs` |
+| Template renderer | `TemplateContext` detection, `TemplateRenderer::render_str[_checked]`, `should_render` | `src/template/mod.rs` |
+| Sync engine | 3-way compare, scan, pull, push, resolve, remote cache + lock, publication gate over git objects | `src/sync/mod.rs` |
+| Project state | `.ude` state file: ancestors, tombstones, conflicts; versioned load, migration, atomic save | `src/sync/state.rs` |
+| Merge | `merge_texts` (diffy), conflict marker relabel, conflict sidecar rendering | `src/sync/merge.rs` |
+| Staging | `StagedTransaction` all-or-nothing writes/deletes with rollback on drop | `src/sync/staging.rs` |
+| Sanitizer | Secret scanning (vendored gitleaks rules + entropy), path parameterisation, local-only path boundary | `src/sanitizer/mod.rs`, `src/sanitizer/gitleaks.rs`, `src/sanitizer/entropy.rs`, `src/sanitizer/rules/gitleaks.toml` |
+| Manifest | `UdeManifest` parse of `.ude.toml` (sync remote/branch/strategy) | `src/manifest/mod.rs` |
+| Semantic client | Optional TypeSafe System One drift judgment (`TypeSafeClient`, `SemanticDriftVerdict`) via curl config on stdin | `src/semantic/mod.rs` |
+| Process runner | `run_bounded*` with timeouts (`LOCAL_TIMEOUT` 30 s, `NETWORK_TIMEOUT` 60 s), process-group kill, git env scrub, userinfo redaction | `src/process.rs` |
 
 ## Pattern Overview
 
-**Overall:** Modular Monolithic Rust CLI Application (`ude`).
+**Overall:** Single-binary Rust CLI; thin argument layer, fat handler in `main.rs`, domain modules as library-style `pub mod`s declared in `src/main.rs` (no `lib.rs`).
 
 **Key Characteristics:**
-- **Single Executable:** Compiled native binary dispatching subcommands (`doctor`, `init`, `project`, `sync`).
-- **Filesystem & Subprocess Isolation:** Staging operations occur in isolated temporary workspaces (`tempfile::TempDir`) before atomic commit or materialization.
-- **Stateful Convergence Ledger:** Tracks cryptographic file hashes in `.ude/state.json` to enable reliable 3-way reconciliation without requiring persistent daemon processes.
-- **Fail-Safe Sanitization Gate:** All outbound pushes to central repositories pass through deterministic pattern and regex filtering to block secret and path leakage.
+- Reconciling state engine: managed files (`MANAGED_FILES`, `src/sync/mod.rs:264`) are compared against a recorded ancestor and the upstream template (3-way).
+- All external effects go through `src/process.rs` (git, gh, curl) with hard timeouts; no network crate dependencies.
+- Fail-closed: unreadable state is never reset (D-06), writes are staged then committed atomically, publication is refused on any defect.
+- Errors are `Result<_, String>` throughout; handlers translate them to exit codes.
 
-## Conceptual Layers
+## Layers
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    CLI & Dispatcher                         │
-│               (src/main.rs, src/cli/mod.rs)                 │
-└──────────────┬───────────────────────────────┬──────────────┘
-               │                               │
-       ┌───────▼────────┐             ┌────────▼────────┐
-       │     Doctor     │             │    Scaffolder   │
-       │ (src/audit/)   │             │ (src/template/, │
-       └────────────────┘             │  src/manifest/) │
-                                      └────────┬────────┘
-                                               │
-       ┌───────────────────────────────────────▼────────┐
-       │               Sync & Reconciliation            │
-       │           (src/sync/mod.rs, state.rs,          │
-       │                    merge.rs)                   │
-       └──────────────┬────────────────────────┬────────┘
-                      │                        │
-              ┌───────▼────────┐       ┌───────▼────────┐
-              │   Sanitizer    │       │ Semantic Rules │
-              │(src/sanitizer/)│       │(src/semantic/) │
-              └────────────────┘       └────────────────┘
-```
+**CLI / presentation:**
+- Purpose: parse args, call domain, print coloured text or JSON, choose exit code
+- Location: `src/cli/mod.rs`, `src/main.rs`
+- Depends on: every domain module
+- Used by: binary entry only
 
-### 1. CLI & Command Dispatcher (`src/main.rs`, `src/cli/mod.rs`)
+**Domain:**
+- Purpose: audit, render, sync, sanitize, semantic judgment
+- Location: `src/audit/`, `src/template/`, `src/sync/`, `src/sanitizer/`, `src/semantic/`, `src/manifest/`
+- Depends on: `src/process.rs`, filesystem; `sync` uses `crate::sanitizer::Sanitizer` and `crate::process`
+- Used by: `src/main.rs`
 
-- **Purpose:** Parse command-line flags and environment variables via `clap`, format terminal output, and route commands to specific domain handlers.
-- **Dependencies:** Subsystem modules (`audit`, `sync`, `template`, `manifest`).
+**Infrastructure:**
+- Purpose: bounded subprocess execution
+- Location: `src/process.rs`
+- Depends on: `process-wrap` crate
+- Used by: `sync`, `audit`, `semantic`, `main.rs`
 
-### 2. Audit Subsystem (`src/audit/mod.rs`)
+## Data Flow
 
-- **Purpose:** Inspect host machine configuration (SSH keys, GPG signing, global gitconfig, tools) and repository baseline compliance (pre-commit hooks, gitconfig.repo inclusion, allowed signers).
-- **Output:** Structured `AuditReport` vectors for human-readable terminal rendering or JSON serialization.
+### ude doctor
 
-### 3. Template & Scaffolding Engine (`src/template/mod.rs`, `src/manifest/mod.rs`)
+1. Parse `DoctorArgs` (`src/cli/mod.rs:42`)
+2. `Auditor::audit_host` (`src/audit/mod.rs:68`), then `audit_repo` unless `--host-only` (`src/audit/mod.rs:196`)
+3. Print text or JSON (`src/main.rs:23`-`150`); exit 2 on Critical, 1 on Fail
 
-- **Purpose:** Render Jinja templates (`templates/`) into target directories using `minijinja`.
-- **Manifest:** Maps template archetypes (`rust`, `node`, `polyglot`) to required file structures, hooks, and configuration files.
+### ude init
 
-### 4. Bidirectional Sync Engine (`src/sync/mod.rs`, `src/sync/state.rs`, `src/sync/merge.rs`)
+1. Resolve path, refuse a regular file, create dir (`src/main.rs:151`)
+2. Load prior `ProjectState` (`src/sync/state.rs:124`); abort on error
+3. Skip files that already have a record; render templates from `find_templates_dir()` (`src/main.rs:1681`) through `TemplateRenderer` (`src/main.rs:279`, `materialize_template` L1710)
+4. Record ancestors and save state
 
-- **Purpose:** Coordinate bidirectional template distribution between developer working trees and the central upstream configuration repository.
-- **Components:**
-  - `SyncManager`: Handles git clone/fetch/checkout, branch creation, lockfiles, and push publication gates.
-  - `StateLedger`: Manages `.ude/state.json` records storing converged ancestor hashes.
-  - `MergeEngine`: Performs 3-way text reconciliation with `similar` and generates `.conflict` markers.
+### ude sync pull / push
 
-### 5. Sanitizer Subsystem (`src/sanitizer/mod.rs`)
+1. Read `.ude.toml` via `manifest::UdeManifest::parse_str` (`src/main.rs:740`) for remote/branch; CLI `--remote`/`--branch` override
+2. `SyncEngine::ensure_remote_repo[_for_push]` maintains a cached checkout under `RemoteLockGuard` (`src/sync/mod.rs:300`, L1125, L1238)
+3. Pull: `pull_updates` (L1344) 3-way merges, writes conflict sidecars, commits via `StagedTransaction`, then stages state
+4. Push: `push_updates` (L1668) sanitizes (`Sanitizer::scan_bytes`, `parameterize_paths`), optional TypeSafe verdict (`src/main.rs:1055`), `push_to_remote` (L1985) runs the publication gate over trees/commits and pushes or opens a PR via gh (`--pr`)
+5. Exit 1 (`EXIT_DRIFT`) for drift/conflicts/skips, 2 (`EXIT_HARD_FAILURE`) for hard failures
 
-- **Purpose:** Redact personal identifiers, hardcoded paths, and sensitive secrets before updates are pushed to shared upstream repositories.
-- **Mechanism:** Bidirectional token mapping (e.g. `{{ developer_home }}` <-> `/home/user`).
-
-### 6. Semantic Policy & Rules Subsystem (`src/semantic/mod.rs`)
-
-- **Purpose:** Enforce structural project invariants and policy compliance rules (e.g. `RULE_ZERO.md` enforcement).
-
-## Execution Flows
-
-### Flow 1: Doctor Audit (`ude doctor`)
-
-1. User invokes `ude doctor [--host] [--repo <path>] [--format json]`.
-2. `Auditor::new()` initializes check registry.
-3. Host checks execute: binary existence, SSH signing keys, global gitconfig format, tool versions.
-4. Repo checks execute: hook symlinks, tracked config includes, gitleaks rules.
-5. Exit status returned: `0` (clean), `1` (warnings/non-critical drift), `2` (critical failures).
-
-### Flow 2: Project Initialization (`ude init <path> -t <type>`)
-
-1. User invokes `ude init <target_dir> --type rust`.
-2. `TemplateEngine` loads archetype manifest.
-3. Templates rendered into temporary staging directory: `.gitconfig.repo`, hooks, `.gitignore`, agent guidelines.
-4. Target repository initialized (`git init` if needed) and staging files copied safely.
-5. Baseline ancestor state recorded in `.ude/state.json`.
-
-### Flow 3: Upstream Sync (`ude sync pull` / `ude sync push`)
-
-1. `SyncManager` obtains advisory file lock on local upstream cache.
-2. Central repository fetched / pulled in isolated worktree.
-3. **Pull:** Compares local working tree, upstream template, and recorded ancestor in `.ude/state.json`. If 3-way conflict exists, writes `.conflict` files; otherwise safely writes updates and updates ledger.
-4. **Push:** Scans local modified templates, applies `Sanitizer`, stages in upstream branch, commits with `--no-verify --no-gpg-sign`.
-5. Publication Gate: Inspects `git diff-tree --root` of committed commit; checks blob contents for secrets. If verification passes, pushes upstream or creates PR via `gh`.
+**State Management:**
+- Per-project state file under `.ude/` (`ProjectState`, versioned, migrates v1 raw hashes); saved atomically with restrictive mode; symlinked `.ude` refused.
+- Remote cache checkout per remote (`RemoteCache`, `src/sync/mod.rs:354`) guarded by a lock file.
 
 ## Key Abstractions
 
-- **`AuditReport` & `CheckStatus`** (`src/audit/mod.rs`): Encapsulates individual check results, severity levels (`Pass`, `Warn`, `Fail`, `Critical`), remediation advice, and JSON mapping.
-- **`SyncStatusReport` & `SyncFileStatus`** (`src/sync/mod.rs`): Classifies file state as `InSync`, `LocallyModified`, `UpstreamModified`, `Overridden`, `AddedLocally`, or `Deleted`.
-- **`StateLedger` & `AncestorRecord`** (`src/sync/state.rs`): Serialized JSON state storing SHA-256 hashes of converged files to disambiguate local modifications from upstream updates.
-- **`Sanitizer` & `TokenMap`** (`src/sanitizer/mod.rs`): Parameterizes personal tokens into templated Jinja placeholders.
+**SyncEngine:** builder-style (`new`, `with_deletion_history`, `with_extra_env`, `with_limits`) in `src/sync/mod.rs:500`.
+**ProjectState / StagedState:** `src/sync/state.rs`; stage-then-commit.
+**StagedTransaction:** `src/sync/staging.rs:86`; rollback in `Drop`.
+**AuditReport / CheckStatus:** `src/audit/mod.rs`; serialisable for `--format json`.
+**Finding / SanitizationResult:** `src/sanitizer/mod.rs`; findings report rule and line, never the secret value.
+**RunOutput:** `src/process.rs:86`.
 
 ## Entry Points
 
-- **`src/main.rs`**: Single program entry point. Dispatches to CLI commands, formats terminal and JSON outputs, and terminates with POSIX exit codes.
+**Binary `ude`:**
+- Location: `src/main.rs` `main()` (L21)
+- Triggers: CLI
+- Responsibilities: all command handling
 
-## Error Handling Strategy
+**Copier template:**
+- Location: `copier.yaml` + `template/`
+- Triggers: `copier copy` (separate from the `ude` binary; `ude` reads `templates/`)
 
-- All internal fallible operations return `Result<T, Box<dyn std::error::Error>>` or domain-specific error types.
-- Critical operations (pushes, merges, materializations) employ automatic rollback if any validation step fails.
-- Failures print actionable diagnostics in colored stderr text.
+**Repo hooks / CI:** `scripts/hooks/pre-commit`, `scripts/hooks/pre-push`, `.github/workflows/hygiene.yml`, `.github/workflows/supply-chain.yml`, mise tasks in `mise.toml`.
+
+## Architectural Constraints
+
+- **Threading:** synchronous; threads only for pipe readers in `src/process.rs` (`spawn_reader`).
+- **Global state:** none in Rust; shared state is on disk (`.ude/` state file, remote cache + lock).
+- **Circular imports:** none detected; `sync` -> `sanitizer`, `process`; sanitizer tests use `crate::template`.
+- **No lib crate:** modules are declared in `src/main.rs`, so integration tests (`tests/e2e_lifecycle.rs`) drive the binary rather than import APIs.
+- **Templates located at runtime:** `find_templates_dir` searches cwd, `CARGO_MANIFEST_DIR`, exe-relative and XDG data dir; absence is refused.
+- **Edition 2024** (let-chains used).
+
+## Anti-Patterns
+
+### God handler in main.rs
+
+**What happens:** `src/main.rs` (1928 lines) holds all command logic inline in one `match`, including duplicated status-printing loops for host and repo reports in doctor.
+**Why it's wrong:** hard to unit test; changes to one command touch a giant function.
+**Do this instead:** put new command logic in a function or module (pattern: `run_sync_resolve`, `src/main.rs:1652`) and keep the match arm a call.
+
+### Monolithic sync module
+
+**What happens:** `src/sync/mod.rs` is ~19.9k lines (engine + git object parsing + tests).
+**Why it's wrong:** navigation and review cost.
+**Do this instead:** add new sync concerns as sibling files like `src/sync/merge.rs`, `src/sync/staging.rs`.
+
+### Unwrap in output path
+
+**What happens:** `serde_json::to_string_pretty(...).unwrap()` in doctor JSON output (`src/main.rs`).
+**Do this instead:** map errors to `EXIT_HARD_FAILURE` with a message, as init does.
+
+## Error Handling
+
+**Strategy:** `Result<T, String>` in domain code; handlers print `✗` lines to stderr and `std::process::exit` with `EXIT_DRIFT` (1) or `EXIT_HARD_FAILURE` (2); doctor uses literal 1/2.
+
+**Patterns:**
+- Subprocess failures carry a redacted stderr excerpt (`stderr_excerpt`, `redact_userinfo`, `with_excerpt`).
+- Result enums for outcomes: `PullResult`, `PushResult`, `ResolveOutcome`, `MergeOutcome`.
+
+## Cross-Cutting Concerns
+
+**Logging:** no logging crate; `println!`/`eprintln!` with `colored`.
+**Validation:** path safety helpers in `src/sync/mod.rs` (`refuse_symlink_under`, `validate_safe_write_target`); sanitizer gate before publication.
+**Authentication:** delegated to git/gh credentials; TypeSafe key read by `TypeSafeClient` and passed to curl via stdin config, never argv.
 
 ---
 
-*Architecture analysis: 2026-10-11*
-<!-- refreshed: 2026-10-11 -->
+*Architecture analysis: 2026-11-21*

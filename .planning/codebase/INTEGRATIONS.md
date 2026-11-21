@@ -1,77 +1,80 @@
 ---
-last_mapped_commit: 61850bfdb6b4b42c0d948b51354d3dbd1ebe7fb9
-last_mapped_at: 2026-10-12
+last_mapped_commit: 4c989438704756ce0fc9ee95f24d3f493f6606d3
+last_mapped_at: 2026-11-21
 ---
-# Integrations & External Systems
+# External Integrations
 
-**Analysis Date:** 2026-10-11
+**Analysis Date:** 2026-11-21
 
-## Git Subsystem
+## APIs & External Services
 
-**Direct Process Integration:**
-- Execution: Subprocess invocation (`std::process::Command`) invoking system `git` binary.
-- Purpose:
-  - Repository inspection (`git status --porcelain`, `git diff-tree --root -r`, `git rev-parse`).
-  - Remote repository coordination (`git clone --bare`, `git fetch`, `git checkout -B`, `git pull`, `git push`).
-  - Branch lifecycle management (`git checkout`, `git branch -D`, `git reset --hard`, `git clean -fd`).
-  - Configuration verification (`git config --get`, `git config --global`).
-- Safety Mechanisms:
-  - Force `--no-verify` and `--no-gpg-sign` flags during automated synchronization staging commits to avoid recursive hook triggers or interactive PIN prompts.
-  - Verification of HEAD tree blobs post-commit to detect unintended file pollution or leaked secrets before remote pushes (`src/sync/mod.rs`).
+**Semantic classification:**
+- TypeSafe System One API (`api.typesafe.ai`, model `jev-latest`) - classifies rule drift as benign rephrase / project exception / policy shift
+  - SDK/Client: none; `TypeSafeClient` in `src/semantic/mod.rs` spawns `curl` (`--connect-timeout 5 --max-time 15`), passing key and body as a curl config on stdin so the key never appears in argv
+  - Auth: `TYPESAFE_API_KEY` (absent or blank -> client unavailable)
+  - Tests strip the key (`env_remove` in `tests/e2e_lifecycle.rs`) and use a stub `curl` (`typesafe_stub_cli`)
 
-## GitHub CLI (`gh`)
+**Host CLIs invoked:**
+- `git` - repo state, config, push/sync operations (`src/sync/`, `src/cli/mod.rs`, `src/audit/mod.rs`); stderr credentials redacted by `redact_userinfo` in `src/process.rs`
+- gitleaks rules - vendored upstream v8.30.1 ruleset `src/sanitizer/rules/gitleaks.toml` evaluated in-process (`src/sanitizer/gitleaks.rs`), SHA-256 pinned by a test; not the gitleaks binary
+- `sh`, `kill`, `setsid`, `flock`, `sleep` - process control (`src/process.rs` and tests)
+- GPG/SSH signing config is rendered (`templates/universal/generic/allowed_signers.jinja`, `gitconfig.global.jinja`), not called directly
+- MemPalace and Graphify - scaffolded by init (`template/.planning/.mempalace-stage/`, `copier.yaml` toggles `enable_mempalace`, `enable_graphify`); no runtime calls
+- Agent harness configs rendered: `templates/universal/agents/claude/settings.json.jinja`, `templates/universal/agents/codex/hooks.json.jinja`
 
-**PR Mode Integration:**
-- Binary: `gh` on `$PATH`.
-- Purpose: When `ude sync push --pr` is requested, `ude` creates a remote branch, pushes commits, and invokes `gh pr create` with automated title, body, and head/base branch specifications.
-- Error Handling: Detects presence of `gh` via `which::which("gh")`. Warns and provides actionable fallback instructions when `gh` is unauthenticated or missing.
+## Data Storage
 
-## Security & Secret Scanners
+**Databases:**
+- None. Sync state is a local file serialised with serde (`src/sync/state.rs`)
 
-**Gitleaks Integration:**
-- Binary: `gitleaks` on `$PATH`.
-- Purpose: Pre-commit hook checks (`templates/projects/generic/hooks/pre-commit`) and doctor audits (`src/audit/mod.rs`).
-- Rules Configuration: Project-local template `templates/universal/generic/security/gitleaks.toml` defining custom secret detection rules and allowlists.
+**File Storage:**
+- Local filesystem only (staging in `src/sync/staging.rs`)
 
-**SSH & GPG Signing Subsystems:**
-- Integration: Direct audit of `ssh-agent`, `gpg-agent`, `allowed_signers` file, and Git commit signing configuration (`commit.gpgsign`, `gpg.format`, `user.signingkey`).
-- Verified via `src/audit/mod.rs` against host configuration and repo settings.
+**Caching:**
+- None
 
-## Developer Memory & Knowledge Systems
+## Authentication & Identity
 
-**MemPalace:**
-- Integration: Optional project scaffolding stage (`--mempalace`, default enabled).
-- Artifacts: Renders `templates/projects/agents/mempalace.yaml.jinja` into the project root and initializes `.mempalace/` structure for cross-session AI assistant context.
+**Auth Provider:**
+- None for the CLI itself; TypeSafe uses a bearer key from env
 
-**Graphify:**
-- Integration: Optional knowledge graph scaffolding (`--graphify`, default enabled).
-- Artifacts: Scaffolds `.graphify/` configuration and directory markers for AST/graph-based codebase indexing.
+## Monitoring & Observability
 
-## Toolchain & Runtime Managers
+**Error Tracking:**
+- None
 
-**Mise:**
-- Integration: Toolchain declaration rendering (`templates/projects/agents/mise.toml.jinja`).
-- Purpose: Enforces deterministic toolchain versions across environments (e.g. pinned compiler versions, linters, and formatters).
-- Doctor Verification: Audits whether `mise` is installed, active, and managing the project environment.
+**Logs:**
+- Terminal output (`colored`); child stderr is summarised and URL userinfo redacted (`src/process.rs`)
 
-## AI Assistant Environments
+## CI/CD & Deployment
 
-**Claude / Anthropic Desktop:**
-- Scaffolding: `templates/universal/agents/claude/settings.json.jinja`.
-- Guidelines: `templates/universal/generic/rules/RULE_ZERO.md`.
+**Hosting:**
+- GitHub repository; no deployment target
 
-**OpenAI Codex / Hermetic Agents:**
-- Scaffolding: `templates/universal/agents/codex/hooks.json.jinja`.
-- Instructions: `templates/projects/agents/agents.md.jinja`.
+**CI Pipeline:**
+- GitHub Actions on `ubuntu-24.04`, actions pinned by SHA:
+  - `.github/workflows/supply-chain.yml` - gitleaks over full history + `mise run supply-chain` (cargo-deny); on push, PR, weekly cron `0 6 * * 1`, manual
+  - `.github/workflows/hygiene.yml` - `scripts/check-personal-artifacts.sh` on PR/push to `main`/`develop`
+- No build/test workflow, and no hook runs tests: `scripts/hooks/pre-push` runs only cargo-deny; tests are run by hand
+- `.github/dependabot.yml` - weekly grouped github-actions updates targeting `develop`; no cargo updates
+- `.github/secret_scanning.yml` - excludes `src/sanitizer/rules/gitleaks.toml` from GitHub secret scanning
 
-## Central Configuration Store
+## Environment Configuration
 
-**Remote Git Upstream:**
-- Location: Configurable via `.ude.toml` (`central_repo`), CLI flag `--remote <URL>`, or cached in `.ude/state.json`.
-- Protocol: SSH (`git@github.com:...`) or HTTPS.
-- Concurrency: Coordinated via advisory lock files on the upstream repository cache (`src/sync/mod.rs`).
+**Required env vars:**
+- None required; `TYPESAFE_API_KEY` optional
+
+**Secrets location:**
+- Developer environment only; no repo secrets referenced by workflows
+
+## Webhooks & Callbacks
+
+**Incoming:**
+- None
+
+**Outgoing:**
+- None (only the TypeSafe HTTPS request above)
 
 ---
 
-*Integrations analysis: 2026-10-11*
-<!-- refreshed: 2026-10-11 -->
+*Integration audit: 2026-11-21*

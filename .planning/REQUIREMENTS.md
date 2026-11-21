@@ -26,7 +26,7 @@ Requirements for initial release, mapping directly to remediation tracks from [`
 
 ### Doctor & CLI Hardening (Track 3)
 
-- [ ] **CLI-01**: Host doctor implements strict OpenSSH public key parser validating `ssh-ed25519` key structures and comment metadata.
+- [ ] **CLI-01**: Host doctor implements strict OpenSSH public key parser validating `ssh-ed25519` key structures; the comment after the key is free text and is accepted as is, as OpenSSH does.
 - [ ] **CLI-02**: Doctor audits both filesystem executable permissions and Git index mode flags (`100755` vs `100644`) for all repository hooks.
 - [ ] **CLI-03**: Repo doctor canonicalizes relative include paths relative to the Git repository root (`.git/`) to prevent false warnings in subdirectories.
 - [ ] **CLI-04**: All CLI subcommands enforce the strict POSIX exit code contract (`0` = clean, `1` = warning/drift, `2` = critical failure).

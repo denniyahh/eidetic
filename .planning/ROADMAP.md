@@ -164,13 +164,16 @@ Plans:
   4. All CLI invocations return POSIX exit code `0` on clean success, `1` on non-critical warning/drift, and `2` on critical security/system failures.
   5. TypeSafe drift verdicts with confidence < 0.85 or a top-two margin < 0.20 fail closed (never authorize publication); both local and upstream texts are secret-scanned and local-only/overridden files are never transmitted to the API.
 
-**Plans**: 4 plans
+**Plans**: 0/7 plans executed
 
 Plans:
-- [ ] 03-01: Implement strict OpenSSH public key parsing for SSH signing verification in host doctor (`src/audit/mod.rs`).
-- [ ] 03-02: Implement dual filesystem and Git index mode flag audit for repository hooks (`src/audit/mod.rs`).
-- [ ] 03-03: Implement canonical repository-relative path resolution for git includes and enforce exit code contracts (`src/audit/mod.rs`, `src/main.rs`).
-- [ ] 03-04: Enforce TypeSafe confidence/margin guardrails and two-sided pre-transmission secret scanning (`src/semantic/mod.rs`, `src/main.rs`).
+- [ ] 03-01-PLAN.md — Strict OpenSSH allowed_signers parser in host doctor (CLI-01)
+- [ ] 03-02-PLAN.md — Exit-code contract for doctor and sync status, optional tools as Info (CLI-04)
+- [ ] 03-03-PLAN.md — rev-parse repo detection and canonical include.path resolution, git failures as Fail (CLI-03)
+- [ ] 03-04-PLAN.md — Two-sided hook audit: disk exec bit and git index mode (CLI-02)
+- [ ] 03-05-PLAN.md — TypeSafe confidence and margin gate that fails closed, bounded transport (SEC-05)
+- [ ] 03-06-PLAN.md — TypeSafe never sends unscanned, local-only or overridden text; policy_shift and --force (SEC-05)
+- [ ] 03-07-PLAN.md — Exit-contract table across all subcommands and phase gates (CLI-04)
 
 ### Phase 4: Templates, Archetypes & Manifest Decoupling
 
@@ -199,7 +202,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 |-------|----------------|--------|-----------|
 | 1. Sync Engine & State Hermeticity | 11/11 | Complete    | 2026-10-22 |
 | 2. Sanitizer, Boundaries & Security Hardening | 28/28 | Complete    | 2026-11-04 |
-| 3. Doctor & CLI Hardening | 0/4 | Not started | - |
+| 3. Doctor & CLI Hardening | 0/7 | Planned     | - |
 | 4. Templates, Archetypes & Manifest Decoupling | 0/3 | Not started | - |
 
 ## Backlog

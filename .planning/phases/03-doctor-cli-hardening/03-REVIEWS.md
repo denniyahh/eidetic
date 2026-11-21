@@ -76,6 +76,30 @@ Lanes: agy gemini-4-neon-high exit 0, 53 citations; pi deepseek-flash exit 0, 23
 
 - **R29** — The agreement check assumes TypeSafe's confidence equals (3·p_max − 1)/2 within 0.01 (docs citation only; 03-05-PLAN.md:231 records no live call). If live answers do not satisfy it, every real benign verdict fails closed and agent rules can never publish with a key set, while all synthetic tests pass. The repo's own fixture (`src/semantic/mod.rs:255-266`, 0.92/0.08 with 0.89) sits right at the tolerance. One recorded live call would settle it (pi S1).
 
+
+# Round 3 — adversarial, c794116 (2026-11-21, final Tier A round)
+
+Lanes: agy exit 0, 46 citations; pi exit 0, 26 citations; **codex DROPPED** (usage limit until 2026-11-23). **No critical finding from either lane.** pi re-probed the R22 grammar on OpenSSH_10.6p2 and confirmed R3, R5, R16, R18, R21, R22, R23 and R28 closed.
+
+## Major
+
+- [ ] **R30 — After-push "published" lines are false under `--pr`.** 03-06-PLAN.md:167 prints after `push_to_remote` returns Ok, but with `--pr` Ok means a proposal branch was pushed and nothing was published (`src/main.rs:1263` `if !pr`, :1293). 03-10 already excludes --pr for its own line. Add the --pr case and a row. *pi C1; verified.*
+- [ ] **R31 — Home paths reach the API when the root cannot be parameterized.** `is_parameterizable_root` is false for HOME=/ (`src/sanitizer/mod.rs:135-140`), so 03-08's "no home or XDG path reaches the API" (03-08-PLAN.md:24, :35) is false in a container; row (e) uses a normal home. Fix: state the claim's scope or refuse to send when the root is not parameterizable; add a HOME=/ row. *pi C4; verified.*
+- [ ] **R32 — 03-06's unreadable-file contract contradicts the code.** scan_project reads both files first (`src/sync/mod.rs:896,904`) and fails on EACCES, so unreadable AGENTS.md or template ends in "could not classify" and exit 2, not the planned not-authorised line with exit 1/0 (03-06-PLAN.md:29); the template_has_logic Err arm also exits 2. :133 and :135 disagree on arm order and wording. Fix: make 03-06:29 match (exit 2 for read failures) and add rows. *agy F3; plan-text + code verified.*
+- [ ] **R33 — set_executable becomes fatal for a template the tree does not ship.** `materialize_template` returns Ok without writing when the source is missing (`src/main.rs:1718-1720`), and all three callers then call set_executable; 03-09 makes NotFound an Err → init exits 2 on partial template trees. Fix: materialize_template returns whether it wrote; chmod only then. *agy F2; plan-text + code verified.*
+- [ ] **R34 — 03-10 row (a) cannot reach the read it tests.** After a successful init the file is recorded and skipped (`src/main.rs:548-550`); a 0o000 untracked file fails at write first. Use an untracked 0o200 file (as `tests/e2e_lifecycle.rs:5028`). *agy F1; reviewer-verified.*
+- [ ] **R35 — Score checks lack signed-direction controls.** No row has sum < 1 or confidence < derived, and no Ok row inside the sum tolerance, so dropping `.abs()` or zeroing the tolerance survives. Add the three rows. *agy F6; plan-text.*
+- [ ] **R36 — OpenSSH's option quoting treats any `\"` as an escaped quote; a backslash does not escape a backslash.** `namespaces="foo\\"` is rejected (252) by OpenSSH but would Pass; `namespaces="foo\\"bar"` is accepted but would be Critical. Match OpenSSH's preceding-byte rule; add both rows to the fixture. *agy F5; probed by reviewer.*
+- [ ] **R37 — The R29 live answer can confirm nothing.** A trivial edit returns p_max ≈ 1.0, where every candidate confidence formula gives 1.0. Require the recorded answer to have p_max in 0.80–0.98 (an edit chosen to be borderline). Also: 03-05 keeps `autonomous: true` with an operator precondition, and Task 2 has no automated check that the file exists. *agy F4, pi C2; plan-text.*
+- [ ] **R38 — D-21 in 03-CONTEXT.md still names the 0.90/0.30 positive control, which the R4/R17 checks now make impossible.** A verifier reading CONTEXT fails a correct implementation. Needs the operator to amend D-21 or accept the plan's recorded change. *pi C3; arithmetic verified.*
+- [ ] **R39 — CLI-01's "comment metadata" clause is silently dropped.** REQUIREMENTS.md:29 says the parser validates comment metadata; 03-01 ignores comments (OpenSSH treats them as free text). Needs the operator to reword CLI-01 or define what is validated. *pi C6; verified.*
+
+## Minor
+
+- [ ] **R40** — The runner-up tie row (03-05-PLAN.md:159) cannot observe its assertion: 0.6/0.2/0.2 passes check_margin (pi C5).
+- [ ] **R41** — hook_index_modes has no unit test, so 03-07's audit:: mutation run leaves `Ok(Vec::new())` alive (agy F7).
+- [ ] **R42** — A symlinked AGENTS.md now prints two skip lines; 03-06-PLAN.md:165-166 repeat one paragraph (pi S, speculation).
+
 ## Process notes
 
 - 2026-11-21: this round's replan (`/gsd-plan-phase 3 --reviews`) ran outside DevFlow by operator choice, because DevFlow's Plan stage has no `--reviews` route (denniyahh/devflow#250). Later stages are meant to run through DevFlow.

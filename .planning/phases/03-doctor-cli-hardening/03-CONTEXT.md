@@ -101,10 +101,14 @@ planning.
   (`is_local_only_path`) or in `SyncStatus::Overridden`, skip the API call. It is not publishable
   anyway. The symlink refusal stays.
 - **D-21:** Tests use a fake TypeSafe endpoint (an injectable URL or transport), with no network. They
-  cover: benign at 0.90/0.30 → published (the positive control); benign at 0.84 → skipped, exit 1;
-  benign at 0.90/0.19 → skipped, exit 1; timeout → skipped, exit 1; an upstream secret → the fake
+  cover: a self-consistent benign answer at confidence 0.90 (probabilities 0.9333 / 0.0467 / 0.02) →
+  published (the positive control); a self-consistent benign answer at 0.84 (0.8933 / 0.0667 / 0.04) →
+  skipped, exit 1; benign at 0.90 with a 0.19 margin (0.50 / 0.31 / 0.19, inconsistent by construction,
+  since no self-consistent answer at 0.85 or more has a margin below 0.80) → skipped, exit 1; timeout → skipped, exit 1; an upstream secret → the fake
   endpoint records **zero** requests; local-only or overridden → zero requests. Assert on the request
   count, not only on the exit code.
+  *Amended 2026-11-21 by the operator (review R38): the original 0.90/0.30 control is an inconsistent
+  pair that the confidence-agreement and sum checks (reviews R4, R17) correctly reject.*
 
 ### Claude's Discretion
 - Exact names (`CheckStatus::Info`, helper functions), the parser module layout, and whether the

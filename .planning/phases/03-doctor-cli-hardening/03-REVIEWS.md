@@ -45,3 +45,12 @@ Verification: each finding below marked **verified** was checked by the orchestr
 
 - macOS `BaseDirs::config_dir()` ignoring XDG (agy S-02): speculation, no macOS target in this phase.
 - NaN/infinity rows unreachable through serde (pi S4): the rows exist for mutation coverage; no change.
+
+## Process notes
+
+- 2026-11-21: this round's replan (`/gsd-plan-phase 3 --reviews`) ran outside DevFlow by operator choice, because DevFlow's Plan stage has no `--reviews` route (denniyahh/devflow#250). Later stages are meant to run through DevFlow.
+
+## Plan-Revision Conflicts
+
+<!-- gsd:plan-revision-conflicts:start -->
+<!-- gsd:plan-revision-conflicts:end -->

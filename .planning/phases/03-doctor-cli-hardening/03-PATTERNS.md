@@ -14,7 +14,8 @@ All line numbers are against branch `gsd/phase-03-doctor-cli-hardening` at the c
 | `src/audit/mod.rs` | service (diagnostics) | request-response (git subprocess) | same file: `sync_state_tracking_status` + `git_exit_flag` (lines 356-393) | exact |
 | `src/semantic/mod.rs` | service (HTTP client + gate) | request-response | `src/process.rs` `run_bounded_with_input` (137-147); same file `curl_config` (185-210) | role-match |
 | `src/main.rs` | controller (CLI dispatcher) | request-response | same file: push skip → `EXIT_DRIFT` (1318-1326), pull conflicts → `EXIT_DRIFT` (1019-1021) | exact |
-| `src/sync/mod.rs` | service (visibility change only) | — | same file: `pub fn local_override_path` (4196-4205) | exact |
+| `src/sync/mod.rs` | service (sync engine) | request-response | visibility change: same file `pub fn local_override_path` (4196-4205); plan 03-08: Gate 3 in `push_updates` (1805-1822) moved unchanged into `pub fn publish_bytes`, the `PushResult::Success` field pattern (161-185) for `skipped_changed`, and a new `pub enum AgentRules` replacing the agent-rules bool | exact |
+| `src/cli/mod.rs` | config (clap argument definitions) | — | same file: `InitArgs.project_type` `value_parser = ["rust", "node", "polyglot", "generic"]` (66-69), copied for `DoctorArgs.format` by plan 03-09 | exact |
 | `tests/e2e_lifecycle.rs` | test (e2e) | request-response (spawned binary) | `typesafe_stub_cli` (4564-4594), `test_doctor_critical_security_exit_code_2_and_negative_control` (272-326), `sync_cli_with_env` (1383-1411) | exact |
 | `Cargo.toml` | config | — | existing `[dependencies]` entries; `deny.toml` licence allow list | exact |
 
@@ -267,7 +268,11 @@ i.e. collect a `needs_attention` flag over the loop using a pure `fn status_need
 
 ---
 
-### `src/sync/mod.rs` (visibility change only)
+### `src/sync/mod.rs` (visibility change; plan 03-08 adds AgentRules and moves Gate 3 into publish_bytes)
+
+**Plan 03-08 (review round 1):** add `pub enum AgentRules { Withheld, Forced, Authorised { sha256 } }` with `authorise`, `allows_edit`, `allows_deletion`, `permits_bytes` (digest via the existing `sha2` dependency); move the Gate 3 block of `push_updates` (`src/sync/mod.rs:1805-1822`, parameterize_paths plus the existing template's line endings) unchanged into `pub fn publish_bytes`, called by `push_updates` and by the main.rs TypeSafe block; add `skipped_changed: Vec<PathBuf>` to `PushResult::Success` beside the other skip lists (161-185).
+
+The original visibility change:
 
 **Analog:** `pub fn local_override_path` directly above it (`src/sync/mod.rs:4194-4205`).
 
@@ -284,6 +289,12 @@ fn check_for_override(local_root: &Path, rel: &Path) -> bool {
 }
 ```
 Make it `pub` with a `///` doc line (Rust rule: `///` on public items), as `local_override_path` has. Existing internal caller at `src/sync/mod.rs:931` is unaffected. `refuse_symlink_under` (`src/sync/mod.rs:3964`) is already `pub` and stays as the guard.
+
+---
+
+### `src/cli/mod.rs` (config, plan 03-09)
+
+**Analog:** `InitArgs.project_type` (`src/cli/mod.rs:66-69`), which restricts its values with `value_parser = ["rust", "node", "polyglot", "generic"]`. Plan 03-09 gives `DoctorArgs.format` (`src/cli/mod.rs:51-53`) `value_parser = ["text", "json"]` beside its `default_value = "text"`; clap then rejects any other value with exit 2.
 
 ---
 

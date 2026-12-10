@@ -40,6 +40,34 @@ UDE connects local host environments and project checkouts with the central conf
   - **Sanitization Gate**: Scrubbing of high-entropy secrets and automatic parameterization of user paths (`{{ user.home }}`).
   - **Semantic Intelligence**: Optional TypeSafe System One (Jev) semantic drift classification and credential screening.
 
+### Exit codes
+
+`ude doctor` uses the same exit codes in text and JSON. `ude sync status` reports managed-file drift through its exit code.
+
+| Code | `ude doctor` | `ude sync status` |
+| --- | --- | --- |
+| 0 | Checks pass or report informational findings, such as missing optional tools. | Managed files need no action. Local overrides and unmanaged files are informational. |
+| 1 | At least one warning needs attention. | At least one managed file has a change, deletion or conflict to review. |
+| 2 | A check failed or a critical security invariant was violated. | Status could not complete because of an operational failure, such as invalid sync state. |
+
+`ude sync status` previously exited 0 when it reported drift. Scripts that used its exit code now need to handle 1. Use an `if` condition to capture the real code when `set -e` is active.
+
+<!-- ude-sync-status-example -->
+```sh
+set -e
+
+if ude sync status; then
+    printf '%s\n' 'Sync status is clean.'
+else
+    result=$?
+    case "$result" in
+        1) printf '%s\n' 'Sync drift needs attention.' ;;
+        2) printf '%s\n' 'Sync status failed.' >&2; exit 2 ;;
+        *) exit "$result" ;;
+    esac
+fi
+```
+
 ---
 
 ## 3. Repository Structure

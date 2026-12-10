@@ -32,9 +32,14 @@ fn doctor_exit_code<'a>(reports: impl IntoIterator<Item = &'a audit::AuditReport
     code
 }
 
-#[cfg(test)]
-fn status_needs_attention(_status: &sync::SyncStatus) -> bool {
-    false
+/// Changes, deletions and conflicts need attention. Stable statuses are informational.
+fn status_needs_attention(status: &sync::SyncStatus) -> bool {
+    use sync::SyncStatus::*;
+    match status {
+        LocallyModified | UpstreamModified | Merged | Conflicted | LocalDeleted
+        | UpstreamDeleted | BothDeleted | ConflictPending => true,
+        InSync | Overridden | MissingUpstream | Unmanaged | Absent => false,
+    }
 }
 
 fn main() {
@@ -822,7 +827,9 @@ fn main() {
                             std::process::exit(EXIT_HARD_FAILURE);
                         }
                     };
+                    let mut attention_count = 0;
                     for s in states {
+                        attention_count += usize::from(status_needs_attention(&s.status));
                         match s.status {
                             sync::SyncStatus::InSync => {
                                 println!(
@@ -937,6 +944,13 @@ fn main() {
                                 );
                             }
                         }
+                    }
+                    if attention_count > 0 {
+                        eprintln!(
+                            "  {} {attention_count} managed file(s) need attention; see the lines above",
+                            "!".yellow()
+                        );
+                        std::process::exit(EXIT_DRIFT);
                     }
                 }
                 cli::SyncAction::Pull => {
@@ -1356,7 +1370,7 @@ fn main() {
                                 path.display(),
                                 reason
                             );
-                            std::process::exit(1);
+                            std::process::exit(EXIT_DRIFT);
                         }
                         sync::PushResult::ReversibilityBlocked { path, reason } => {
                             let path = path.display();

@@ -170,11 +170,8 @@ fn test_cli_e2e_init_and_sync_lifecycle() {
         .args(["sync", "status"])
         .output()
         .expect("ude sync status execution");
+    assert_status_exit(&status_output2, 1, "mise.toml: Locally Modified");
     let stdout2 = String::from_utf8_lossy(&status_output2.stdout);
-    assert!(
-        stdout2.contains("mise.toml: Locally Modified"),
-        "Output was: {stdout2}"
-    );
     assert!(
         stdout2.contains(".gitconfig: In Sync"),
         "Output was: {stdout2}"
@@ -2069,7 +2066,7 @@ fn test_force_does_not_bypass_upstream_moved() {
     let ancestor_before = mise_ancestor(&project);
 
     let status = ude(&project, &["sync", "status", "--remote", &bare_url]);
-    assert_eq!(status.status.code(), Some(0), "{}", outputs(&status));
+    assert_status_exit(&status, 1, "mise.toml: Locally Modified");
 
     // Another machine publishes between UDE's fetch and its push: the cache's
     // post-checkout hook (run by ensure_remote_repo's `git checkout -B` after the fetch)
@@ -2288,7 +2285,7 @@ impl CliPushWorld {
             &self.project,
             &["sync", "status", "--remote", &self.bare_url],
         );
-        assert_eq!(status.status.code(), Some(0), "{}", outputs(&status));
+        assert_status_exit(&status, 1, "mise.toml: Locally Modified");
         let checkout = remote_cache_checkout(&self.temp.path().join("cache"));
         let hook = checkout.join(".git/hooks").join(name);
         fs::create_dir_all(hook.parent().unwrap()).unwrap();
@@ -2788,7 +2785,7 @@ fn test_cli_push_with_relative_remote_path_publishes() {
         world.bare.canonicalize().unwrap()
     );
     let status = world.ude(&world.project, &["sync", "status", "--remote", &relative]);
-    assert_eq!(status.status.code(), Some(0), "{}", outputs(&status));
+    assert_status_exit(&status, 1, "mise.toml: Locally Modified");
     let push = world.ude(
         &world.project,
         &["sync", "push", "--force", "--remote", &relative],
@@ -2813,7 +2810,7 @@ fn test_cli_status_and_pull_run_no_ls_remote() {
     let url = world.bare_url.as_str();
 
     let (status, lines) = world.ude_logging_git(&["sync", "status", "--remote", url]);
-    assert_eq!(status.status.code(), Some(0), "{}", outputs(&status));
+    assert_status_exit(&status, 1, "mise.toml: Locally Modified");
     assert!(!lines.is_empty(), "the shim logged nothing");
     assert!(!lines.iter().any(is_ls_remote), "status: {lines:#?}");
 
@@ -2978,7 +2975,7 @@ fn assert_cli_push_reads_the_remote_twice(extra_args: &[&str]) {
     let world = cli_push_world();
     let url = world.bare_url.as_str();
     let status = world.ude(&world.project, &["sync", "status", "--remote", url]);
-    assert_eq!(status.status.code(), Some(0), "{}", outputs(&status));
+    assert_status_exit(&status, 1, "mise.toml: Locally Modified");
     let mut args = vec!["sync", "push", "--force", "--remote", url];
     args.extend_from_slice(extra_args);
 
@@ -3181,7 +3178,7 @@ fn test_cli_direct_push_reports_upstream_moved_during_fetch() {
         &world.project,
         &["sync", "status", "--remote", &world.bare_url],
     );
-    assert_eq!(status.status.code(), Some(0), "{}", outputs(&status));
+    assert_status_exit(&status, 1, "mise.toml: Locally Modified");
     let checkout = remote_cache_checkout(&world.temp.path().join("cache"));
     let tree = world.git.output(&world.bare, &["rev-parse", "main^{tree}"]);
     let moved = world.git.output(
@@ -5148,9 +5145,9 @@ fn test_dangling_state_symlink_fails_loudly() {
 
     let state = project.join(".ude/state.json");
     fs::remove_file(&state).unwrap();
-    // Negative control: no state file at all is a fresh project, not an error.
+    // A missing state file still allows a comparison, which reports the file conflict.
     let status = ude(&project, &["sync", "status"]);
-    assert_eq!(status.status.code(), Some(0), "{}", outputs(&status));
+    assert_status_exit(&status, 1, "mise.toml: Conflicted");
 
     symlink(temp.path().join("does-not-exist"), &state).unwrap();
     let status = ude(&project, &["sync", "status"]);

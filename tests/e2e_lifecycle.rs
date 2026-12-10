@@ -5442,7 +5442,6 @@ fn typesafe_stub_cli(root: &Path) -> (impl Fn(&Path, &[&str]) -> Output, PathBuf
 #[cfg(unix)]
 enum StubReply {
     Json(String),
-    #[allow(dead_code)]
     Exit(i32),
 }
 
@@ -5614,6 +5613,262 @@ fn test_push_typesafe_check_does_not_follow_symlinked_agents() {
     let push = ude(&project, &["sync", "push"]);
     let sent = fs::read_to_string(&log).unwrap_or_default();
     assert!(sent.contains("PRIVATE_PROSE_MARKER"), "{}", outputs(&push));
+}
+
+#[cfg(unix)]
+#[test]
+fn test_typesafe_fail_closed_rows() {
+    let json = |choice, confidence, scores| {
+        StubReply::Json(typesafe_choice_reply(choice, confidence, scores).to_string())
+    };
+    let mut extra_key = typesafe_choice_reply("benign_rephrase", 0.90, [0.9333, 0.0467, 0.02]);
+    extra_key["answers"]["drift_classification"]["probabilities"]["BODY_MARKER_3456"] = 0.into();
+    let rows = [
+        (
+            "margin",
+            json("benign_rephrase", 0.90, [0.50, 0.31, 0.19]),
+            "benign_rephrase 0.5 against project_exception 0.31",
+        ),
+        (
+            "agreement",
+            json("benign_rephrase", 0.99, [0.9467, 0.0333, 0.02]),
+            "disagrees with its probabilities",
+        ),
+        (
+            "derived confidence",
+            json("benign_rephrase", 0.85, [0.894, 0.066, 0.04]),
+            "the probabilities give confidence",
+        ),
+        (
+            "sum",
+            json("benign_rephrase", 0.90, [0.9333, 0.73, 0.73]),
+            "sum to",
+        ),
+        ("timeout", StubReply::Exit(28), "timed out"),
+        (
+            "invalid JSON",
+            StubReply::Json("not json BODY_MARKER_5678".into()),
+            "not a valid System One answer",
+        ),
+        (
+            "unknown choice",
+            json("BODY_MARKER_9012", 0.90, [0.9333, 0.0467, 0.02]),
+            "TypeSafe returned an unknown choice",
+        ),
+        (
+            "unexpected probability key",
+            StubReply::Json(extra_key.to_string()),
+            "probabilities must name exactly",
+        ),
+    ];
+    for (case, reply, expected) in rows {
+        let temp = tempdir().unwrap();
+        let (ude, count) = typesafe_stub_reply(temp.path(), reply);
+        let project = typesafe_edited_project(temp.path(), &ude);
+        let template = project.join(AGENTS_TEMPLATE);
+        let original = fs::read(&template).unwrap();
+
+        let push = ude(&project, &["sync", "push"]);
+        assert_eq!(push.status.code(), Some(1), "{case}: {}", outputs(&push));
+        assert_eq!(fs::read(&template).unwrap(), original, "{case}");
+        assert_eq!(
+            fs::read_to_string(&count).unwrap().lines().count(),
+            1,
+            "{case}"
+        );
+        assert!(
+            fs::read(temp.path().join("key_env.txt"))
+                .unwrap()
+                .is_empty(),
+            "{case}"
+        );
+        assert_eq!(
+            fs::read_to_string(temp.path().join("path_env.txt")).unwrap(),
+            "set",
+            "{case}"
+        );
+
+        let stderr = String::from_utf8_lossy(&push.stderr);
+        assert!(
+            stderr.contains("TypeSafe check failed closed") && stderr.contains(expected),
+            "{case}: {stderr}"
+        );
+        if case == "margin" {
+            assert!(stderr.contains("is below 0.2"), "{stderr}");
+        } else if case == "derived confidence" {
+            assert!(stderr.contains("below 0.85"), "{stderr}");
+        }
+        let output = outputs(&push);
+        assert!(
+            !output.contains("BODY_MARKER_") && !output.contains("stub-key"),
+            "{case}: response text or credential reached output"
+        );
+    }
+}
+
+#[cfg(unix)]
+fn typesafe_loopback_cli(root: &Path, port: u16) -> impl Fn(&Path, &[&str]) -> Output {
+    use std::os::unix::fs::PermissionsExt;
+    let real_curl = which::which("curl").expect("real curl is on PATH");
+    let stub_bin = root.join("loopback_bin");
+    fs::create_dir(&stub_bin).unwrap();
+    let shim = stub_bin.join("curl");
+    // The test rewrites exactly one endpoint, disables proxies, and permits only loopback HTTP.
+    fs::write(
+        &shim,
+        r#"#!/bin/sh
+set -eu
+replaced=0
+for arg do
+    shift
+    if [ "$arg" = https://api.typesafe.ai/v1/systemone ]; then
+        arg="$UDE_TEST_TYPESAFE_LOOPBACK"
+        replaced=$((replaced + 1))
+    fi
+    set -- "$@" "$arg"
+done
+[ "$replaced" -eq 1 ]
+exec "$UDE_TEST_TYPESAFE_REAL_CURL" -q --noproxy '*' --proto '=http' --http1.1 "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(std::iter::once(stub_bin).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap()
+    .into_string()
+    .expect("UTF-8 fixture PATH");
+    sync_cli_with_env(
+        root,
+        vec![
+            ("PATH".into(), path),
+            ("TYPESAFE_API_KEY".into(), "stub-key".into()),
+            (
+                "UDE_TEST_TYPESAFE_REAL_CURL".into(),
+                real_curl.to_str().unwrap().into(),
+            ),
+            (
+                "UDE_TEST_TYPESAFE_LOOPBACK".into(),
+                format!("http://127.0.0.1:{port}/systemone"),
+            ),
+        ],
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn test_typesafe_http_status_gate() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let mut reply = typesafe_choice_reply("benign_rephrase", 0.90, [0.9333, 0.0467, 0.02]);
+    reply["model"] = "BODY_MARKER_HTTP_STATUS".into();
+    let body = reply.to_string();
+    for (status, reason, expected) in [(200, "OK", 0), (503, "Service Unavailable", 1)] {
+        let temp = tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let ude = typesafe_loopback_cli(temp.path(), listener.local_addr().unwrap().port());
+        let project = typesafe_edited_project(temp.path(), &ude);
+        let template = project.join(AGENTS_TEMPLATE);
+        let original = fs::read(&template).unwrap();
+        let edited = fs::read(project.join(".agents/AGENTS.md")).unwrap();
+        let response = format!(
+            "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (done, stop) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            loop {
+                let (stream, _) = match listener.accept() {
+                    Ok(connection) => connection,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if !matches!(
+                            stop.recv_timeout(Duration::from_millis(10)),
+                            Err(mpsc::RecvTimeoutError::Timeout)
+                        ) {
+                            break;
+                        }
+                        continue;
+                    }
+                    Err(error) => panic!("loopback accept failed: {error}"),
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                stream
+                    .set_write_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = BufReader::new(stream);
+                let mut line = String::new();
+                request.read_line(&mut line).unwrap();
+                assert!(line.starts_with("POST /systemone "));
+                let mut length = None;
+                let mut fixture_key = false;
+                loop {
+                    line.clear();
+                    assert!(
+                        request.read_line(&mut line).unwrap() > 0,
+                        "incomplete fixture headers"
+                    );
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some((name, value)) = line.split_once(':') {
+                        if name.eq_ignore_ascii_case("content-length") {
+                            length = Some(value.trim().parse::<usize>().unwrap());
+                        }
+                        if name.eq_ignore_ascii_case("authorization") {
+                            fixture_key = value.trim() == "Bearer stub-key";
+                        }
+                    }
+                }
+                assert!(fixture_key, "expected synthetic credential");
+                let length = length.expect("fixture Content-Length");
+                assert!(length < 1024 * 1024);
+                let mut payload = vec![0; length];
+                request.read_exact(&mut payload).unwrap();
+                requests.push(serde_json::from_slice::<serde_json::Value>(&payload).unwrap());
+                request.get_mut().write_all(response.as_bytes()).unwrap();
+            }
+            requests
+        });
+
+        let push = ude(&project, &["sync", "push"]);
+        done.send(()).unwrap();
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 1, "HTTP {status}");
+        assert_eq!(
+            requests[0]["state"]["proposed_update"]
+                .as_str()
+                .unwrap()
+                .as_bytes(),
+            edited.as_slice()
+        );
+        assert_eq!(
+            push.status.code(),
+            Some(expected),
+            "HTTP {status}: {}",
+            outputs(&push)
+        );
+        assert_eq!(
+            fs::read(&template).unwrap(),
+            if expected == 0 { edited } else { original }
+        );
+        let output = outputs(&push);
+        assert!(
+            !output.contains("BODY_MARKER_HTTP_STATUS") && !output.contains("stub-key"),
+            "HTTP {status} exposed fixture content"
+        );
+        if status == 503 {
+            assert!(String::from_utf8_lossy(&push.stderr).contains("HTTP status 503"));
+        }
+    }
 }
 
 #[cfg(unix)]

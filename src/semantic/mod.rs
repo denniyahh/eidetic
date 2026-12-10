@@ -60,6 +60,14 @@ pub enum SemanticDriftVerdict {
     Uncertain(String),
 }
 
+#[cfg(test)]
+pub fn authorize_benign(
+    _confidence: f64,
+    _probabilities: &HashMap<String, f64>,
+) -> Result<(), String> {
+    Ok(())
+}
+
 #[derive(Default)]
 pub struct TypeSafeClient {
     api_key: Option<String>,
@@ -212,6 +220,42 @@ fn curl_config_quote(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn choice_probabilities(scores: [f64; 3]) -> HashMap<String, f64> {
+        ["benign_rephrase", "project_exception", "policy_shift"]
+            .into_iter()
+            .map(str::to_owned)
+            .zip(scores)
+            .collect()
+    }
+
+    #[test]
+    fn test_authorize_benign_confidence_rows() {
+        let rows = [
+            (0.90, [0.9333, 0.0467, 0.02], None),
+            (
+                0.84,
+                [0.8933, 0.0667, 0.04],
+                Some("confidence 0.84 is below 0.85"),
+            ),
+            (0.85, [0.90, 0.06, 0.04], None),
+            (
+                0.8499,
+                [0.8999, 0.06, 0.0401],
+                Some("confidence 0.8499 is below 0.85"),
+            ),
+            (1.0, [1.0, 0.0, 0.0], None),
+        ];
+        for (confidence, scores, expected) in rows {
+            let decision = authorize_benign(confidence, &choice_probabilities(scores));
+            if let Some(reason) = expected {
+                let error = decision.expect_err("below-threshold confidence must refuse");
+                assert!(error.contains(reason), "{error}");
+            } else {
+                assert_eq!(decision, Ok(()), "confidence={confidence}");
+            }
+        }
+    }
 
     /// Real curl parses the config: the received header and body equal the inputs,
     /// including quotes, backslashes and newlines.

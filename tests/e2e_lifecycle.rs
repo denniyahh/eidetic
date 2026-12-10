@@ -5440,6 +5440,154 @@ fn typesafe_stub_cli(root: &Path) -> (impl Fn(&Path, &[&str]) -> Output, PathBuf
 }
 
 #[cfg(unix)]
+enum StubReply {
+    Json(String),
+    #[allow(dead_code)]
+    Exit(i32),
+}
+
+/// Installs a fixture curl that records each request. Zero requests leaves the count file absent.
+#[cfg(unix)]
+fn typesafe_stub_reply(
+    root: &Path,
+    reply: StubReply,
+) -> (impl Fn(&Path, &[&str]) -> Output, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let stub_dir = root.join("stub_bin");
+    fs::create_dir_all(&stub_dir).unwrap();
+    let mut script = r#"#!/bin/sh
+set -eu
+root="$UDE_TEST_TYPESAFE_STUB_ROOT"
+printf '%s\n' request >> "$root/curl_count.txt"
+printf '%s\n' "$@" > "$root/curl_argv.txt"
+printf '%s' "${TYPESAFE_API_KEY+set}" > "$root/key_env.txt"
+printf '%s' "${PATH+set}" > "$root/path_env.txt"
+cat > "$root/curl_request.json""#
+        .to_owned();
+    match reply {
+        StubReply::Json(body) => {
+            fs::write(root.join("curl_response.json"), body).unwrap();
+            script.push_str("\ncat \"$root/curl_response.json\"\n");
+        }
+        StubReply::Exit(code) => script.push_str(&format!("\nexit {code}\n")),
+    }
+    let curl = stub_dir.join("curl");
+    fs::write(&curl, script).unwrap();
+    fs::set_permissions(&curl, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(std::iter::once(stub_dir).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap()
+    .into_string()
+    .expect("UTF-8 fixture PATH");
+    let ude = sync_cli_with_env(
+        root,
+        vec![
+            ("PATH".to_string(), path),
+            ("TYPESAFE_API_KEY".to_string(), "stub-key".to_string()),
+            (
+                "UDE_TEST_TYPESAFE_STUB_ROOT".to_string(),
+                root.to_str().unwrap().to_string(),
+            ),
+        ],
+    );
+    (ude, root.join("curl_count.txt"))
+}
+
+#[cfg(unix)]
+fn typesafe_choice_reply(
+    choice: &str,
+    confidence: f64,
+    probabilities: [f64; 3],
+) -> serde_json::Value {
+    let [benign, exception, policy] = probabilities;
+    serde_json::json!({
+        "model": "fixture-model",
+        "answers": { "drift_classification": {
+            "type": "choice",
+            "choice": choice,
+            "confidence": confidence,
+            "probabilities": {
+                "benign_rephrase": benign,
+                "project_exception": exception,
+                "policy_shift": policy
+            }
+        }}
+    })
+}
+
+#[cfg(unix)]
+const TYPESAFE_FIXTURE_EDIT: &str = "A benign rewording.";
+
+#[cfg(unix)]
+fn typesafe_edited_project(root: &Path, ude: &impl Fn(&Path, &[&str]) -> Output) -> PathBuf {
+    let project = project_with_local_templates(root, "project");
+    reinit_rust(ude, &project);
+    append_to(
+        &project.join(".agents/AGENTS.md"),
+        &format!("\n{TYPESAFE_FIXTURE_EDIT}\n"),
+    );
+    project
+}
+
+#[cfg(unix)]
+#[test]
+fn test_typesafe_low_confidence_fails_closed() {
+    let cases = [
+        ("below threshold", 0.84, [0.8933, 0.0667, 0.04], false, 1),
+        ("accepted", 0.90, [0.9333, 0.0467, 0.02], false, 0),
+        ("forced", 0.84, [0.8933, 0.0667, 0.04], true, 0),
+    ];
+    for (label, confidence, probabilities, force, expected) in cases {
+        let temp = tempdir().unwrap();
+        let body = typesafe_choice_reply("benign_rephrase", confidence, probabilities);
+        let (ude, count) = typesafe_stub_reply(temp.path(), StubReply::Json(body.to_string()));
+        let project = typesafe_edited_project(temp.path(), &ude);
+        let templates = project.join(AGENTS_TEMPLATE);
+        let original = fs::read(&templates).unwrap();
+        append_to(&project.join(".gitignore"), "\n# Ordinary fixture edit\n");
+        let mut args = vec!["sync", "push"];
+        if force {
+            args.push("--force");
+        }
+        let result = ude(&project, &args);
+        assert_eq!(
+            result.status.code(),
+            Some(expected),
+            "{label}: {}",
+            outputs(&result)
+        );
+        assert_eq!(
+            fs::read_to_string(&count).unwrap().lines().count(),
+            1,
+            "{label}"
+        );
+        let rendered = fs::read_to_string(&templates).unwrap();
+        assert_eq!(
+            rendered.contains(TYPESAFE_FIXTURE_EDIT),
+            expected == 0,
+            "{label}"
+        );
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        if expected == 1 {
+            assert_eq!(fs::read(&templates).unwrap(), original);
+            assert!(stderr.contains("TypeSafe check failed closed"), "{stderr}");
+            assert!(stderr.contains("confidence 0.84 is below 0.85"), "{stderr}");
+        } else if force {
+            assert!(stderr.contains("advisory only under --force"), "{stderr}");
+            assert!(stderr.contains("confidence 0.84 is below 0.85"), "{stderr}");
+            assert!(!stderr.contains("failed closed"), "{stderr}");
+        }
+        assert!(
+            fs::read_to_string(project.join(GITIGNORE_TEMPLATE))
+                .unwrap()
+                .contains("# Ordinary fixture edit"),
+            "{label}"
+        );
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn test_push_typesafe_check_does_not_follow_symlinked_agents() {
     use std::os::unix::fs::symlink;

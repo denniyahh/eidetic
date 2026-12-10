@@ -18,6 +18,11 @@ const EXIT_DRIFT: i32 = 1;
 /// Exit code for hard failures (I/O, state, remote).
 const EXIT_HARD_FAILURE: i32 = 2;
 
+#[cfg(test)]
+fn typesafe_not_authorised_line(reason: &str, _force: bool) -> String {
+    reason.to_owned()
+}
+
 /// Fail or Critical gives exit 2, Warning gives exit 1, and Info or Pass leaves it unchanged.
 fn doctor_exit_code<'a>(reports: impl IntoIterator<Item = &'a audit::AuditReport>) -> i32 {
     let mut code = 0;
@@ -1927,6 +1932,29 @@ fn set_executable(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_typesafe_not_authorised_line_follows_force() {
+        let reason = "fixture confidence below threshold";
+        let blocked = typesafe_not_authorised_line(reason, false);
+        assert!(
+            blocked.contains("TypeSafe check failed closed"),
+            "{blocked}"
+        );
+        assert!(
+            blocked.contains(".agents/AGENTS.md is not published"),
+            "{blocked}"
+        );
+        assert!(blocked.contains(reason), "{blocked}");
+        let advisory = typesafe_not_authorised_line(reason, true);
+        assert!(
+            advisory.contains("advisory only under --force"),
+            "{advisory}"
+        );
+        assert!(advisory.contains(reason), "{advisory}");
+        assert!(!advisory.contains("failed closed"), "{advisory}");
+        assert!(!advisory.contains("is published"), "{advisory}");
+    }
 
     #[test]
     fn test_status_needs_attention_rows() {

@@ -1,0 +1,55 @@
+# Expected parser result | exact match-principals exit | signer line
+# KEY stands for the generated Ed25519 key type and blob. The probe uses -I a@x.
+ok|0|a@x KEY
+ok|0|a@x KEY some comment here
+ok|0|a@x KEY my "quoted comment
+ok|0|"a@x" KEY
+ok|0|b@y,a@x KEY
+ok|0|a@x, KEY
+ok|0|  a@x KEY
+ok|0|a@x	KEY
+ok|0|a@x namespaces="fi le,file" KEY
+ok|0|a@x cert-authority KEY
+ok|0|a@x valid-after="20240101" KEY
+ok|0|a@x NAMESPACES="git" KEY
+ok|0|a@x cert-authority,namespaces="git" KEY
+ok|0|a@x namespaces="" KEY
+ok|0|a@x valid-before="20991231Z" KEY
+ok|0|a@x valid-before="20991231z" KEY
+ok|0|a@x valid-before="209912311200" KEY
+ok|0|a@x valid-before="20991231120000Z" KEY
+ok|0|a@x valid-before="20990230" KEY
+ok|0|a@x valid-before="20991231235961" KEY
+ok|0|a@x VALID-BEFORE="20991231" KEY
+ok|0|a@x namespaces="a\"b" KEY
+ok|0|a@x cert-authority,,namespaces="git" KEY
+ok|0|a@x ,cert-authority KEY
+ok|0|a@x namespaces="a,b" KEY
+ok|0|a@x valid-before="20991231",cert-authority KEY
+ok|0|* KEY
+NoPrincipal|210|KEY
+NoPrincipal|210|"" KEY
+NoPrincipal|210|, KEY
+NoPrincipal|210|a"b"c KEY
+BadOptions|252|a@x valid-before=20991231 KEY
+BadOptions|252|a@x bogus-opt KEY
+BadOptions|252|"a@x KEY
+BadOptions|252|a@x cert-authority="x" KEY
+BadOptions|252|a@x valid-before="not-a-date" KEY
+BadOptions|252|a@x valid-before="2099123" KEY
+BadOptions|252|a@x valid-after="2024010112" KEY
+BadOptions|252|a@x valid-before="20991331" KEY
+BadOptions|252|a@x valid-before="20990031" KEY
+BadOptions|252|a@x valid-before="20991232" KEY
+BadOptions|252|a@x valid-before="20991200" KEY
+BadOptions|252|a@x valid-before="209912312400" KEY
+BadOptions|252|a@x valid-before="209912312360" KEY
+BadOptions|252|a@x valid-before="20991231235962" KEY
+BadOptions|252|a@x namespaces="a"b"c" KEY
+BadOptions|252|a@x cert-authority, KEY
+BadOptions|252|a@x namespaces=git KEY
+BadOptions|252|a@x namespaces="git"x KEY
+BadOptions|252|a@x namespaces="ab\" KEY
+BadOptions|252|a@x namespaces="foo\\" KEY
+ok|0|a@x namespaces="foo\\"bar" KEY
+ok|0|"a@x,b\" KEY

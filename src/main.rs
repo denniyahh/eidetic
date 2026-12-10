@@ -18,9 +18,18 @@ const EXIT_DRIFT: i32 = 1;
 /// Exit code for hard failures (I/O, state, remote).
 const EXIT_HARD_FAILURE: i32 = 2;
 
-#[cfg(test)]
-fn doctor_exit_code<'a>(_reports: impl IntoIterator<Item = &'a audit::AuditReport>) -> i32 {
-    0
+/// Fail or Critical gives exit 2, Warning gives exit 1, and Info or Pass leaves it unchanged.
+fn doctor_exit_code<'a>(reports: impl IntoIterator<Item = &'a audit::AuditReport>) -> i32 {
+    let mut code = 0;
+    for report in reports {
+        if report.is_fail() {
+            return EXIT_HARD_FAILURE;
+        }
+        if report.is_warning() {
+            code = EXIT_DRIFT;
+        }
+    }
+    code
 }
 
 fn main() {
@@ -38,19 +47,13 @@ fn main() {
                 None
             };
 
-            let has_critical = host_reports.iter().any(|r| r.is_critical())
-                || repo_reports
-                    .as_ref()
-                    .map(|(_, reps)| reps.iter().any(|r| r.is_critical()))
-                    .unwrap_or(false);
-
-            let has_failures = host_reports.iter().any(|r| r.is_fail())
-                || repo_reports
-                    .as_ref()
-                    .map(|(_, reps)| reps.iter().any(|r| r.is_fail()))
-                    .unwrap_or(false);
+            let mut reports = host_reports
+                .iter()
+                .chain(repo_reports.iter().flat_map(|(_, reports)| reports));
+            let has_critical = reports.clone().any(audit::AuditReport::is_critical);
 
             if doctor_args.format == "json" {
+                let has_failures = reports.any(audit::AuditReport::is_fail);
                 #[derive(serde::Serialize)]
                 struct JsonDoctorReport {
                     host: Vec<audit::AuditReport>,
@@ -72,6 +75,7 @@ fn main() {
                 return;
             }
 
+            let code = doctor_exit_code(reports);
             println!("{}", "==> Running UDE Environment Doctor...".bold());
 
             // Run host audit
@@ -134,28 +138,28 @@ fn main() {
                 }
             }
 
-            if has_critical {
-                eprintln!(
-                    "\n{}",
+            if code == EXIT_HARD_FAILURE {
+                let message = if has_critical {
                     "Doctor detected critical security invariant failure(s). Exit code 2."
-                        .red()
-                        .bold()
-                );
-                std::process::exit(2);
-            } else if has_failures {
+                } else {
+                    "Doctor detected failing checks. Exit code 2."
+                };
+                eprintln!("{}", message.red().bold());
+            } else if code == EXIT_DRIFT {
                 eprintln!(
-                    "\n{}",
-                    "Doctor detected failing checks. Remediation required."
-                        .red()
+                    "{}",
+                    "Doctor found warnings that need attention. Exit code 1."
+                        .yellow()
                         .bold()
-                );
-                std::process::exit(1);
-            } else {
-                println!(
-                    "\n{}",
-                    "==> Doctor check completed. All required baselines verified.".bold()
                 );
             }
+            if code != 0 {
+                std::process::exit(code);
+            }
+            println!(
+                "\n{}",
+                "==> Doctor check completed. All required baselines verified.".bold()
+            );
         }
         cli::Commands::Init(init_args)
         | cli::Commands::Project(cli::ProjectCommands {

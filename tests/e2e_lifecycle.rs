@@ -452,6 +452,11 @@ fn test_doctor_host_exit_codes_follow_the_contract() {
         String::from_utf8_lossy(&warning.stderr).trim(),
         "Doctor found warnings that need attention. Exit code 1."
     );
+    for tool in DOCTOR_OPTIONAL_TOOLS {
+        assert!(String::from_utf8_lossy(&healthy.stdout).contains(&format!(
+            "ℹ [Host Toolchains] CLI tool: {tool}: Optional tool '{tool}' not found"
+        )));
+    }
 
     let home = DoctorHome::new();
     fs::remove_file(home.config.join("git/allowed_signers")).unwrap();

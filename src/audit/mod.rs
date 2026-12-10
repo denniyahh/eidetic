@@ -42,7 +42,7 @@ fn tool_status(tool: &str, required: bool, present: bool) -> CheckStatus {
     } else if required {
         CheckStatus::Fail(format!("Required tool '{tool}' is missing on PATH"))
     } else {
-        CheckStatus::Warning(format!("Optional tool '{tool}' not found"))
+        CheckStatus::Info(format!("Optional tool '{tool}' not found"))
     }
 }
 

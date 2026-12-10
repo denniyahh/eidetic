@@ -2188,6 +2188,140 @@ fn set_executable(path: &Path) {
 mod tests {
     use super::*;
 
+    // Compile-only adapters preserve the old ignored-result behavior for the RED checks.
+    fn run_git_step(cmd: Command, label: &str) -> Result<(), String> {
+        process::run_bounded(cmd, label, process::LOCAL_TIMEOUT).map(|_| ())
+    }
+
+    fn run_git_values(_cmd: Command, _label: &str) -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    }
+
+    #[cfg(unix)]
+    fn set_executable(path: &Path) -> Result<(), String> {
+        super::set_executable(path);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn set_executable_if_written(wrote: bool, path: &Path) -> Result<(), String> {
+        if wrote { set_executable(path) } else { Ok(()) }
+    }
+
+    fn init_fixture_git(directory: &Path, args: &[&str]) -> Command {
+        let mut command = Command::new("git");
+        command
+            .current_dir(directory)
+            .env("GIT_CONFIG_GLOBAL", directory.join("test-global.gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(args);
+        command
+    }
+
+    fn init_test_repo() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let out = process::run_bounded(
+            init_fixture_git(dir.path(), &["init", "-q"]),
+            "fixture git init",
+            process::LOCAL_TIMEOUT,
+        )
+        .unwrap();
+        assert!(out.status.success(), "{}", process::stderr_excerpt(&out));
+        dir
+    }
+
+    #[test]
+    fn test_run_git_values_maps_exit_codes() {
+        let repo = init_test_repo();
+        let query = &["config", "--local", "--null", "--get-all", "fixture.values"];
+        assert_eq!(
+            run_git_values(init_fixture_git(repo.path(), query), "fixture get-all"),
+            Ok(Vec::new())
+        );
+        let values = ["one", "two\nstill the second value"];
+        for value in values {
+            let command = init_fixture_git(
+                repo.path(),
+                &["config", "--local", "--add", "fixture.values", value],
+            );
+            let out = process::run_bounded(command, "fixture add", process::LOCAL_TIMEOUT).unwrap();
+            assert!(out.status.success(), "{}", process::stderr_excerpt(&out));
+        }
+        assert_eq!(
+            run_git_values(init_fixture_git(repo.path(), query), "fixture get-all"),
+            Ok(values.map(str::to_owned).to_vec())
+        );
+
+        let invalid = tempfile::tempdir().unwrap();
+        fs::write(
+            invalid.path().join(".git"),
+            format!("gitdir: {}\n", invalid.path().join("missing").display()),
+        )
+        .unwrap();
+        let error = run_git_values(
+            init_fixture_git(invalid.path(), query),
+            "fixture invalid repo",
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("fixture invalid repo") && error.contains("exited with 128"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn test_run_git_step_maps_failures() {
+        let repo = init_test_repo();
+        let missing_key = init_fixture_git(
+            repo.path(),
+            &["config", "--local", "--get", "fixture.unset"],
+        );
+        let error = run_git_step(missing_key, "fixture unset key").unwrap_err();
+        assert!(
+            error.contains("fixture unset key") && error.contains("exited with 1"),
+            "{error}"
+        );
+
+        let version = init_fixture_git(repo.path(), &["--version"]);
+        assert_eq!(run_git_step(version, "fixture version"), Ok(()));
+        let error = run_git_step(
+            Command::new(repo.path().join("missing-program")),
+            "fixture launch",
+        )
+        .unwrap_err();
+        assert!(error.contains("fixture launch"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_set_executable_reports_errors() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("missing.sh");
+        let error = set_executable(&missing).unwrap_err();
+        assert!(error.contains(missing.to_str().unwrap()), "{error}");
+        assert_eq!(set_executable_if_written(false, &missing), Ok(()));
+        assert!(!missing.exists());
+        let error = set_executable_if_written(true, &missing).unwrap_err();
+        assert!(error.contains(missing.to_str().unwrap()), "{error}");
+
+        let actual = root.path().join("fixture.sh");
+        fs::write(&actual, "ordinary fixture\n").unwrap();
+        fs::set_permissions(&actual, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(set_executable(&actual), Ok(()));
+        assert_ne!(
+            fs::metadata(&actual).unwrap().permissions().mode() & 0o111,
+            0
+        );
+        fs::set_permissions(&actual, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(set_executable_if_written(true, &actual), Ok(()));
+        assert_ne!(
+            fs::metadata(&actual).unwrap().permissions().mode() & 0o111,
+            0
+        );
+    }
+
     #[test]
     fn test_doctor_format_parse_rows() {
         for value in ["yaml", "JSON"] {

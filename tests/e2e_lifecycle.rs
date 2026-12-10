@@ -7051,6 +7051,129 @@ fn test_init_ignores_unusable_git_dir_above_project() {
 
 #[cfg(unix)]
 #[test]
+fn test_init_exits_2_when_a_git_step_fails() {
+    let init = |ude: &dyn Fn(&Path, &[&str]) -> Output, project: &Path| {
+        ude(
+            project,
+            &[
+                "init",
+                "--path",
+                project.to_str().unwrap(),
+                "--type",
+                "rust",
+            ],
+        )
+    };
+    let git = GitFixture::new();
+    for (lock, label, include_present) in [
+        ("config.lock", "git config include.path", false),
+        ("config.lock", "git config core.hooksPath", true),
+        ("index.lock", "git update-index --chmod=+x", false),
+    ] {
+        let temp = tempdir().unwrap();
+        let ude = sync_cli(temp.path());
+        let project = project_with_local_templates(temp.path(), "project");
+        git.run(&project, &["init", "-q"]);
+        assert!(project.join(".git").is_dir());
+        if include_present {
+            git.run(
+                &project,
+                &[
+                    "config",
+                    "--local",
+                    "--add",
+                    "include.path",
+                    "../.gitconfig",
+                ],
+            );
+        }
+        let lock_path = project.join(".git").join(lock);
+        fs::write(&lock_path, []).unwrap();
+
+        let locked = init(&ude, &project);
+        assert!(lock_path.is_file(), "init removed the fixture lock");
+        fs::remove_file(&lock_path).unwrap();
+        assert_eq!(
+            locked.status.code(),
+            Some(2),
+            "{label}: {}",
+            outputs(&locked)
+        );
+        let stderr = String::from_utf8_lossy(&locked.stderr);
+        assert!(
+            stderr.contains("Initialization failed") && stderr.contains(label),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("exited with") && stderr.contains("lock"),
+            "{stderr}"
+        );
+
+        let fixed = init(&ude, &project);
+        assert_eq!(fixed.status.code(), Some(0), "{label}: {}", outputs(&fixed));
+        assert_eq!(
+            git.output(
+                &project,
+                &["config", "--local", "--get-all", "include.path"]
+            )
+            .trim(),
+            "../.gitconfig"
+        );
+        assert_eq!(
+            git.output(&project, &["config", "--local", "--get", "core.hooksPath"])
+                .trim(),
+            "scripts/hooks"
+        );
+        let hooks = git.output(
+            &project,
+            &["ls-files", "--stage", "--", "scripts/hooks/pre-push"],
+        );
+        assert_eq!(hooks.split_whitespace().next(), Some("100755"));
+    }
+
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    git.run(&project, &["init", "-q"]);
+    assert!(project.join(".git").is_dir());
+    for include in ["other1.cfg", "other2.cfg"] {
+        git.run(
+            &project,
+            &["config", "--local", "--add", "include.path", include],
+        );
+    }
+    fs::remove_file(project.join("templates/projects/agents/scratch/new-worktree.sh")).unwrap();
+
+    for pass in ["first init", "re-init"] {
+        let out = init(&ude, &project);
+        assert_eq!(out.status.code(), Some(0), "{pass}: {}", outputs(&out));
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("Initialization failed"));
+        assert!(!project.join("scratch/new-worktree.sh").exists());
+        let includes = git.output(
+            &project,
+            &["config", "--local", "--get-all", "include.path"],
+        );
+        assert_eq!(
+            includes.lines().collect::<Vec<_>>(),
+            ["other1.cfg", "other2.cfg", "../.gitconfig"]
+        );
+    }
+    let hook = project.join("scripts/hooks/pre-push");
+    let mode = git.output(
+        &project,
+        &["ls-files", "--stage", "--", "scripts/hooks/pre-push"],
+    );
+    assert_eq!(mode.split_whitespace().next(), Some("100755"));
+    fs::remove_file(&hook).unwrap();
+
+    let out = init(&ude, &project);
+    assert_eq!(out.status.code(), Some(0), "{}", outputs(&out));
+    assert!(!hook.exists());
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("git update-index"));
+}
+
+#[cfg(unix)]
+#[test]
 fn test_init_fails_when_state_cannot_be_saved() {
     use std::os::unix::fs::PermissionsExt;
     let temp = tempdir().unwrap();

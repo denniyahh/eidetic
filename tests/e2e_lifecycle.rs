@@ -5532,6 +5532,85 @@ fn typesafe_edited_project(root: &Path, ude: &impl Fn(&Path, &[&str]) -> Output)
 }
 
 #[cfg(unix)]
+fn benign_typesafe_reply() -> StubReply {
+    StubReply::Json(
+        typesafe_choice_reply("benign_rephrase", 0.90, [0.9333, 0.0467, 0.02]).to_string(),
+    )
+}
+
+#[cfg(unix)]
+const TYPESAFE_OUTBOUND_EDIT: &str = "A local rule edit.";
+
+#[cfg(unix)]
+#[test]
+fn test_typesafe_upstream_secret_is_never_sent() {
+    for (label, upstream_hit, force, expected) in [
+        ("upstream fixture marker", true, false, 1),
+        ("clean template", false, false, 0),
+        ("forced clean local replacement", true, true, 0),
+    ] {
+        let temp = tempdir().unwrap();
+        let (ude, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
+        let project = project_with_local_templates(temp.path(), "project");
+        let upstream = project.join(AGENTS_TEMPLATE);
+        let original = fs::read_to_string(&upstream).unwrap();
+        let scanner_fixture = cli_token();
+        if upstream_hit {
+            append_to(&upstream, &format!("\nexport TOKEN={scanner_fixture}\n"));
+        }
+        let upstream_before = fs::read(&upstream).unwrap();
+        reinit_rust(&ude, &project);
+        fs::write(
+            project.join(".agents/AGENTS.md"),
+            format!("{original}\n{TYPESAFE_OUTBOUND_EDIT}\n"),
+        )
+        .unwrap();
+        let mut args = vec!["sync", "push"];
+        if force {
+            args.push("--force");
+        }
+        let push = ude(&project, &args);
+        if upstream_hit {
+            assert!(!count.exists(), "{label}: TypeSafe received a request");
+            assert!(
+                !outputs(&push).contains(&scanner_fixture),
+                "{label}: fixture marker reached diagnostics"
+            );
+        } else {
+            assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), 1);
+        }
+        assert_eq!(
+            push.status.code(),
+            Some(expected),
+            "{label}: {}",
+            outputs(&push)
+        );
+        let result = fs::read(&upstream).unwrap();
+        let stderr = String::from_utf8_lossy(&push.stderr);
+        if expected == 1 {
+            assert_eq!(result, upstream_before);
+            for reason in [
+                "TypeSafe check failed closed",
+                "projects/agents/agents.md.jinja",
+                "GitHub Personal Access Token",
+            ] {
+                assert!(stderr.contains(reason), "{label}: missing {reason}");
+            }
+        } else {
+            assert!(
+                String::from_utf8_lossy(&result).contains(TYPESAFE_OUTBOUND_EDIT),
+                "{label}"
+            );
+            if force {
+                assert!(stderr.contains("advisory only under --force"));
+                assert!(stderr.contains("projects/agents/agents.md.jinja"));
+                assert!(!stderr.contains("failed closed"));
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn test_typesafe_low_confidence_fails_closed() {
     let cases = [

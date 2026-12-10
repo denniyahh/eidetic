@@ -5712,6 +5712,363 @@ fn test_typesafe_never_sends_unscanned_or_unpublishable_text() {
 
 #[cfg(unix)]
 #[test]
+fn test_typesafe_policy_shift_and_force() {
+    let rows = [
+        ("policy_shift", [0.025, 0.025, 0.95], false, 1, false, false),
+        ("policy_shift", [0.025, 0.025, 0.95], true, 0, true, true),
+        (
+            "project_exception",
+            [0.025, 0.95, 0.025],
+            false,
+            1,
+            false,
+            true,
+        ),
+    ];
+    for (choice, scores, force, code, publish_agents, publish_other) in rows {
+        let temp = tempdir().unwrap();
+        let reply = typesafe_choice_reply(choice, 0.95, scores);
+        let (ude, count) = typesafe_stub_reply(temp.path(), StubReply::Json(reply.to_string()));
+        let project = project_with_local_templates(temp.path(), "project");
+        reinit_rust(&ude, &project);
+        append_to(
+            &project.join(".agents/AGENTS.md"),
+            &format!("\n{TYPESAFE_OUTBOUND_EDIT}\n"),
+        );
+        append_to(&project.join(".gitconfig"), "\n# Ordinary local edit\n");
+        let agents = project.join(AGENTS_TEMPLATE);
+        let other = project.join(GITCONFIG_TEMPLATE);
+        let original_agents = fs::read(&agents).unwrap();
+        let original_other = fs::read(&other).unwrap();
+        let mut args = vec!["sync", "push"];
+        if force {
+            args.push("--force");
+        }
+        let push = ude(&project, &args);
+        assert_eq!(
+            push.status.code(),
+            Some(code),
+            "{choice} force={force}: {}",
+            outputs(&push)
+        );
+        assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), 1);
+        let published_agents = fs::read_to_string(&agents).unwrap();
+        assert_eq!(
+            published_agents.contains(TYPESAFE_OUTBOUND_EDIT),
+            publish_agents
+        );
+        if !publish_agents {
+            assert_eq!(published_agents.as_bytes(), original_agents);
+        }
+        let published_other = fs::read_to_string(&other).unwrap();
+        assert_eq!(
+            published_other.contains("# Ordinary local edit"),
+            publish_other
+        );
+        if !publish_other {
+            assert_eq!(published_other.as_bytes(), original_other);
+        }
+        let stderr = String::from_utf8_lossy(&push.stderr);
+        if force {
+            assert!(
+                String::from_utf8_lossy(&push.stdout)
+                    .contains("Overriding policy change due to --force")
+            );
+        } else if choice == "policy_shift" {
+            assert!(stderr.contains("[policy_shift]") && stderr.contains("--force"));
+        } else {
+            assert!(stderr.contains("TypeSafe check failed closed"));
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_typesafe_states_every_unevaluated_outcome() {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Case {
+        MissingKeyEdit,
+        MissingKeyOtherEdit,
+        LocalNonUtf8,
+        UpstreamNonUtf8,
+        Deletion,
+        LogicDeletion,
+        MissingTemplate,
+        Symlink,
+        UnreadableLocal,
+        UnreadableUpstream,
+    }
+    use Case::*;
+    let rows = [
+        (MissingKeyEdit, false, 1),
+        (MissingKeyEdit, true, 0),
+        (MissingKeyOtherEdit, false, 0),
+        (LocalNonUtf8, false, 1),
+        (LocalNonUtf8, true, 0),
+        (UpstreamNonUtf8, false, 1),
+        (UpstreamNonUtf8, true, 0),
+        (Deletion, false, 1),
+        (Deletion, true, 0),
+        (LogicDeletion, false, 1),
+        (LogicDeletion, true, 1),
+        (MissingTemplate, false, 1),
+        (MissingTemplate, true, 0),
+        (Symlink, false, 2),
+        (UnreadableLocal, false, 2),
+        (UnreadableUpstream, true, 2),
+    ];
+    for (case, force, expected) in rows {
+        let temp = tempdir().unwrap();
+        let key_set = !matches!(case, MissingKeyEdit | MissingKeyOtherEdit);
+        let (ude, count) =
+            typesafe_stub_reply_with_key(temp.path(), benign_typesafe_reply(), key_set);
+        let project = project_with_local_templates(temp.path(), "project");
+        let agent = project.join(".agents/AGENTS.md");
+        let upstream = project.join(AGENTS_TEMPLATE);
+
+        if case == LogicDeletion {
+            append_to(&upstream, "\n{% if true %}x{% endif %}\n");
+        }
+        reinit_rust(&ude, &project);
+        match case {
+            MissingKeyOtherEdit => {
+                append_to(&project.join(".gitconfig"), "\n# Ordinary local edit\n");
+            }
+            Deletion | LogicDeletion => fs::remove_file(&agent).unwrap(),
+            Symlink => {
+                let outside = temp.path().join("fixture-notes.md");
+                fs::write(&outside, "Synthetic notes outside the fixture project.\n").unwrap();
+                fs::remove_file(&agent).unwrap();
+                symlink(&outside, &agent).unwrap();
+            }
+            _ => {
+                append_to(&agent, &format!("\n{TYPESAFE_OUTBOUND_EDIT}\n"));
+            }
+        }
+        if case == LocalNonUtf8 {
+            let mut bytes = fs::read(&agent).unwrap();
+            bytes.extend_from_slice(&[0xff, 0xfe]);
+            fs::write(&agent, bytes).unwrap();
+        }
+        if matches!(case, MissingTemplate | UpstreamNonUtf8) {
+            let mut state = state_json(&project);
+            if case == MissingTemplate {
+                fs::remove_file(&upstream).unwrap();
+                state["files"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(".agents/AGENTS.md")
+                    .unwrap();
+            } else {
+                let mut bytes = fs::read(&upstream).unwrap();
+                bytes.extend_from_slice(&[0xff, 0xfe]);
+                fs::write(&upstream, &bytes).unwrap();
+                // The binary template is the recorded ancestor, so the local edit is the candidate.
+                let record = &mut state["files"][".agents/AGENTS.md"];
+                record["ancestor_hash"] = format!("{:x}", Sha256::digest(&bytes)).into();
+                record["ancestor_content"] = serde_json::Value::Null;
+            }
+            fs::write(
+                project.join(".ude/state.json"),
+                serde_json::to_vec(&state).unwrap(),
+            )
+            .unwrap();
+        }
+        let before = fs::read(&upstream).ok();
+
+        let unreadable = match case {
+            UnreadableLocal => Some(&agent),
+            UnreadableUpstream => Some(&upstream),
+            _ => None,
+        };
+        let probe = unreadable.map(|path| {
+            let saved = fs::metadata(path).unwrap().permissions();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o200)).unwrap();
+            (path, saved, fs::read(path).is_ok())
+        });
+        let mut args = vec!["sync", "push"];
+        if force {
+            args.push("--force");
+        }
+        let push = ude(&project, &args);
+        if let Some((path, saved, readable)) = probe {
+            fs::set_permissions(path, saved).unwrap();
+            assert!(!readable, "fixture is readable; run as non-root");
+        }
+
+        assert_eq!(
+            push.status.code(),
+            Some(expected),
+            "{case:?} force={force}: {}",
+            outputs(&push)
+        );
+        assert!(
+            !count.exists(),
+            "{case:?} force={force}: TypeSafe received a request"
+        );
+        if expected != 0 || case == MissingKeyOtherEdit {
+            assert_eq!(fs::read(&upstream).ok(), before, "{case:?} force={force}");
+        }
+        let stderr = String::from_utf8_lossy(&push.stderr);
+        let stdout = String::from_utf8_lossy(&push.stdout);
+        match case {
+            MissingKeyEdit => {
+                assert!(
+                    stderr.contains("TYPESAFE_API_KEY is not set"),
+                    "{case:?}: {stderr}"
+                );
+                if force {
+                    assert!(
+                        stderr.contains("published under --force without one"),
+                        "{stderr}"
+                    );
+                    assert!(
+                        fs::read_to_string(&upstream)
+                            .unwrap()
+                            .contains(TYPESAFE_OUTBOUND_EDIT)
+                    );
+                } else {
+                    assert!(stderr.contains("TypeSafe check failed closed"), "{stderr}");
+                }
+            }
+            MissingKeyOtherEdit => {
+                assert!(
+                    !outputs(&push).contains("TypeSafe"),
+                    "an ordinary push gained a TypeSafe line"
+                );
+                assert!(
+                    fs::read_to_string(project.join(GITCONFIG_TEMPLATE))
+                        .unwrap()
+                        .contains("# Ordinary local edit")
+                );
+            }
+            LocalNonUtf8 | UpstreamNonUtf8 | MissingTemplate => {
+                let expected = if case == MissingTemplate {
+                    "does not exist"
+                } else {
+                    "is not UTF-8 text"
+                };
+                assert!(stderr.contains(expected), "{case:?}: {stderr}");
+                if force {
+                    assert!(stderr.contains("advisory only under --force"), "{stderr}");
+                    assert_eq!(fs::read(&upstream).unwrap(), fs::read(&agent).unwrap());
+                } else {
+                    assert!(stderr.contains("TypeSafe check failed closed"), "{stderr}");
+                }
+            }
+            Deletion if force => {
+                assert!(!upstream.exists());
+                assert!(
+                    stderr.contains("the local deletion was published under --force"),
+                    "{stderr}"
+                );
+            }
+            Deletion => {
+                assert!(upstream.exists());
+                assert!(stdout.contains("a deletion is never sent"), "{stdout}");
+            }
+            LogicDeletion => {
+                assert!(upstream.exists());
+                assert!(
+                    stdout.contains("template logic, which push never overwrites or deletes"),
+                    "{stdout}"
+                );
+                assert!(!outputs(&push).contains("deletion was published"));
+            }
+            Symlink => {
+                let output = outputs(&push);
+                assert_eq!(
+                    output
+                        .matches("TypeSafe semantic evaluation skipped")
+                        .count(),
+                    1,
+                    "{output}"
+                );
+                assert!(
+                    !output.contains("could not classify")
+                        && !output.contains("TypeSafe check failed closed"),
+                    "{output}"
+                );
+            }
+            UnreadableLocal | UnreadableUpstream => {
+                assert!(
+                    stderr.contains("TypeSafe check skipped: could not classify .agents/AGENTS.md"),
+                    "{stderr}"
+                );
+                assert!(
+                    stderr.contains("Push failed: could not compare the project with upstream"),
+                    "{stderr}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_typesafe_after_push_line_is_absent_under_pr() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for pr in [true, false] {
+        let temp = tempdir().unwrap();
+        let (ude, count) =
+            typesafe_stub_reply_with_key(temp.path(), benign_typesafe_reply(), false);
+        let gh = temp.path().join("stub_bin/gh");
+        fs::write(&gh, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+        let project = project_with_local_templates(temp.path(), "project");
+        reinit_rust(&ude, &project);
+        let original = fs::read_to_string(project.join(AGENTS_TEMPLATE)).unwrap();
+        let git = GitFixture::new();
+        let bare = seed_mise_remote_at(
+            &git,
+            temp.path(),
+            "agent-fixture",
+            AGENTS_TEMPLATE,
+            &original,
+        );
+        append_to(
+            &project.join(".agents/AGENTS.md"),
+            &format!("\n{TYPESAFE_OUTBOUND_EDIT}\n"),
+        );
+        let mut args = vec![
+            "sync",
+            "push",
+            "--remote",
+            bare.to_str().unwrap(),
+            "--force",
+        ];
+        if pr {
+            args.push("--pr");
+        }
+        let push = ude(&project, &args);
+        assert_eq!(push.status.code(), Some(0), "pr={pr}: {}", outputs(&push));
+        assert!(!count.exists(), "missing key reached a TypeSafe stub");
+        let canonical = remote_file(&git, &bare, AGENTS_TEMPLATE);
+        let stdout = String::from_utf8_lossy(&push.stdout);
+        let stderr = String::from_utf8_lossy(&push.stderr);
+        if pr {
+            assert!(
+                stdout.contains("Proposed changes pushed to branch"),
+                "{stdout}"
+            );
+            assert!(!outputs(&push).contains("published under --force"));
+            assert_eq!(canonical.trim_end(), original.trim_end());
+        } else {
+            assert!(canonical.contains(TYPESAFE_OUTBOUND_EDIT));
+            assert!(
+                stderr.contains("published under --force without one"),
+                "{stderr}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn test_typesafe_low_confidence_fails_closed() {
     let cases = [
         ("below threshold", 0.84, [0.8933, 0.0667, 0.04], false, 1),

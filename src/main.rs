@@ -2045,6 +2045,90 @@ fn set_executable(path: &Path) {
 mod tests {
     use super::*;
 
+    #[derive(Clone, Copy, Debug)]
+    enum AgentsOutcome {
+        PublishedEdit,
+        PublishedDeletion,
+        WithheldEdit,
+        Other,
+    }
+
+    fn typesafe_after_push_line(
+        _outcome: AgentsOutcome,
+        _key_set: bool,
+        _force: bool,
+        _pr: bool,
+    ) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn test_typesafe_after_push_line_rows() {
+        use AgentsOutcome::*;
+        let rows = [
+            (
+                WithheldEdit,
+                false,
+                false,
+                false,
+                Some("TYPESAFE_API_KEY is not set; nothing was sent"),
+            ),
+            (
+                PublishedEdit,
+                false,
+                true,
+                false,
+                Some("published under --force without one"),
+            ),
+            (
+                PublishedDeletion,
+                true,
+                true,
+                false,
+                Some(
+                    "the local deletion was published under --force; no TypeSafe check covers a deletion",
+                ),
+            ),
+            (
+                PublishedDeletion,
+                false,
+                true,
+                false,
+                Some(
+                    "the local deletion was published under --force; no TypeSafe check covers a deletion",
+                ),
+            ),
+            (WithheldEdit, true, false, false, None),
+            (PublishedEdit, true, true, false, None),
+            (Other, true, true, false, None),
+            (Other, false, false, false, None),
+            (PublishedEdit, false, true, true, None),
+            (PublishedDeletion, true, true, true, None),
+            (
+                WithheldEdit,
+                false,
+                false,
+                true,
+                Some("TypeSafe check failed closed"),
+            ),
+        ];
+        for (outcome, key_set, force, pr, expected) in rows {
+            let line = typesafe_after_push_line(outcome, key_set, force, pr);
+            if let Some(expected) = expected {
+                let line = line.expect("publication outcome needs a TypeSafe line");
+                assert!(line.contains(expected), "{outcome:?}: {line}");
+                if matches!(outcome, WithheldEdit) {
+                    assert!(line.contains("TypeSafe check failed closed"), "{line}");
+                }
+                if matches!(outcome, PublishedEdit) {
+                    assert!(line.contains("TypeSafe check not run"), "{line}");
+                }
+            } else {
+                assert_eq!(line, None, "{outcome:?}");
+            }
+        }
+    }
+
     #[test]
     fn test_typesafe_send_refusal_rows() {
         use sync::SyncStatus::*;

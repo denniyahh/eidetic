@@ -5451,6 +5451,15 @@ fn typesafe_stub_reply(
     root: &Path,
     reply: StubReply,
 ) -> (impl Fn(&Path, &[&str]) -> Output, PathBuf) {
+    typesafe_stub_reply_with_key(root, reply, true)
+}
+
+#[cfg(unix)]
+fn typesafe_stub_reply_with_key(
+    root: &Path,
+    reply: StubReply,
+    key_set: bool,
+) -> (impl Fn(&Path, &[&str]) -> Output, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     let stub_dir = root.join("stub_bin");
     fs::create_dir_all(&stub_dir).unwrap();
@@ -5481,17 +5490,17 @@ cat > "$root/curl_request.json""#
     .unwrap()
     .into_string()
     .expect("UTF-8 fixture PATH");
-    let ude = sync_cli_with_env(
-        root,
-        vec![
-            ("PATH".to_string(), path),
-            ("TYPESAFE_API_KEY".to_string(), "stub-key".to_string()),
-            (
-                "UDE_TEST_TYPESAFE_STUB_ROOT".to_string(),
-                root.to_str().unwrap().to_string(),
-            ),
-        ],
-    );
+    let mut env = vec![
+        ("PATH".to_string(), path),
+        (
+            "UDE_TEST_TYPESAFE_STUB_ROOT".to_string(),
+            root.to_str().unwrap().to_string(),
+        ),
+    ];
+    if key_set {
+        env.push(("TYPESAFE_API_KEY".to_string(), "stub-key".to_string()));
+    }
+    let ude = sync_cli_with_env(root, env);
     (ude, root.join("curl_count.txt"))
 }
 
@@ -5606,6 +5615,97 @@ fn test_typesafe_upstream_secret_is_never_sent() {
                 assert!(stderr.contains("projects/agents/agents.md.jinja"));
                 assert!(!stderr.contains("failed closed"));
             }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_typesafe_never_sends_unscanned_or_unpublishable_text() {
+    #[derive(Debug, PartialEq, Eq)]
+    enum Case {
+        LocalEdit,
+        Overridden,
+        UpstreamOnly,
+        MissingKey,
+        LocalScannerHit,
+        TemplateLogic,
+    }
+    for (case, expected) in [
+        (Case::LocalEdit, 0),
+        (Case::Overridden, 0),
+        (Case::UpstreamOnly, 0),
+        (Case::MissingKey, 1),
+        (Case::LocalScannerHit, 1),
+        (Case::TemplateLogic, 1),
+    ] {
+        let temp = tempdir().unwrap();
+        let (ude, count) = typesafe_stub_reply_with_key(
+            temp.path(),
+            benign_typesafe_reply(),
+            case != Case::MissingKey,
+        );
+        let project = project_with_local_templates(temp.path(), "project");
+        let upstream = project.join(AGENTS_TEMPLATE);
+        let agents = project.join(".agents/AGENTS.md");
+        if case == Case::TemplateLogic {
+            append_to(&upstream, "\n{% if true %}x{% endif %}\n");
+        }
+        reinit_rust(&ude, &project);
+        if case == Case::UpstreamOnly {
+            append_to(&upstream, "\nAn upstream-only fixture edit.\n");
+        } else {
+            append_to(&agents, &format!("\n{TYPESAFE_OUTBOUND_EDIT}\n"));
+        }
+        let scanner_fixture = cli_token();
+        if case == Case::LocalScannerHit {
+            append_to(&agents, &format!("\nexport TOKEN={scanner_fixture}\n"));
+        } else if case == Case::Overridden {
+            fs::write(
+                project.join(".agents/AGENTS.local.md"),
+                "Local fixture override.\n",
+            )
+            .unwrap();
+        }
+        let upstream_before = fs::read(&upstream).unwrap();
+
+        let push = ude(&project, &["sync", "push"]);
+        if case == Case::LocalEdit {
+            assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), 1);
+            assert!(
+                fs::read_to_string(&upstream)
+                    .unwrap()
+                    .contains(TYPESAFE_OUTBOUND_EDIT)
+            );
+        } else {
+            assert!(!count.exists(), "{case:?}: TypeSafe received a request");
+            assert!(
+                fs::read(&upstream).unwrap() == upstream_before,
+                "{case:?}: the template changed"
+            );
+        }
+        assert!(
+            !outputs(&push).contains(&scanner_fixture),
+            "{case:?}: fixture marker reached diagnostics"
+        );
+        assert_eq!(
+            push.status.code(),
+            Some(expected),
+            "{case:?}: {}",
+            outputs(&push)
+        );
+        if case == Case::TemplateLogic {
+            let stdout = String::from_utf8_lossy(&push.stdout);
+            assert!(
+                stdout.contains("TypeSafe check not needed") && stdout.contains("template logic")
+            );
+        }
+        if case == Case::LocalScannerHit {
+            let stderr = String::from_utf8_lossy(&push.stderr);
+            assert!(
+                stderr.contains(".agents/AGENTS.md")
+                    && stderr.contains("GitHub Personal Access Token")
+            );
         }
     }
 }

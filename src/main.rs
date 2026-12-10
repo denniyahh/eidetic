@@ -1958,6 +1958,72 @@ fn set_executable(path: &Path) {
 mod tests {
     use super::*;
 
+    fn typesafe_send_refusal(
+        _rel: &Path,
+        _status: &sync::SyncStatus,
+        _template_has_logic: bool,
+    ) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn test_typesafe_send_refusal_rows() {
+        use sync::SyncStatus::*;
+        let agent = ".agents/AGENTS.md";
+        let rows = [
+            (agent, LocallyModified, false, None),
+            (
+                agent,
+                LocallyModified,
+                true,
+                Some("template logic, which push never overwrites or deletes"),
+            ),
+            (agent, Overridden, true, Some("overridden")),
+            (
+                agent,
+                LocalDeleted,
+                false,
+                Some("is deleted locally; a deletion is never sent"),
+            ),
+            (
+                agent,
+                LocalDeleted,
+                true,
+                Some("template logic, which push never overwrites or deletes"),
+            ),
+            (
+                agent,
+                UpstreamModified,
+                false,
+                Some("not a publish candidate"),
+            ),
+            (agent, InSync, false, Some("not a publish candidate")),
+            (agent, Merged, true, Some("not a publish candidate")),
+            (
+                "scratch/AGENTS.md",
+                LocallyModified,
+                false,
+                Some("local-only"),
+            ),
+            (
+                ".agents/notes.md",
+                LocallyModified,
+                true,
+                Some("local-only"),
+            ),
+        ];
+        for (path, status, logic, expected) in rows {
+            let result = typesafe_send_refusal(Path::new(path), &status, logic);
+            match expected {
+                None => assert_eq!(result, None),
+                Some(reason) => {
+                    let result = result.expect("unpublishable file must refuse TypeSafe");
+                    assert!(result.contains(path) && result.contains(reason), "{result}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn test_typesafe_not_authorised_line_follows_force() {
         let reason = "fixture confidence below threshold";

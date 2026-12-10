@@ -164,7 +164,7 @@ Plans:
   4. All CLI invocations return POSIX exit code `0` on clean success, `1` on non-critical warning/drift, and `2` on critical security/system failures.
   5. TypeSafe drift verdicts with confidence < 0.85 or a top-two margin < 0.20 fail closed (never authorize publication); both local and upstream texts are secret-scanned and local-only/overridden files are never transmitted to the API.
 
-**Plans**: 2/10 plans executed
+**Plans**: 3/10 plans executed
 
 Plans:
 **Wave 1**
@@ -174,7 +174,7 @@ Plans:
 - [x] 03-02-PLAN.md — Exit-code contract for doctor and sync status, optional tools as Info (CLI-04)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 03-03-PLAN.md — rev-parse repo detection and canonical include.path resolution, git failures as Fail (CLI-03)
+- [x] 03-03-PLAN.md — rev-parse repo detection and canonical include.path resolution, git failures as Fail (CLI-03)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 03-04-PLAN.md — Two-sided hook audit: disk exec bit and git index mode, metadata errors as Fail (CLI-02)
@@ -224,7 +224,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 |-------|----------------|--------|-----------|
 | 1. Sync Engine & State Hermeticity | 11/11 | Complete    | 2026-10-22 |
 | 2. Sanitizer, Boundaries & Security Hardening | 28/28 | Complete    | 2026-11-04 |
-| 3. Doctor & CLI Hardening | 2/10 | In Progress | - |
+| 3. Doctor & CLI Hardening | 3/10 | In Progress | - |
 | 4. Templates, Archetypes & Manifest Decoupling | 0/3 | Not started | - |
 
 ## Backlog

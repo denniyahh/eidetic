@@ -355,6 +355,9 @@ impl DoctorHome {
     fn new() -> Self {
         let dir = tempdir().unwrap();
         let home = dir.path().to_path_buf();
+        #[cfg(target_os = "macos")]
+        let config = home.join("Library/Application Support");
+        #[cfg(not(target_os = "macos"))]
         let config = home.join(".config");
         let gitconfig = home.join(".gitconfig");
         let bin = home.join("bin");

@@ -2316,6 +2316,25 @@ mod tests {
             error.contains("fixture invalid repo") && error.contains("exited with 128"),
             "{error}"
         );
+
+        #[cfg(unix)]
+        for (script, diagnostic) in [
+            ("printf 'partial output'; exit 1", "exited with 1"),
+            (
+                "printf 'fixture diagnostic' >&2; exit 1",
+                "fixture diagnostic",
+            ),
+        ] {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            let result = run_git_values(command, "fixture failed query");
+            assert!(
+                result.is_err_and(|error| {
+                    error.contains("fixture failed query") && error.contains(diagnostic)
+                }),
+                "exit 1 with output must report a failed query"
+            );
+        }
     }
 
     #[test]

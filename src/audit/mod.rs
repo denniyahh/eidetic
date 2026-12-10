@@ -906,6 +906,21 @@ mod tests {
             error.contains("fixture config") && error.contains("128"),
             "{error}"
         );
+
+        for (name, contents) in [("left", "one\n"), ("right", "two\n")] {
+            std::fs::write(repo.path().join(name), contents).unwrap();
+        }
+        for (left, streams) in [("left", (true, false)), ("missing", (false, true))] {
+            let args = ["diff", "--no-index", "--", left, "right"];
+            let out = fixture_git(repo.path(), &args);
+            assert_eq!(out.status.code(), Some(1));
+            assert_eq!((!out.stdout.is_empty(), !out.stderr.is_empty()), streams);
+            let result = git_config_value(repo.path(), &args, "fixture config");
+            assert!(
+                result.is_err_and(|error| error.contains("fixture config exited with Some(1)")),
+                "exit 1 with output must report a failed query"
+            );
+        }
     }
 
     #[test]
@@ -944,6 +959,87 @@ mod tests {
     }
 
     #[test]
+    fn test_include_check_reads_config_from_enabled_worktree_scope() {
+        let repo = git_test_repo();
+        std::fs::write(
+            repo.path().join(".gitconfig"),
+            "[fixture]\n\tactive = true\n",
+        )
+        .unwrap();
+        let paths = RepoPaths::detect(repo.path()).unwrap();
+        assert_eq!(
+            include_check_status(&paths),
+            CheckStatus::Warning(MISSING_ROOT_INCLUDE.into())
+        );
+
+        for args in [
+            ["config", "--local", "extensions.worktreeConfig", "true"],
+            ["config", "--worktree", "include.path", "../.gitconfig"],
+        ] {
+            let out = fixture_git(repo.path(), &args);
+            assert!(
+                out.status.success(),
+                "{}",
+                crate::process::stderr_excerpt(&out)
+            );
+        }
+        assert_eq!(include_check_status(&paths), CheckStatus::Pass);
+    }
+
+    #[test]
+    fn test_include_check_accepts_main_config_from_a_linked_worktree() {
+        let repo = git_test_repo();
+        let config = "[fixture]\n\tactive = true\n";
+        std::fs::write(repo.path().join(".gitconfig"), config).unwrap();
+        let include = fixture_git(
+            repo.path(),
+            &["config", "--local", "include.path", "../.gitconfig"],
+        );
+        assert!(
+            include.status.success(),
+            "{}",
+            crate::process::stderr_excerpt(&include)
+        );
+        let commit = fixture_git(
+            repo.path(),
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "fixture",
+            ],
+        );
+        assert!(
+            commit.status.success(),
+            "{}",
+            crate::process::stderr_excerpt(&commit)
+        );
+        let add = fixture_git(repo.path(), &["worktree", "add", "--detach", "linked"]);
+        assert!(
+            add.status.success(),
+            "{}",
+            crate::process::stderr_excerpt(&add)
+        );
+        let linked = repo.path().join("linked");
+        std::fs::write(linked.join(".gitconfig"), config).unwrap();
+        let paths = RepoPaths::detect(&linked).unwrap();
+        assert_ne!(paths.git_dir, paths.common_dir);
+        assert_eq!(include_check_status(&paths), CheckStatus::Pass);
+
+        std::fs::remove_file(repo.path().join(".gitconfig")).unwrap();
+        assert!(matches!(
+            include_check_status(&paths),
+            CheckStatus::Warning(_)
+        ));
+    }
+
+    #[test]
     fn test_hooks_path_check_fails_when_config_cannot_be_read() {
         let repo = git_test_repo();
         let status = hooks_path_status(&repo.path().join("missing"));
@@ -973,6 +1069,27 @@ mod tests {
         assert!(message.contains("128"), "{message}");
         let repo = git_test_repo();
         assert_eq!(sync_state_tracking_status(repo.path()), CheckStatus::Pass);
+    }
+
+    #[test]
+    fn test_sync_state_check_warns_when_a_tracked_state_file_is_ignored() {
+        let repo = git_test_repo();
+        std::fs::create_dir(repo.path().join(".ude")).unwrap();
+        std::fs::write(repo.path().join(SYNC_STATE_PATH), "{}\n").unwrap();
+        let out = fixture_git(repo.path(), &["add", "--", SYNC_STATE_PATH]);
+        assert!(
+            out.status.success(),
+            "{}",
+            crate::process::stderr_excerpt(&out)
+        );
+        assert_eq!(sync_state_tracking_status(repo.path()), CheckStatus::Pass);
+
+        std::fs::write(repo.path().join(".gitignore"), ".ude/state.json\n").unwrap();
+        let status = sync_state_tracking_status(repo.path());
+        assert!(
+            matches!(status, CheckStatus::Warning(message) if message.contains("tracked by git") && message.contains(SYNC_STATE_PATH)),
+            "expected the warning to identify the tracked sync state"
+        );
     }
 
     #[test]

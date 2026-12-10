@@ -2024,6 +2024,140 @@ fn seed_mise_remote_at(
     bare
 }
 
+#[cfg(unix)]
+fn state_save_push_fixture(
+    root: &Path,
+    git: &GitFixture,
+) -> (impl Fn(&Path, &[&str]) -> Output, PathBuf, PathBuf) {
+    let ude = sync_cli(root);
+    let project = project_with_local_templates(root, "project");
+    reinit_rust(&ude, &project);
+    let baseline = fs::read_to_string(project.join("mise.toml")).unwrap();
+    let bare = seed_mise_remote(git, root, "state-save", &baseline);
+    (ude, project, bare)
+}
+
+#[cfg(unix)]
+fn push_with_read_only_state(
+    ude: &impl Fn(&Path, &[&str]) -> Output,
+    project: &Path,
+    bare: &Path,
+) -> Output {
+    use std::os::unix::fs::PermissionsExt;
+
+    let state_dir = project.join(".ude");
+    let state = state_dir.join("state.json");
+    let state_before = fs::read(&state).unwrap();
+    let probe = state_dir.join("state-write-probe");
+    let permissions = fs::metadata(&state_dir).unwrap().permissions();
+    fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o500)).unwrap();
+    let writable = fs::write(&probe, []);
+
+    let result = ude(
+        project,
+        &["sync", "push", "--remote", bare.to_str().unwrap()],
+    );
+    fs::set_permissions(&state_dir, permissions).unwrap();
+    if writable.is_ok() {
+        fs::remove_file(&probe).unwrap();
+    }
+    assert!(
+        matches!(writable, Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied),
+        "fixture .ude is writable; run as non-root"
+    );
+    assert!(
+        fs::read(&state).unwrap() == state_before,
+        "read-only state changed"
+    );
+    result
+}
+
+#[cfg(unix)]
+#[test]
+fn test_push_exits_2_when_state_cannot_be_saved_after_publishing() {
+    let git = GitFixture::new();
+    let edit = "# Ordinary state-save fixture edit";
+    for read_only in [true, false] {
+        let temp = tempdir().unwrap();
+        let (ude, project, bare) = state_save_push_fixture(temp.path(), &git);
+        append_to(&project.join("mise.toml"), &format!("\n{edit}\n"));
+        let push = if read_only {
+            push_with_read_only_state(&ude, &project, &bare)
+        } else {
+            ude(
+                &project,
+                &["sync", "push", "--remote", bare.to_str().unwrap()],
+            )
+        };
+
+        assert_eq!(
+            push.status.code(),
+            Some(if read_only { 2 } else { 0 }),
+            "{}",
+            outputs(&push)
+        );
+        assert!(
+            remote_file(&git, &bare, MISE_TEMPLATE).contains(edit),
+            "remote lacks the fixture edit"
+        );
+        let stderr = String::from_utf8_lossy(&push.stderr);
+        if read_only {
+            assert!(
+                stderr.contains("The push finished, but the sync state could not be saved:"),
+                "{stderr}"
+            );
+            assert!(
+                stderr.contains("run ude sync status before the next push"),
+                "{stderr}"
+            );
+            assert!(!stderr.to_lowercase().contains("published"), "{stderr}");
+        } else {
+            assert!(!stderr.contains("could not be saved"), "{stderr}");
+            let state = state_json(&project);
+            assert!(
+                state["files"]["mise.toml"]["ancestor_content"]
+                    .as_str()
+                    .unwrap()
+                    .contains(edit)
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_noop_push_leaves_read_only_state_alone() {
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let (ude, project, bare) = state_save_push_fixture(temp.path(), &git);
+    let remote_before = git.output(&bare, &["rev-parse", "main"]);
+    let no_change = push_with_read_only_state(&ude, &project, &bare);
+    assert_eq!(no_change.status.code(), Some(0), "{}", outputs(&no_change));
+    assert!(
+        String::from_utf8_lossy(&no_change.stdout)
+            .contains("No changes to push to remote repository")
+    );
+    let stderr = String::from_utf8_lossy(&no_change.stderr);
+    assert!(
+        !stderr.contains("could not be saved")
+            && !stderr.contains("Failed to save updated ancestor state"),
+        "{stderr}"
+    );
+    assert_eq!(git.output(&bare, &["rev-parse", "main"]), remote_before);
+
+    append_to(
+        &project.join("mise.toml"),
+        "\n# Ordinary edit to exercise state saving\n",
+    );
+    let changed = push_with_read_only_state(&ude, &project, &bare);
+    assert_eq!(changed.status.code(), Some(2), "{}", outputs(&changed));
+    assert!(
+        String::from_utf8_lossy(&changed.stderr)
+            .contains("The push finished, but the sync state could not be saved")
+    );
+    assert_ne!(git.output(&bare, &["rev-parse", "main"]), remote_before);
+}
+
 /// Every file under `root` (relative) whose name ends in `.conflict`.
 fn conflict_sidecars(root: &Path) -> Vec<PathBuf> {
     walkdir::WalkDir::new(root)

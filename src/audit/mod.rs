@@ -226,22 +226,7 @@ impl Auditor {
             let status = match hook_disk_status(hook, &hook_file) {
                 Err(status) => status,
                 Ok(disk_exec) => {
-                    let mut cmd = std::process::Command::new("git");
-                    cmd.current_dir(toplevel).args([
-                        "ls-files",
-                        "--stage",
-                        "--",
-                        &format!("scripts/hooks/{hook}"),
-                    ]);
-                    let ls_stage = crate::process::run_bounded(
-                        cmd,
-                        "git ls-files --stage",
-                        crate::process::LOCAL_TIMEOUT,
-                    )
-                    .ok()
-                    .map(|out| String::from_utf8_lossy(&out.stdout).to_string())
-                    .unwrap_or_default();
-                    hook_mode_status(hook, disk_exec, ls_stage.split_whitespace().next())
+                    hook_mode_status(hook, disk_exec, &hook_index_modes(toplevel, hook))
                 }
             };
             reports.push(AuditReport {
@@ -297,8 +282,52 @@ fn hook_disk_status(hook: &str, hook_file: &Path) -> Result<Option<bool>, CheckS
     Ok(None)
 }
 
-/// Combines the disk and index mode findings into one report for this hook.
-fn hook_mode_status(hook: &str, disk_exec: Option<bool>, index_mode: Option<&str>) -> CheckStatus {
+/// Reads each Git index mode for the hook, including unresolved merge stages.
+fn hook_index_modes(toplevel: &Path, hook: &str) -> Result<Vec<String>, String> {
+    const LABEL: &str = "git ls-files --stage";
+    let path = format!("scripts/hooks/{hook}");
+    let mut cmd = std::process::Command::new("git");
+    cmd.current_dir(toplevel)
+        .args(["ls-files", "--stage", "--", &path]);
+    let out = crate::process::run_bounded(cmd, LABEL, crate::process::LOCAL_TIMEOUT)?;
+    if !out.status.success() {
+        return Err(format!(
+            "{LABEL} exited with {:?}: {}",
+            out.status.code(),
+            crate::process::stderr_excerpt(&out)
+        ));
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|line| {
+            line.split_ascii_whitespace()
+                .next()
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{LABEL} returned a row without a mode for {path}"))
+        })
+        .collect()
+}
+
+/// Combines both permission findings or reports an index read error or merge conflict.
+fn hook_mode_status(
+    hook: &str,
+    disk_exec: Option<bool>,
+    index: &Result<Vec<String>, String>,
+) -> CheckStatus {
+    let index_mode = match index {
+        Err(error) => {
+            return CheckStatus::Fail(format!(
+                "Could not read the git index mode of scripts/hooks/{hook}: {error}"
+            ));
+        }
+        Ok(modes) if modes.len() > 1 => {
+            return CheckStatus::Warning(format!(
+                "Hook 'scripts/hooks/{hook}' has {} index entries (unresolved merge)",
+                modes.len()
+            ));
+        }
+        Ok(modes) => modes.first().map(String::as_str),
+    };
     let mut warnings = Vec::new();
     if disk_exec == Some(false) {
         warnings.push(format!(
@@ -670,23 +699,6 @@ fn audit_signers_file(path: &Path) -> CheckStatus {
 mod tests {
     use super::*;
     use tempfile::tempdir;
-
-    fn hook_mode_status(
-        hook: &str,
-        disk_exec: Option<bool>,
-        index: &Result<Vec<String>, String>,
-    ) -> CheckStatus {
-        let mode = index
-            .as_ref()
-            .ok()
-            .and_then(|modes| modes.first())
-            .map(String::as_str);
-        super::hook_mode_status(hook, disk_exec, mode)
-    }
-
-    fn hook_index_modes(_toplevel: &Path, _hook: &str) -> Result<Vec<String>, String> {
-        Ok(Vec::new())
-    }
 
     #[test]
     fn test_hook_mode_status_rows() {

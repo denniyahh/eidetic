@@ -591,7 +591,16 @@ fn main() {
                             unmanaged_local.push(rel);
                             None
                         }
-                        read => read.ok(),
+                        Ok(bytes) => Some(bytes),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                        Err(error) => {
+                            eprintln!(
+                                "  {} Initialization failed: cannot read {}: {error}",
+                                "✗".red(),
+                                rel.display()
+                            );
+                            std::process::exit(EXIT_HARD_FAILURE);
+                        }
                     }
                 };
                 if let Some(bytes) = recorded {
@@ -657,10 +666,10 @@ fn main() {
                     .scan_project(&project_path, tdir, Some(&ctx))
                     .unwrap_or_else(|e| {
                         eprintln!(
-                            "  {} Could not compare missing files with their templates: {e}",
-                            "!".yellow()
+                            "  {} Initialization failed: could not compare missing files with their templates: {e}",
+                            "✗".red()
                         );
-                        Vec::new()
+                        std::process::exit(EXIT_HARD_FAILURE);
                     }),
                 _ => Vec::new(),
             };

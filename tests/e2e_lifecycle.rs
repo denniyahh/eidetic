@@ -855,6 +855,197 @@ fn repo_report_status<'a>(report: &'a serde_json::Value, name: &str) -> &'a serd
         .unwrap_or_else(|| panic!("missing repository report {name}"))["status"]
 }
 
+fn doctor_repo_report(ude: &impl Fn(&Path, &[&str]) -> Output, path: &Path) -> serde_json::Value {
+    let output = ude(path, &["doctor", "--format", "json"]);
+    serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("doctor report is not JSON: {error} {}", outputs(&output)))
+}
+
+#[test]
+fn test_doctor_include_resolution_rows() {
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    git.run(&project, &["init", "-q"]);
+    reinit_rust(&ude, &project);
+    let other = project.join("other.gitconfig");
+    fs::write(&other, "[fixture]\n\tactive = true\n").unwrap();
+    let config_file = project.join(".git/config");
+    let absolute = project.join(".gitconfig");
+
+    let rows = [
+        ("../.gitconfig", "Pass", None),
+        (
+            ".gitconfig",
+            "Warning",
+            Some(project.join(".git/.gitconfig")),
+        ),
+        (absolute.to_str().unwrap(), "Pass", None),
+        ("~/../project/.gitconfig", "Pass", None),
+        ("../other.gitconfig", "Warning", Some(other)),
+        (
+            "../missing.gitconfig",
+            "Warning",
+            Some(project.join("missing.gitconfig")),
+        ),
+    ];
+    for (value, expected, resolved) in rows {
+        git.run(
+            &project,
+            &["config", "--local", "--unset-all", "include.path"],
+        );
+        git.run(&project, &["config", "--local", "include.path", value]);
+        let before = fs::read(&config_file).unwrap();
+        let report = doctor_repo_report(&ude, &project);
+        assert_eq!(
+            fs::read(&config_file).unwrap(),
+            before,
+            "doctor wrote local config"
+        );
+        let status = repo_report_status(&report, "Tracked .gitconfig Include");
+        assert_eq!(
+            status["status"], expected,
+            "include.path = {value}: {status}"
+        );
+        if let Some(path) = resolved {
+            let message = status["message"].as_str().unwrap();
+            if value == ".gitconfig" {
+                assert!(message.contains(path.to_str().unwrap()), "{message}");
+            } else {
+                assert!(
+                    message.contains(path.file_name().unwrap().to_str().unwrap()),
+                    "{message}"
+                );
+            }
+        }
+    }
+}
+
+fn linked_doctor_repo(
+    root: &Path,
+    git: &GitFixture,
+    ude: &impl Fn(&Path, &[&str]) -> Output,
+) -> (PathBuf, PathBuf) {
+    let main = project_with_local_templates(root, "project");
+    git.run(&main, &["init", "-q"]);
+    reinit_rust(ude, &main);
+    git.run(&main, &["add", "--", ".gitconfig"]);
+    commit_without_project_hooks(git, &main, "chore: add doctor fixture config");
+    let linked = root.join("linked");
+    git.run(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked-doctor",
+            linked.to_str().unwrap(),
+        ],
+    );
+    (main, linked)
+}
+
+#[test]
+fn test_doctor_include_passes_in_linked_worktree() {
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let ude = sync_cli(temp.path());
+    let (main, linked) = linked_doctor_repo(temp.path(), &git, &ude);
+    let config_file = main.join(".git/config");
+    let other = main.join("other.gitconfig");
+    fs::write(&other, "[fixture]\n\tactive = true\n").unwrap();
+
+    for (value, expected) in [("../.gitconfig", "Pass"), ("../other.gitconfig", "Warning")] {
+        git.run(&main, &["config", "--local", "include.path", value]);
+        let before = fs::read(&config_file).unwrap();
+        let output = ude(
+            &main,
+            &[
+                "doctor",
+                "--repo",
+                linked.to_str().unwrap(),
+                "--format",
+                "json",
+            ],
+        );
+        assert_eq!(
+            fs::read(&config_file).unwrap(),
+            before,
+            "doctor wrote shared config"
+        );
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let status = repo_report_status(&report, "Tracked .gitconfig Include");
+        assert_eq!(status["status"], expected, "{value}: {status}");
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("is not a git repository"));
+        if expected == "Warning" {
+            assert!(
+                status["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("other.gitconfig"),
+                "{status}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_doctor_worktree_only_include() {
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let ude = sync_cli(temp.path());
+    let (main, linked) = linked_doctor_repo(temp.path(), &git, &ude);
+    git.run(&main, &["config", "--local", "--unset-all", "include.path"]);
+    git.run(
+        &main,
+        &["config", "--local", "extensions.worktreeConfig", "true"],
+    );
+    let common_config = main.join(".git/config");
+    let git_dir = git.output(&linked, &["rev-parse", "--absolute-git-dir"]);
+    let worktree_config = PathBuf::from(git_dir.trim_end()).join("config.worktree");
+    fs::write(
+        linked.join("other.gitconfig"),
+        "[fixture]\n\tactive = true\n",
+    )
+    .unwrap();
+    let nested = linked.join("nested");
+    fs::create_dir(&nested).unwrap();
+
+    let cases = [
+        ("../../../../linked/.gitconfig", "Pass"),
+        ("../../../../linked/other.gitconfig", "Warning"),
+    ];
+    for (value, expected) in cases {
+        git.run(&linked, &["config", "--worktree", "include.path", value]);
+        let common_before = fs::read(&common_config).unwrap();
+        let worktree_before = fs::read(&worktree_config).unwrap();
+        let report = doctor_repo_report(&ude, &nested);
+        assert_eq!(
+            fs::read(&common_config).unwrap(),
+            common_before,
+            "doctor wrote shared config"
+        );
+        assert_eq!(
+            fs::read(&worktree_config).unwrap(),
+            worktree_before,
+            "doctor wrote worktree config"
+        );
+        let status = repo_report_status(&report, "Tracked .gitconfig Include");
+        assert_eq!(status["status"], expected, "{value}: {status}");
+        if expected == "Warning" {
+            assert!(
+                status["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("other.gitconfig"),
+                "{status}"
+            );
+        }
+    }
+}
+
 #[test]
 fn test_doctor_from_subdirectory_audits_enclosing_repo() {
     let temp = tempdir().unwrap();

@@ -537,6 +537,99 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    fn parse_show_origin_z(_out: &[u8]) -> Vec<(PathBuf, PathBuf)> {
+        Vec::new()
+    }
+
+    fn resolve_include(_toplevel: &Path, _origin: &Path, value: &Path) -> PathBuf {
+        value.to_path_buf()
+    }
+
+    fn include_status(_targets: &[PathBuf], _expected: &[PathBuf]) -> CheckStatus {
+        CheckStatus::Warning("include target was not resolved".to_string())
+    }
+
+    #[test]
+    fn test_parse_show_origin_z() {
+        let pairs = parse_show_origin_z(
+            b"file:.git/config\0../.gitconfig\0file:/abs/inc.cfg\0x\0command line:\0ignored\0file:odd\0",
+        );
+        assert_eq!(
+            pairs,
+            [
+                (PathBuf::from(".git/config"), PathBuf::from("../.gitconfig")),
+                (PathBuf::from("/abs/inc.cfg"), PathBuf::from("x")),
+            ]
+        );
+        assert!(parse_show_origin_z(b"").is_empty());
+        assert!(parse_show_origin_z(b"command line:\0ignored\0").is_empty());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let pairs = parse_show_origin_z(b"file:.git/config\0../config_\xff\0");
+            assert_eq!(pairs[0].1.as_os_str().as_bytes(), b"../config_\xff");
+        }
+    }
+
+    #[test]
+    fn test_resolve_include() {
+        let temp = tempdir().unwrap();
+        let top = temp.path().join("t");
+        let main = temp.path().join("m");
+        let relative = Path::new("../.gitconfig");
+        let absolute = top.join(".gitconfig");
+        let origin = Path::new(".git/config");
+        assert_eq!(
+            resolve_include(&top, origin, relative),
+            top.join(".git/../.gitconfig")
+        );
+        assert_eq!(
+            resolve_include(&top, &main.join(".git/config"), relative),
+            main.join(".git/../.gitconfig")
+        );
+        assert_eq!(resolve_include(&top, origin, &absolute), absolute);
+    }
+
+    #[test]
+    fn test_include_status_rows() {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        std::fs::create_dir(root.join(".git")).unwrap();
+        let expected = root.join(".gitconfig");
+        let main = root.join("main.gitconfig");
+        let other = root.join("other.gitconfig");
+        let missing = root.join("missing.gitconfig");
+        for file in [&expected, &main, &other] {
+            std::fs::write(file, "[fixture]\n\tactive = true\n").unwrap();
+        }
+        let accepted = [expected.clone(), main.clone()];
+        for path in [&expected, &main, &root.join(".git/../.gitconfig")] {
+            assert_eq!(
+                include_status(std::slice::from_ref(path), &accepted),
+                CheckStatus::Pass
+            );
+        }
+        assert_eq!(
+            include_status(&[other.clone(), expected], &accepted),
+            CheckStatus::Pass
+        );
+        for (path, ending) in [
+            (root.join(".git/.gitconfig"), ".gitconfig (missing)"),
+            (missing, "missing.gitconfig (missing)"),
+            (other, "other.gitconfig"),
+        ] {
+            let CheckStatus::Warning(message) = include_status(&[path], &accepted) else {
+                panic!("unexpected success for {ending}");
+            };
+            assert!(message.ends_with(ending), "{message}");
+        }
+        assert_eq!(
+            include_status(&[], &accepted),
+            CheckStatus::Warning("Repository .git/config does not include root .gitconfig (missing 'include.path = ../.gitconfig')".to_string())
+        );
+    }
+
     fn fixture_git(dir: &Path, args: &[&str]) -> crate::process::RunOutput {
         let mut cmd = std::process::Command::new("git");
         cmd.current_dir(dir)

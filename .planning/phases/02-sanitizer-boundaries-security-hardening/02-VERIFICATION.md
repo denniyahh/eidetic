@@ -1,9 +1,12 @@
 ---
 phase: 02-sanitizer-boundaries-security-hardening
-verified: 2026-11-05T04:13:41Z
+verified: 2026-12-10T19:46:48Z
 status: passed
 score: 113/113 must-haves verified
 covered_files:
+  - ".github/secret_scanning.yml"
+  - ".github/workflows/hygiene.yml"
+  - ".github/workflows/supply-chain.yml"
   - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-01-PLAN.md"
   - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-01-SUMMARY.md"
   - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-02-PLAN.md"
@@ -60,6 +63,12 @@ covered_files:
   - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-27-SUMMARY.md"
   - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-28-PLAN.md"
   - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-28-SUMMARY.md"
+  - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-REVIEW-DISPOSITION.md"
+  - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-REVIEW.md"
+  - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-SECURITY.md"
+  - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-VALIDATION.md"
+  - "Cargo.lock"
+  - "Cargo.toml"
   - "docs/ARCHITECTURE.md"
   - "src/main.rs"
   - "src/process.rs"
@@ -71,18 +80,18 @@ covered_files:
   - "src/sync/mod.rs"
   - "src/template/mod.rs"
   - "tests/e2e_lifecycle.rs"
-covered_digest: "v4:sha256:a7076d715c86741993313ef153d286a547a81f06110f269f5d68e9f6d80e227e"
+covered_digest: "v4:sha256:c9e60a86ed35345cae3049e4d71d6b01cb19ec465f77df9c06de93cbcc918469"
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:
-  # Refresh of the 597921d report (passed, 113/113) after document-only commits 550613b, 349deaa,
-  # 95e88de, ead78f6. The gap closure below is that report's, carried over unchanged.
+  input_revision: "4dfe168193fed84629eeccc34a81f370944594df"
+  previous_report_revision: "6e939c1"
   previous_status: passed
   previous_score: 113/113
   gap_round_previous_status: gaps_found
   gap_round_previous_score: 70/75
   gaps_closed:
-    - "DEF-11 / 02-13 prohibition (CR-400, committed route): a blob or tree in the cache checkout whose stored bytes do not match its id is refused in direct and PR mode; removing the id comparison in read_verified_object makes the four committed-route push rows return Ok again (negative control run here)"
+    - "DEF-11 / 02-13 prohibition (CR-400, committed route): a blob or tree in the cache checkout whose stored bytes do not match its id is refused in direct and PR mode. The prior negative control removed the id comparison in read_verified_object and made the four committed-route push rows return Ok."
     - "DEF-12 / 02-19 prohibition (CR-400, empty-status route): same, both modes; the same negative control makes the ten empty-status rows return Ok(\"No changes to push to remote repository.\")"
     - "Derived truth 'a push that returns Ok has published the validated content': holds again on every route tried; doc comments of read_blob_by_id, first_path_not_held, require_validated_content, require_fetched_head_holds now true"
   gaps_remaining: []
@@ -92,11 +101,56 @@ re_verification:
 # Phase 2: Sanitizer, Boundaries & Security Hardening Verification Report
 
 **Phase Goal:** Screen and redact all confidential tokens, raw credentials, and user-specific paths before any remote git staging or push.
-**Verified:** 2026-11-05T04:13:41Z (refresh of the 2026-11-05T03:51:18Z report, 597921d)
+**Verified:** 2026-12-10T19:46:48Z at `4dfe168193fed84629eeccc34a81f370944594df` on Linux
 **Status:** passed
-**Re-verification:** Yes, after gap plans 02-22 to 02-28 and the review fixes WR-700, IN-700, IN-701, IN-703; refreshed after the document-only commits 550613b, 349deaa, 95e88de (IN-704) and ead78f6 (02-SECURITY.md)
+**Re-verification:** 113/113 must-haves. GSD identified changes to `02-15-PLAN.md` and `src/sync/mod.rs` since the previous report at `6e939c1`.
 
-## Refresh, 2026-11-05T04:13:41Z
+## Goal achievement at the verified revision
+
+| Criterion | Verdict | Current evidence |
+|-----------|---------|------------------|
+| SC1 / SEC-01. Flag high-entropy strings and raw Base64 tokens before staging | VERIFIED | `src/sync/mod.rs:1831` scans the candidate bytes before adding them to the staging list. `src/sanitizer/mod.rs:255` dispatches to R11 and `src/sanitizer/entropy.rs:234` computes Shannon entropy. The current suite includes `test_push_blocks_prefixless_high_entropy_token`, the CLI refusal test, and the seeded entropy and boundary tests. |
+| SC2 / SEC-02. Screen outbound committed blobs for Gitleaks categories and roll back on detection | VERIFIED | The scanner loads all 222 pinned Gitleaks v8.30.1 rules under the plain-text port's documented semantics. It scans candidates before staging, staged blobs at `src/sync/mod.rs:2135`, and changed committed blobs read by verified ID at `src/sync/mod.rs:2887` and `:2903`. PR and direct routes call the committed gate and roll back on refusal at `:2259` and `:2413`. The current suite exercises category, committed-blob and rollback tests. Upstream binary parity rests on plan 02-06's earlier corpus run. |
+| SC3 / SEC-03. Parameterize at defined word and punctuation boundaries | VERIFIED | `replace_bounded` checks both boundaries against the original text, and `parameterize_paths` normalizes HOME and XDG roots before replacement (`src/sanitizer/mod.rs:173`, `:283`). The current suite exercises the boundary table, partial-substring preservation and trailing-separator cases. |
+| SC4 / SEC-04. Round-trip placeholders into the consumer's machine environment on init | VERIFIED | The render-back gate at `src/sync/mod.rs:1845` and init materialization at `src/main.rs:1724` share `template::should_render`. The current suite exercises round-tripping, static-template initialization, refusal of irreversible input, and preservation of template logic when pushing an edit. |
+
+The plans claim all four Phase 2 requirements. `REQUIREMENTS.md` marks each complete. GSD's decision-coverage check reported 5/5 trackable context decisions.
+
+### Publication gate regression and scope
+
+- `git diff --numstat 6e939c1 HEAD -- src tests Cargo.toml Cargo.lock` found only 101 lines added to `src/sync/mod.rs` under `#[cfg(test)]` by `5538a14`. The sanitizer, template renderer, CLI, process runner, committed and empty-status gates, existing tests, lockfile, and DEF/NOT contract match the prior verified revision.
+- The committed path checks the fetched parent, scans the commit header, walks both verified tree listings with one budget, checks changed blobs and the expected content, and binds the result to the staged tree. The empty-status path checks the fetched head against the validated record. Both modes push a validated commit ID and check the destination ref at the caller's URL.
+- The score preserves the prior report's four roadmap criteria, 28 plan groups, 79 test-tier prohibitions, and two derived truths. Current source and the full host suite corroborate the historical results. The dated prior record below retains the earlier mutation, negative-control and probe evidence. This refresh ran no new mutation or historical control.
+
+### Host checks at `4dfe168`
+
+| Check | Observed result |
+|-------|-----------------|
+| `cargo nextest run --workspace --locked --offline --no-fail-fast --status-level fail --final-status-level fail` | Exit 0. 602 passed, 1 ignored. Linux run with loopback access, ID `5140e40a-a79f-4114-9816-fad08b1ff27a`. |
+| `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`, `cargo fmt --all -- --check`, `cargo machete` | Exit 0 for each. |
+| Pinned Gitleaks history scan | 638 commits scanned with no leaks reported. |
+| Pinned `cargo deny` using the cached advisory DB | Exit 1 on locked `serde_json` 1.0.151. `Cargo.lock` matches local `origin/develop`. The failure remains a separate dependency gate tracked in [issue #6](https://github.com/denniyahhco/universal-dev-env/issues/6). |
+| GSD TDD, security and validation gates | The TDD gate reported zero violations across 21 applicable plans. The ASVS L1 register reports zero blocking threats. The Nyquist map documents existing automated checks for the plan requirements. |
+| Phase 1 dependency | Official `verification.status` returned `passed`. |
+
+The orchestrator ran the host checks on the verified checkout. The ignored Rust test generates the Gitleaks parity corpus. Active rule-load, scanner, category and publication tests cover SEC-02. Hosted CI and Windows execution remain unverified.
+
+### Advisory review findings and operator dispositions
+
+| Finding | Current ruling |
+|---------|----------------|
+| WR-800 | Open warning. The four supplemental T-02-64 tests passed in the host suite. Their acknowledgement can be produced after a timeout or failed write, and the shallow tests lack a final state assertion. The replace rows check that the final ref is active. The suite result leaves the in-flight timing claim independently unverified. T-02-64 falls under NOT-10, outside the scored DEF rows. The operator's 2026-11-20 mitigation disposition stands. |
+| WR-801 | Open warning. The rules digest assertion is in `test_vendored_rules_load_all`. The checked-in workflows run branch hygiene, Gitleaks and dependency checks, with no invocation of that Rust test. The host suite exercised the pin and the separate Gitleaks scan passed. A hosted digest gate is outside the Phase 02 must-haves. |
+| T-02-60, -61, -65 and -67 | Accepted by the operator on 2026-11-20 per `02-15-PLAN.md` and security entries AR-02-17 through AR-02-20. The dated security register and audit trail record T-02-64 as mitigated. Older security and validation prose still describes these dispositions as pending. |
+| IN-704 | Fixed per the current review disposition and the DEF-09 wording in `95e88de`. |
+
+No current must-have gap or human-verification checkpoint was identified. Independent verification of the supplemental timing claim, hosted settings, and platforms beyond the exercised Linux environment remains open.
+
+## Historical verification record, 2026-11-05
+
+The following record preserves the earlier gap closure, its direct checks and its contemporaneous dispositions. The current results and operator dispositions are recorded above.
+
+### Refresh, 2026-11-05T04:13:41Z
 
 Nothing code-side changed since 597921d, so every code result below carries over unchanged; only the
 documents moved. `git diff --stat 597921d..HEAD` lists five files, all documents (02-20-PLAN.md,
@@ -119,7 +173,7 @@ the empty-status route, whose recorded-blob reads (`first_path_not_held` → `re
 the deadline too. DEF-09 is about the committed route, so the clause does not overclaim. The failure-mode column
 still reads "whose listings and changes take longer"; that is loose but makes no claim about coverage. Info only.
 
-## Bottom line
+### Prior verdict
 
 Both gaps of the previous report (CR-400 on the committed and the empty-status route) are closed, and the
 fixes are load-bearing: with the id comparison disabled in a scratch copy, 26 tests fail and the CR-400 push
@@ -137,16 +191,16 @@ removed (controls below). No code finding in this round re-opens a DEF row.
 - Five threat dispositions remain with the operator (T-02-60, -61, -64, -65, -67). By 02-15-PLAN's own
   table they do not block the phase; they are listed as open operator decisions, not verification items.
 
-## Goal Achievement
+### Prior goal achievement
 
-### Previous gaps
+#### Previous gaps
 
 | Gap | Status | Evidence |
 |-----|--------|----------|
 | DEF-11, committed route (CR-400) | VERIFIED (closed) | read_verified_object (src/sync/mod.rs 3167-3210): `--no-replace-objects cat-file -t`, `cat-file <kind>`, then `hash-object -t <kind> --literally --no-filters --stdin` over the exact bytes, id compared whole, refusal on mismatch. Every blob, tree and commit read by both gate routes goes through it; no production `ls-tree` or `diff-tree` remains (count 0 before `mod tests {`). Rows `test_{direct,pr}_push_refuses_unchanged_{blob,subtree}_not_matching_its_id`, `_rewritten_only_while_listed`, `_added_file_hidden_by_base_tree_...` pass with their controls. Control A fails them with `got Ok("Directly pushed ...")` / `Ok("Pushed changes to branch ...")` |
 | DEF-12, empty-status route (CR-400) | VERIFIED (closed) | require_fetched_head_holds (3021-3143) reads the head commit verified, lists from hashed tree bytes, reads recorded blobs verified. Ten `_no_changes_refuses_*_not_matching_its_id` / `_hidden_only_while_listed` / `_subtree_hiding_a_deleted_path` rows pass; control A fails them with `got Ok("No changes to push to remote repository.")` |
 
-### Roadmap Success Criteria
+#### Roadmap success criteria
 
 | # | Truth | Status | Evidence |
 |---|-------|--------|----------|
@@ -155,7 +209,7 @@ removed (controls below). No code finding in this round re-opens a DEF row.
 | SC3 | Path parameterization on word and punctuation boundaries only | VERIFIED | Regression only: code unchanged since b8c54e9; tests pass |
 | SC4 | Templated tokens substitute back on initialization | VERIFIED | Regression only: code unchanged since b8c54e9; tests pass |
 
-### Plan must-haves, 02-22 to 02-28
+#### Plan must-haves, 02-22 to 02-28
 
 | Plan | Status | Evidence |
 |------|--------|----------|
@@ -168,7 +222,7 @@ removed (controls below). No code finding in this round re-opens a DEF row.
 | 02-28 (split tests, DEF-09/10) | VERIFIED | `test_listing_diff` gone, 12 `test_listing_diff_*` and 4 `test_verified_tree_listing_*` exist and pass; stored mutation output missed=0, caught=43; no .cargo/mutants.toml |
 | 02-01 to 02-21 | VERIFIED (21) | Regression: full suite green; 02-13 and 02-19 groups, FAILED last time, now pass (gaps above) |
 
-### Prohibitions
+#### Prohibitions
 
 | Plans | Count | Status | Evidence |
 |-------|-------|--------|----------|
@@ -181,7 +235,7 @@ removed (controls below). No code finding in this round re-opens a DEF row.
 
 All test-tier; none judgment-tier, so no prohibition routes to a human sign-off.
 
-### Derived truths, re-checked
+#### Derived truths
 
 | Truth | Status | Evidence |
 |-------|--------|----------|
@@ -190,7 +244,7 @@ All test-tier; none judgment-tier, so no prohibition routes to a human sign-off.
 
 **Score:** 113/113 (SC 4; plan groups 28; prohibitions 79; derived 2). 0 present but behaviour-unverified.
 
-### Ruling on the review findings (02-REVIEW.md, 02-27..02-28 review) and older open items
+#### Review findings for 02-27 and 02-28 and earlier open items
 
 Classified by the closed list's rule in docs/ARCHITECTURE.md section 3.
 
@@ -205,7 +259,9 @@ Classified by the closed list's rule in docs/ARCHITECTURE.md section 3.
 | WR-400 | Warning, open, not a goal gap | ensure_remote_repo_for_push unchanged since the previous report, which reproduced it; it fails closed (a push from a second directory whose `../x` names another repository), names the wrong cause, persists until the cache is removed. Not a DEF-15 failure: publishing there would build on another repository's head |
 | IN-400..IN-403, IN-300, IN-301 | Info / open, unchanged code | stage_publication, ensure, src/main.rs and tests/ unchanged since ab5dc34; rulings of the previous report stand (IN-401 is a DEF-02 wording overclaim; no bypass, and control D shows the id check alone now refuses replace-ref reads) |
 
-### Negative controls run here (scratch `git archive` copy of aed98b0, own target dir, full nextest suite per mutation, each reverted)
+#### Prior negative controls at `aed98b0`
+
+The prior verifier used a scratch `git archive` copy with its own target directory, ran the full nextest suite for each mutation, and reverted each mutation.
 
 Unmodified copy: 598 passed, 0 failed.
 
@@ -216,7 +272,7 @@ Unmodified copy: 598 passed, 0 failed.
 | C: walk deadline never checked (`check_time` removed) | 3 | The commit-listing, carried-deadline and empty-status deadline tests; listing_diff's own deadline tests unaffected, as expected |
 | D: `--no-replace-objects` dropped from both cat-file reads (successor of 02-21 rows 10, 11) | 12 | All fail closed: refusals become `does not match its object id`; no Ok where a refusal was expected, so the id check alone also stops replace refs |
 
-### 02-21 control rows listed for re-run at re-verification
+#### Prior re-run of the 02-21 control rows
 
 Rows 10 and 11 name the `diff-tree`/`ls-tree` reads plan 02-24/02-25 removed; superseded, replaced by control D.
 Rows 29, 34, 35, 36, 37, 38, 39, 40, 43: every test name in each row failed. Extra failures are only tests
@@ -233,7 +289,7 @@ added by plans 02-22..02-28 whose control halves assert the removed refusal (e.g
 | 40 | 3 | 7 | 4 newer deletion-hidden rows |
 | 43 | 9 | 18 | 9 newer empty-status id rows and the root-tree row |
 
-### Required Artifacts
+#### Required artifacts
 
 | Plan | `verify.artifacts` | `verify.key-links` |
 |------|--------------------|--------------------|
@@ -250,7 +306,7 @@ removed both functions and checks every tree from the root inside `verified_tree
 rows pass and fail under control A. The todo already records that 02-22's verify commands describe
 superseded code.
 
-### Key Link Verification
+#### Key link verification
 
 | From | To | Status | Details |
 |------|----|--------|---------|
@@ -262,11 +318,11 @@ superseded code.
 | repeated-path check | before blob reads | WIRED | tree_listing_blobs 2843 before listing_diff 2868 |
 | **stored blob bytes** | **the blob id** | **WIRED** | Was NOT WIRED (CR-400) |
 
-### Data-Flow Trace (Level 4)
+#### Data-flow trace
 
 Not applicable: no rendered dynamic data.
 
-### Behavioral Spot-Checks
+#### Behavioral spot-checks
 
 | Check | Result |
 |-------|--------|
@@ -276,11 +332,11 @@ Not applicable: no rendered dynamic data.
 | Debt markers in src/sync/mod.rs, src/process.rs, docs/ARCHITECTURE.md | 0 (control: a planted FIXME counts 1) |
 | Repository state after runs | .git/config and .git/index hashes unchanged; `git status` unchanged |
 
-### Probe Execution
+#### Probe execution
 
 No `scripts/*/tests/probe-*.sh` is declared by plans 02-22 to 02-28. Not applicable.
 
-### Requirements Coverage
+#### Requirements coverage
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
@@ -292,18 +348,18 @@ No `scripts/*/tests/probe-*.sh` is declared by plans 02-22 to 02-28. Not applica
 All four claimed by plans; none orphaned. REQUIREMENTS.md is inconsistent with itself (SEC-04 checked and
 "Complete", SEC-01..03 unchecked and "Gaps Found"); not edited here.
 
-### Anti-Patterns Found
+#### Anti-patterns found
 
 | File | Line | Pattern | Severity | Impact |
 |------|------|---------|----------|--------|
 | docs/ARCHITECTURE.md | DEF-02 | "Every gate read ... past replace refs" | Info | IN-401; staged gate's reads do not; binding gate does |
 | src/sync/mod.rs | 1262-1266 | Refusal blames a hook | Warning | WR-400 wrong cause |
 
-### Human Verification Required
+#### Human verification required
 
 None. No judgment-tier item, no visual or external-service behaviour in scope.
 
-### Open operator decisions (not verification items, not gaps)
+#### Operator decisions pending on 2026-11-05
 
 - T-02-60, T-02-61, T-02-64, T-02-65, T-02-67: still "pending the operator, not accepted" in 02-15-PLAN
   `## Operator answers`. That table says an unanswered row stays OPEN and does not hold up the phase.
@@ -312,13 +368,13 @@ None. No judgment-tier item, no visual or external-service behaviour in scope.
   grep-depth audit that cannot see bypasses; behaviour under attack rests on this report's controls.
 - 02-REVIEW-DISPOSITION.md lists IN-704 as `open` although 95e88de fixed it. The record is stale, not the code.
 
-### Gaps Summary
+#### Gaps summary
 
 None. The single cause of the previous two gaps (gate decisions taken from stored bytes not checked against
 their ids) is closed on both routes, and the follow-on channels (swap between reads, base-side tree, walk
 size and time) are closed with tests that fail when the checks are removed.
 
-### What these checks do not establish
+#### Evidence limits
 
 - Forgeries were made by test steps, not by an installed hook through `ude sync push`. Packed objects were not
   forged; the claim that the check covers them rests on hashing `cat-file`'s output, not on a run.

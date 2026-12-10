@@ -3,6 +3,14 @@ phase: 02
 review: 02-REVIEW.md
 titles: json
 findings:
+  - id: WR-800
+    severity: warning
+    disposition: open
+    title: "The in-flight Git state tests can acknowledge a missed or failed write"
+  - id: WR-801
+    severity: warning
+    disposition: open
+    title: "Hosted secret-scanning exclusion cites a digest assertion the checked-in CI does not run"
   - id: WR-700
     severity: warning
     disposition: fixed
@@ -215,54 +223,56 @@ findings:
     severity: info
     disposition: open
     title: "The vendored rule pin is enforced only under `cargo test`, and line-ending conversion would break it"
-open: 29
-total: 53
-recorded: 2026-11-05T02:35:41.986Z
+open: 31
+total: 55
+recorded: 2026-12-10T19:42:19.707Z
 ---
 
 # Phase 02: Code Review Disposition
 
 | Finding | Severity | Disposition | Source |
 |---------|----------|-------------|--------|
-| WR-700 | warning | fixed | code fixer, scoped by the orchestrator (57ed03a); confirmed by re-verification 597921d |
-| IN-700 | info | fixed | code fixer (5f64809); confirmed by re-verification 597921d |
-| IN-701 | info | fixed | code fixer (d69322b), doc comments only; confirmed by re-verification 597921d |
-| IN-702 | info | skipped | not taken: the record-limit rows pin the fetched-head route phrase by design; fails closed |
-| IN-703 | info | fixed | code fixer (e0e2d4c); confirmed by re-verification 597921d |
-| IN-704 | info | fixed | DEF-09 wording in docs/ARCHITECTURE.md and 02-20-PLAN.md (95e88de); confirmed by the verification refresh |
-| WR-600 | warning | fixed | plan 02-27 (e914a41, RED e818692; 1125c68, RED 5452316); confirmed by re-verification 597921d |
-| IN-600 | info | fixed | plan 02-28 (20d9a90); confirmed by re-verification 597921d |
-| WR-500 | warning | fixed | plan 02-24 (146fad2, RED c9e74a0; 7ee7eb3, RED 0737048); confirmed by re-verification 597921d |
-| WR-501 | warning | fixed | plan 02-24 (680ac12); confirmed by re-verification 597921d |
-| WR-502 | warning | fixed | plan 02-24 (680ac12); confirmed by re-verification 597921d |
+| WR-800 | warning | open | - |
+| WR-801 | warning | open | - |
+| WR-700 | warning | fixed | code fixer, scoped by the orchestrator (57ed03a); confirmed by re-verification 597921d (not in the current review) |
+| IN-700 | info | fixed | code fixer (5f64809); confirmed by re-verification 597921d (not in the current review) |
+| IN-701 | info | fixed | code fixer (d69322b), doc comments only; confirmed by re-verification 597921d (not in the current review) |
+| IN-702 | info | skipped | not taken: the record-limit rows pin the fetched-head route phrase by design; fails closed (not in the current review) |
+| IN-703 | info | fixed | code fixer (e0e2d4c); confirmed by re-verification 597921d (not in the current review) |
+| IN-704 | info | fixed | DEF-09 wording in docs/ARCHITECTURE.md and 02-20-PLAN.md (95e88de); confirmed by the verification refresh (not in the current review) |
+| WR-600 | warning | fixed | plan 02-27 (e914a41, RED e818692; 1125c68, RED 5452316); confirmed by re-verification 597921d (not in the current review) |
+| IN-600 | info | fixed | plan 02-28 (20d9a90); confirmed by re-verification 597921d (not in the current review) |
+| WR-500 | warning | fixed | plan 02-24 (146fad2, RED c9e74a0; 7ee7eb3, RED 0737048); confirmed by re-verification 597921d (not in the current review) |
+| WR-501 | warning | fixed | plan 02-24 (680ac12); confirmed by re-verification 597921d (not in the current review) |
+| WR-502 | warning | fixed | plan 02-24 (680ac12); confirmed by re-verification 597921d (not in the current review) |
 | IN-500 | info | open | - (not in the current review) |
-| IN-501 | info | skipped | not taken (02-24-PLAN decisions): telling a type mismatch from a failed read needs ObjectDefect split, which changes texts DEF-11's rows pin; its two ancestor-tree sites went with verify_ancestor_trees and listed_tree_ids |
-| CR-400 | critical | fixed | plan 02-22 (91446c2 blobs, 3abb023 trees; efe86b6 pins git's root-tree refusal); confirmed by re-verification 597921d |
+| IN-501 | info | skipped | not taken (02-24-PLAN decisions): telling a type mismatch from a failed read needs ObjectDefect split, which changes texts DEF-11's rows pin; its two ancestor-tree sites went with verify_ancestor_trees and listed_tree_ids (not in the current review) |
+| CR-400 | critical | fixed | plan 02-22 (91446c2 blobs, 3abb023 trees; efe86b6 pins git's root-tree refusal); confirmed by re-verification 597921d (not in the current review) |
 | WR-400 | warning | open | - (not in the current review) |
 | IN-400 | info | open | - (not in the current review) |
 | IN-401 | info | open | - (not in the current review) |
 | IN-402 | info | open | - (not in the current review) |
 | IN-403 | info | open | - (not in the current review) |
-| CR-300 | critical | fixed | plan 02-16 (a891d58, f1628d9); confirmed by re-verification 597921d |
-| CR-301 | critical | fixed | plan 02-17 (7eb7c6b); confirmed by re-verification 597921d |
-| WR-300 | warning | fixed | plan 02-19 (c9acbbf); confirmed by re-verification 597921d |
-| WR-301 | warning | fixed | plan 02-18 (9a83d3f, 4a681a8); confirmed by re-verification 597921d |
-| WR-302 | warning | fixed | plan 02-19 (84c2c86); confirmed by re-verification 597921d |
+| CR-300 | critical | fixed | plan 02-16 (a891d58, f1628d9); confirmed by re-verification 597921d (not in the current review) |
+| CR-301 | critical | fixed | plan 02-17 (7eb7c6b); confirmed by re-verification 597921d (not in the current review) |
+| WR-300 | warning | fixed | plan 02-19 (c9acbbf); confirmed by re-verification 597921d (not in the current review) |
+| WR-301 | warning | fixed | plan 02-18 (9a83d3f, 4a681a8); confirmed by re-verification 597921d (not in the current review) |
+| WR-302 | warning | fixed | plan 02-19 (84c2c86); confirmed by re-verification 597921d (not in the current review) |
 | IN-300 | info | open | - (not in the current review) |
 | IN-301 | info | open | - (not in the current review) |
-| CR-200 | critical | fixed | plan 02-13 (b9c03ce, a11d126, a44ae05); confirmed by re-verification 597921d |
-| CR-201 | critical | fixed | plan 02-13 (b9c03ce, a11d126, a44ae05); confirmed by re-verification 597921d |
-| WR-200 | warning | fixed | plan 02-13 (b9c03ce, a11d126, a44ae05); confirmed by re-verification 597921d |
+| CR-200 | critical | fixed | plan 02-13 (b9c03ce, a11d126, a44ae05); confirmed by re-verification 597921d (not in the current review) |
+| CR-201 | critical | fixed | plan 02-13 (b9c03ce, a11d126, a44ae05); confirmed by re-verification 597921d (not in the current review) |
+| WR-200 | warning | fixed | plan 02-13 (b9c03ce, a11d126, a44ae05); confirmed by re-verification 597921d (not in the current review) |
 | WR-201 | warning | open | - (not in the current review) |
 | WR-202 | warning | open | - (not in the current review) |
-| WR-203 | warning | fixed | plan 02-14 (d08e5fe, 9a561f4, 0aab389); confirmed by re-verification 597921d |
+| WR-203 | warning | fixed | plan 02-14 (d08e5fe, 9a561f4, 0aab389); confirmed by re-verification 597921d (not in the current review) |
 | WR-204 | warning | open | - (not in the current review) |
 | IN-200 | info | open | - (not in the current review) |
 | IN-201 | info | open | - (not in the current review) |
 | IN-202 | info | open | - (not in the current review) |
 | IN-203 | info | open | - (not in the current review) |
 | IN-204 | info | open | - (not in the current review) |
-| IN-205 | info | open | open: its committed-gate half is done by plan 02-13; its staged-gate refusals still print names, and the enum has no partial value |
+| IN-205 | info | open | open: its committed-gate half is done by plan 02-13; its staged-gate refusals still print names, and the enum has no partial value (not in the current review) |
 | WR-01 | warning | open | - (not in the current review) |
 | WR-02 | warning | open | - (not in the current review) |
 | IN-01 | info | open | - (not in the current review) |

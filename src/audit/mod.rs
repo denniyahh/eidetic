@@ -343,6 +343,21 @@ impl Auditor {
 /// Project-relative path of UDE's per-machine sync ancestor state.
 const SYNC_STATE_PATH: &str = ".ude/state.json";
 
+#[cfg(test)]
+#[derive(Debug)]
+struct RepoPaths {
+    toplevel: PathBuf,
+    git_dir: PathBuf,
+    common_dir: PathBuf,
+}
+
+#[cfg(test)]
+impl RepoPaths {
+    fn detect(_path: &Path) -> Result<Self, String> {
+        Err("repository discovery has no result".to_string())
+    }
+}
+
 /// Warns when [`SYNC_STATE_PATH`] is tracked by git although the project's ignore
 /// rules ignore it: the committed copy makes init on another machine treat every
 /// uncommitted managed file as deleted locally. The warning names the remedy.
@@ -463,6 +478,62 @@ fn audit_signers_file(path: &Path) -> CheckStatus {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    fn fixture_git(dir: &Path, args: &[&str]) -> crate::process::RunOutput {
+        let mut cmd = std::process::Command::new("git");
+        cmd.current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", dir.join("fixture-global.gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(args);
+        crate::process::run_bounded(cmd, "fixture git", crate::process::LOCAL_TIMEOUT).unwrap()
+    }
+
+    fn git_test_repo() -> tempfile::TempDir {
+        let dir = tempdir().unwrap();
+        let result = fixture_git(dir.path(), &["init", "-q"]);
+        assert!(
+            result.status.success(),
+            "{}",
+            crate::process::stderr_excerpt(&result)
+        );
+        dir
+    }
+
+    fn gitfile_dir() -> tempfile::TempDir {
+        let dir = tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".git"),
+            format!("gitdir: {}\n", dir.path().join("missing").display()),
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn test_repo_paths_from_rev_parse() {
+        let repo = git_test_repo();
+        let nested = repo.path().join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        let paths = RepoPaths::detect(&nested).expect("git discovers the enclosing repository");
+        assert_eq!(
+            std::fs::canonicalize(paths.toplevel).unwrap(),
+            std::fs::canonicalize(repo.path()).unwrap()
+        );
+        assert!(paths.git_dir.is_absolute());
+        assert_eq!(paths.git_dir, paths.common_dir);
+        assert!(RepoPaths::detect(&repo.path().join("missing")).is_err());
+        assert!(RepoPaths::detect(gitfile_dir().path()).is_err());
+    }
+
+    #[test]
+    fn test_gitfile_dir_is_not_a_repository() {
+        let invalid = gitfile_dir();
+        let result = fixture_git(invalid.path(), &["rev-parse", "--git-dir"]);
+        assert_eq!(result.status.code(), Some(128));
+        let real = git_test_repo();
+        let result = fixture_git(real.path(), &["rev-parse", "--git-dir"]);
+        assert!(result.status.success());
+    }
 
     #[test]
     fn test_tool_status_rows() {

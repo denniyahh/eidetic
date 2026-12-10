@@ -846,6 +846,91 @@ fn test_doctor_repo_assertions_detect_unconfigured_include_and_hooks() {
     assert!(stdout2.contains("expected 'scripts/hooks'"));
 }
 
+fn repo_report_status<'a>(report: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+    &report["repo"]
+        .as_array()
+        .expect("doctor repository reports")
+        .iter()
+        .find(|check| check["name"] == name)
+        .unwrap_or_else(|| panic!("missing repository report {name}"))["status"]
+}
+
+#[test]
+fn test_doctor_from_subdirectory_audits_enclosing_repo() {
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    git.run(&project, &["init", "-q"]);
+    reinit_rust(&ude, &project);
+    git.run(&project, &["add", "-f", ".ude/state.json"]);
+    let subdir = project.join("sub");
+    fs::create_dir(&subdir).unwrap();
+
+    for output in [
+        ude(
+            &project,
+            &[
+                "doctor",
+                "--repo",
+                subdir.to_str().unwrap(),
+                "--format",
+                "json",
+            ],
+        ),
+        ude(&subdir, &["doctor", "--format", "json"]),
+    ] {
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&output.stdout).contains("is not a git repository"),
+            "{}",
+            outputs(&output)
+        );
+        assert_eq!(
+            repo_report_status(&report, "Tracked .gitconfig Include")["status"],
+            "Pass"
+        );
+        assert_eq!(
+            repo_report_status(&report, "Repository core.hooksPath")["status"],
+            "Pass"
+        );
+        assert_eq!(
+            repo_report_status(&report, "Hook: pre-commit")["status"],
+            "Pass"
+        );
+        assert_eq!(
+            repo_report_status(&report, "Per-machine sync state (.ude/state.json)")["status"],
+            "Warning"
+        );
+    }
+
+    let gitfile = tempdir().unwrap();
+    fs::write(
+        gitfile.path().join(".git"),
+        format!("gitdir: {}\n", gitfile.path().join("missing").display()),
+    )
+    .unwrap();
+    let invalid = ude(
+        &project,
+        &[
+            "doctor",
+            "--repo",
+            gitfile.path().to_str().unwrap(),
+            "--format",
+            "json",
+        ],
+    );
+    let report: serde_json::Value = serde_json::from_slice(&invalid.stdout).unwrap();
+    let status = repo_report_status(&report, "Git Repository");
+    assert_eq!(status["status"], "Fail");
+    let message = status["message"].as_str().unwrap();
+    assert!(message.contains("is not a git repository"));
+    assert!(
+        message.contains("not a git repository:") || message.contains("gitfile"),
+        "{message}"
+    );
+}
+
 #[test]
 fn test_sync_push_pr_does_not_advance_ancestor_state() {
     let bin = env!("CARGO_BIN_EXE_ude");

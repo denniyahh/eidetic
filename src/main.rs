@@ -1137,6 +1137,21 @@ fn main() {
                             skipped_missing_upstream,
                             validated_blobs,
                         } => {
+                            let agent_path = Path::new(TYPESAFE_AGENTS);
+                            let agents_outcome = if deleted.iter().any(|path| path == agent_path) {
+                                AgentsOutcome::PublishedDeletion
+                            } else if updated_records
+                                .iter()
+                                .any(|(path, _, _)| path == agent_path)
+                            {
+                                AgentsOutcome::PublishedEdit
+                            } else if skipped_boundary.iter().any(|path| path == agent_path)
+                                && local_project.join(agent_path).symlink_metadata().is_ok()
+                            {
+                                AgentsOutcome::WithheldEdit
+                            } else {
+                                AgentsOutcome::Other
+                            };
                             println!(
                                 "  {} Sanitization gate passed: clean of secrets & parameters applied.",
                                 "✓".green()
@@ -1284,6 +1299,14 @@ fn main() {
                                     }
                                 }
                             }
+                            if let Some(line) = typesafe_after_push_line(
+                                agents_outcome,
+                                typesafe_configured,
+                                force,
+                                pr,
+                            ) {
+                                eprintln!("{line}");
+                            }
                             // Published what was eligible; skipped files still need the
                             // developer (D-10, D-17).
                             if !skipped_conflicts.is_empty()
@@ -1426,21 +1449,11 @@ fn typesafe_push_approval(
         return force;
     }
 
-    let Ok(local_text) = fs::read_to_string(&candidate_rules) else {
+    let Some(local_text) = read_typesafe_text(&candidate_rules, false, force) else {
         return force;
     };
-    let upstream_text = match fs::read_to_string(&upstream_rules) {
-        Ok(text) => text,
-        Err(error) => {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                let reason = format!(
-                    "the upstream template {} does not exist; nothing was sent",
-                    upstream_rules.display()
-                );
-                eprintln!("{}", typesafe_not_authorised_line(&reason, force));
-            }
-            return force;
-        }
+    let Some(upstream_text) = read_typesafe_text(&upstream_rules, true, force) else {
+        return force;
     };
     approve_typesafe_rules(
         typesafe,
@@ -1450,6 +1463,71 @@ fn typesafe_push_approval(
         &upstream_text,
         force,
     )
+}
+
+fn read_typesafe_text(path: &Path, upstream_template: bool, force: bool) -> Option<String> {
+    use std::io::ErrorKind;
+    let error = match fs::read_to_string(path) {
+        Ok(text) => return Some(text),
+        Err(error) => error,
+    };
+    let reason = match error.kind() {
+        ErrorKind::InvalidData => {
+            let subject = if upstream_template {
+                format!("the upstream template {}", path.display())
+            } else {
+                TYPESAFE_AGENTS.to_string()
+            };
+            format!("{subject} is not UTF-8 text; nothing was sent")
+        }
+        ErrorKind::NotFound if upstream_template => {
+            format!(
+                "the upstream template {} does not exist; nothing was sent",
+                path.display()
+            )
+        }
+        _ => {
+            eprintln!(
+                "  {} TypeSafe check skipped: could not read {}: {error}",
+                "!".yellow(),
+                path.display()
+            );
+            return None;
+        }
+    };
+    eprintln!("{}", typesafe_not_authorised_line(&reason, force));
+    None
+}
+
+#[derive(Clone, Copy, Debug)]
+enum AgentsOutcome {
+    PublishedEdit,
+    PublishedDeletion,
+    WithheldEdit,
+    Other,
+}
+
+fn typesafe_after_push_line(
+    outcome: AgentsOutcome,
+    key_set: bool,
+    force: bool,
+    pr: bool,
+) -> Option<String> {
+    match (outcome, key_set, force, pr) {
+        (AgentsOutcome::WithheldEdit, false, false, _) => Some(typesafe_not_authorised_line(
+            "TYPESAFE_API_KEY is not set; nothing was sent",
+            false,
+        )),
+        (AgentsOutcome::PublishedEdit, false, true, false) => Some(format!(
+            "  {} TypeSafe check not run: TYPESAFE_API_KEY is not set; {TYPESAFE_AGENTS} was published under --force without one",
+            "!".yellow()
+        )),
+        (AgentsOutcome::PublishedDeletion, _, true, false) => Some(format!(
+            "  {} {TYPESAFE_AGENTS}: the local deletion was published under --force; no TypeSafe check covers a deletion",
+            "!".yellow()
+        )),
+        _ => None,
+    }
 }
 
 fn approve_typesafe_rules(
@@ -1488,7 +1566,7 @@ fn approve_typesafe_rules(
                 "✗".red()
             );
             eprintln!("     Use --force to override if this policy change is intentional.");
-            std::process::exit(1);
+            std::process::exit(EXIT_DRIFT);
         }
         Ok(semantic::SemanticDriftVerdict::PolicyShift) => {
             println!(
@@ -2044,23 +2122,6 @@ fn set_executable(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[derive(Clone, Copy, Debug)]
-    enum AgentsOutcome {
-        PublishedEdit,
-        PublishedDeletion,
-        WithheldEdit,
-        Other,
-    }
-
-    fn typesafe_after_push_line(
-        _outcome: AgentsOutcome,
-        _key_set: bool,
-        _force: bool,
-        _pr: bool,
-    ) -> Option<String> {
-        None
-    }
 
     #[test]
     fn test_typesafe_after_push_line_rows() {

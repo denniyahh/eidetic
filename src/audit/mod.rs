@@ -671,6 +671,206 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    fn hook_mode_status(
+        hook: &str,
+        disk_exec: Option<bool>,
+        index: &Result<Vec<String>, String>,
+    ) -> CheckStatus {
+        let mode = index
+            .as_ref()
+            .ok()
+            .and_then(|modes| modes.first())
+            .map(String::as_str);
+        super::hook_mode_status(hook, disk_exec, mode)
+    }
+
+    fn hook_index_modes(_toplevel: &Path, _hook: &str) -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    }
+
+    #[test]
+    fn test_hook_mode_status_rows() {
+        use CheckStatus::{Fail, Pass, Warning};
+        let disk = "Hook 'scripts/hooks/pre-push' is not executable on disk (run 'chmod +x scripts/hooks/pre-push')";
+        let index = "Hook 'scripts/hooks/pre-push' is tracked with non-executable mode 100644 in git index (run 'git update-index --chmod=+x scripts/hooks/pre-push')";
+        let unknown = "Hook 'scripts/hooks/pre-push' has unrecognized git index mode '120000'";
+        let merged = "Hook 'scripts/hooks/pre-push' has 2 index entries (unresolved merge)";
+        let fail =
+            "Could not read the git index mode of scripts/hooks/pre-push: fixture index failure";
+        let cases = [
+            (
+                Ok(vec!["100755".into()]),
+                [Pass, Warning(disk.into()), Pass],
+            ),
+            (
+                Ok(vec!["100644".into()]),
+                [
+                    Warning(index.into()),
+                    Warning(format!("{disk}; {index}")),
+                    Warning(index.into()),
+                ],
+            ),
+            (Ok(Vec::new()), [Pass, Warning(disk.into()), Pass]),
+            (
+                Ok(vec!["120000".into()]),
+                [
+                    Warning(unknown.into()),
+                    Warning(format!("{disk}; {unknown}")),
+                    Warning(unknown.into()),
+                ],
+            ),
+            (
+                Ok(vec!["100755".into(), "100644".into()]),
+                std::array::from_fn(|_| Warning(merged.into())),
+            ),
+            (
+                Err("fixture index failure".into()),
+                std::array::from_fn(|_| Fail(fail.into())),
+            ),
+        ];
+        for (modes, expectations) in cases {
+            for (disk, expected) in [Some(true), Some(false), None]
+                .into_iter()
+                .zip(expectations)
+            {
+                assert_eq!(
+                    hook_mode_status("pre-push", disk, &modes),
+                    expected,
+                    "disk={disk:?}, index={modes:?}"
+                );
+            }
+        }
+        for mode in ["160000", "1007550"] {
+            assert_eq!(
+                hook_mode_status("pre-push", Some(true), &Ok(vec![mode.into()])),
+                Warning(format!(
+                    "Hook 'scripts/hooks/pre-push' has unrecognized git index mode '{mode}'"
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn test_hook_disk_status_rows() {
+        let root = tempdir().unwrap();
+        let hook = root.path().join("pre-push");
+        assert_eq!(
+            hook_disk_status("pre-push", &hook),
+            Err(CheckStatus::Warning(
+                "Missing hook: scripts/hooks/pre-push".into()
+            ))
+        );
+        let scripts = root.path().join("scripts");
+        std::fs::create_dir(&scripts).unwrap();
+        std::fs::write(scripts.join("hooks"), "fixture is a file").unwrap();
+        let status = hook_disk_status("pre-push", &scripts.join("hooks/pre-push"));
+        let Err(CheckStatus::Fail(message)) = status else {
+            panic!("metadata failure should fail the hook check, got {status:?}");
+        };
+        assert!(
+            message.contains("Could not read scripts/hooks/pre-push"),
+            "{message}"
+        );
+
+        std::fs::create_dir(&hook).unwrap();
+        assert_eq!(
+            hook_disk_status("pre-push", &hook),
+            Err(CheckStatus::Warning(
+                "Hook 'scripts/hooks/pre-push' is not a regular file".into()
+            ))
+        );
+        std::fs::remove_dir(&hook).unwrap();
+        std::fs::write(&hook, []).unwrap();
+        assert_eq!(
+            hook_disk_status("pre-push", &hook),
+            Err(CheckStatus::Warning(
+                "Hook 'scripts/hooks/pre-push' is empty (0 bytes)".into()
+            ))
+        );
+
+        std::fs::write(&hook, "synthetic hook file").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for (mode, executable) in [(0o744, true), (0o644, false)] {
+                std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(mode)).unwrap();
+                assert_eq!(hook_disk_status("pre-push", &hook), Ok(Some(executable)));
+            }
+        }
+        #[cfg(not(unix))]
+        assert_eq!(hook_disk_status("pre-push", &hook), Ok(None));
+    }
+
+    #[test]
+    fn test_hook_index_modes_rows() {
+        let repo = git_test_repo();
+        std::fs::write(repo.path().join("fixture-global.gitconfig"), []).unwrap();
+        let hooks = repo.path().join("scripts/hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        std::fs::write(hooks.join("pre-commit"), "synthetic hook file").unwrap();
+        let path = "scripts/hooks/pre-commit";
+        assert!(
+            fixture_git(repo.path(), &["add", "--", path])
+                .status
+                .success()
+        );
+        for (flag, expected) in [("--chmod=+x", "100755"), ("--chmod=-x", "100644")] {
+            assert!(
+                fixture_git(repo.path(), &["update-index", flag, "--", path])
+                    .status
+                    .success()
+            );
+            assert_eq!(
+                hook_index_modes(repo.path(), "pre-commit"),
+                Ok(vec![expected.into()])
+            );
+        }
+        assert_eq!(hook_index_modes(repo.path(), "pre-push"), Ok(Vec::new()));
+        std::fs::write(repo.path().join(".git/index"), "invalid fixture index").unwrap();
+        assert!(hook_index_modes(repo.path(), "pre-commit").is_err());
+    }
+
+    #[test]
+    fn test_hook_metadata_error_is_fail_in_audit_repo() {
+        let repo = git_test_repo();
+        std::fs::create_dir(repo.path().join("scripts")).unwrap();
+        std::fs::write(repo.path().join("scripts/hooks"), "fixture is a file").unwrap();
+        let reports = Auditor::new().audit_repo(repo.path());
+        let hooks: Vec<_> = reports
+            .iter()
+            .filter(|report| report.name.starts_with("Hook: "))
+            .collect();
+        assert_eq!(hooks.len(), 3);
+        for report in hooks {
+            let CheckStatus::Fail(message) = &report.status else {
+                panic!("expected {} to Fail, got {:?}", report.name, report.status);
+            };
+            let hook = report.name.strip_prefix("Hook: ").unwrap();
+            assert!(
+                message.contains(&format!("Could not read scripts/hooks/{hook}")),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_hook_reports_keep_fixed_order() {
+        let repo = git_test_repo();
+        let hooks = repo.path().join("scripts/hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        std::fs::write(hooks.join("pre-commit"), "synthetic hook file").unwrap();
+        let reports = Auditor::new().audit_repo(repo.path());
+        let names: Vec<_> = reports
+            .iter()
+            .map(|report| report.name.as_str())
+            .filter(|name| name.starts_with("Hook: "))
+            .collect();
+        assert_eq!(
+            names,
+            ["Hook: commit-msg", "Hook: pre-commit", "Hook: pre-push"]
+        );
+    }
+
     #[test]
     fn test_git_config_value_maps_exit_codes() {
         let repo = git_test_repo();

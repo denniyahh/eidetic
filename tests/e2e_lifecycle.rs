@@ -1016,6 +1016,54 @@ fn test_doctor_include_resolution_rows() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn test_doctor_hook_index_failure_is_fail() {
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let (home, project) = doctor_hook_fixture(temp.path(), &git);
+    let index = project.join(".git/index");
+    let saved = fs::read(&index).unwrap();
+    let corrupt = b"invalid fixture index";
+    fs::write(&index, corrupt).unwrap();
+    let check = scrubbed_git(&project, &home.gitconfig)
+        .args(["ls-files", "--stage", "--", "scripts/hooks/pre-push"])
+        .output()
+        .unwrap();
+    assert!(
+        !check.status.success(),
+        "Git unexpectedly accepted the fixture index"
+    );
+
+    let (broken, reports) = doctor_hook_report(&home, &project);
+    assert_eq!(
+        fs::read(&index).unwrap(),
+        corrupt,
+        "doctor changed the index"
+    );
+    fs::write(&index, &saved).unwrap();
+    let (restored, restored_reports) = doctor_hook_report(&home, &project);
+    assert_eq!(
+        fs::read(&index).unwrap(),
+        saved,
+        "doctor changed the restored index"
+    );
+    for hook in DOCTOR_HOOKS {
+        let report_name = format!("Hook: {hook}");
+        let status = repo_report_status(&reports, &report_name);
+        assert_eq!(status["status"], "Fail", "{report_name}: {status}");
+        assert!(status["message"].as_str().unwrap().contains(&format!(
+            "Could not read the git index mode of scripts/hooks/{hook}"
+        )));
+        assert_eq!(
+            repo_report_status(&restored_reports, &report_name)["status"],
+            "Pass"
+        );
+    }
+    assert_eq!(broken.status.code(), Some(2), "{}", outputs(&broken));
+    assert_eq!(restored.status.code(), Some(0), "{}", outputs(&restored));
+}
+
 fn linked_doctor_repo(
     root: &Path,
     git: &GitFixture,

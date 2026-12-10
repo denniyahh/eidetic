@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 03
 current_phase_name: Doctor & CLI Hardening
 status: executing
-stopped_at: Phase 3 context gathered
-last_updated: "2026-11-21T13:21:41.102Z"
+stopped_at: Completed 03-01-PLAN.md
+last_updated: "2026-12-10T21:03:51.035Z"
 last_activity: 2026-11-20
 last_activity_desc: Phase 03 planning complete
-state_head: 21db20001aca41984af3eb26bb47643ae7f63dae
+state_head: f69563f5d43c62b5cc88937b129e7fb9cf3bf47a
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 49
-  completed_plans: 39
+  completed_plans: 40
   percent: 50
 milestone: null
 ---
@@ -29,7 +29,7 @@ See: `.planning/PROJECT.md` (updated 2026-10-22)
 ## Current Position
 
 Phase: 03 (Doctor & CLI Hardening) — READY TO EXECUTE
-Plan: Not started
+Plan: 2 of 10
 Status: Ready to execute
 Last activity: 2026-11-20 — Phase 03 planning complete
 
@@ -100,6 +100,7 @@ Progress: [█████░░░░░] 50%
 | Phase 02 P26 | 60 min | 3 tasks | 3 files |
 | Phase 02 P27 | 51min | 3 tasks | 2 files |
 | Phase 02 P28 | 96min | 3 tasks | 5 files |
+| Phase 03 P01 | 20 min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -205,6 +206,8 @@ Recent decisions affecting current work:
 - [Phase 02]: 02-27: the gate's walk is bounded per call by one ListingBudget (MAX_LISTING_RECORDS 1 << 18 records, MAX_LISTING_BYTES 1 << 26 bytes, one deadline of the local time limit over both listings and listing_diff); the repeated-path check runs before the change loop reads any blob. The per-task RED-commit gate tripped before both GREENs (Rust gap #4379); continued on the substitute evidence (e818692, 5452316; 10 records RED_EVIDENCE_OK); last_gate_trip not written (field absent)
 - [Phase 02]: 02-27: orchestrator set the deadline-carry test to WALK 15 s / HOOK_SLEEP 16 s after the 5 s / 6 s control failed its 3x margin under parallel load (1.861 s vs 1.667 s); accepted deviations: no expect(dead_code) on seams, expect(clippy::too_many_arguments) on push_tree_entries, RED literal 1 << 18 replaced in GREEN
 - [Phase 02]: Plan 02-28: all 20 control rows on the final code came out same (no corrected row, T-02-119 unused); scoped mutation run 44 listed, 43 caught, 0 missed, 1 unviable
+- [Phase 03]: Preserve the named Allowed SSH Signers file check and report the selected path and source separately.
+- [Phase 03]: The operator authorized the separate serde_json lockfile update for issue #6 and the advisory gate passed after the update.
 
 ### Pending Todos
 
@@ -249,6 +252,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-20T23:52:59.718Z
-Stopped at: Phase 3 context gathered
-Resume file: .planning/phases/03-doctor-cli-hardening/03-CONTEXT.md
+Last session: 2026-12-10T21:02:57.066Z
+Stopped at: Completed 03-01-PLAN.md
+Resume file: None

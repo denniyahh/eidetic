@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 03
 current_phase_name: Doctor & CLI Hardening
 status: executing
-stopped_at: Completed 03-04-PLAN.md
-last_updated: "2026-12-10T21:49:19.913Z"
+stopped_at: Completed 03-05-PLAN.md
+last_updated: "2026-12-10T22:11:49.213Z"
 last_activity: 2026-11-20
 last_activity_desc: Phase 03 planning complete
-state_head: 03b58e01d1d508d55f4715c72e82350eed3a0077
+state_head: 36ae33dc54b3a6334830316217022b98afe95c65
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 49
-  completed_plans: 43
+  completed_plans: 44
   percent: 50
 milestone: null
 ---
@@ -29,7 +29,7 @@ See: `.planning/PROJECT.md` (updated 2026-10-22)
 ## Current Position
 
 Phase: 03 (Doctor & CLI Hardening) — READY TO EXECUTE
-Plan: 5 of 10
+Plan: 6 of 10
 Status: Ready to execute
 Last activity: 2026-11-20 — Phase 03 planning complete
 
@@ -104,6 +104,7 @@ Progress: [█████░░░░░] 50%
 | Phase 03 P02 | 12 min | 3 tasks | 4 files |
 | Phase 03 P03 | 14 min | 3 tasks | 2 files |
 | Phase 03 P04 | 11 min | 2 tasks | 2 files |
+| Phase 03 P05 | 19 min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -217,6 +218,9 @@ Recent decisions affecting current work:
 - [Phase 03]: Accept the main checkout configuration in a linked worktree when the common Git directory is named .git.
 - [Phase 03]: Treat a non-regular hook path as a warning, even when its permission bits include execute.
 - [Phase 03]: Report unresolved hook merges by the number of index entries.
+- [Phase 03]: Apply the confidence threshold to both the reported and derived confidence.
+- [Phase 03]: Carry the HTTP status in curl stderr metadata and disable default curl configuration.
+- [Phase 03]: Exercise real HTTP statuses through a loopback-only test shim while keeping the production endpoint fixed.
 
 ### Pending Todos
 
@@ -261,6 +265,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T21:49:19.015Z
-Stopped at: Completed 03-04-PLAN.md
+Last session: 2026-12-10T22:11:47.726Z
+Stopped at: Completed 03-05-PLAN.md
 Resume file: None

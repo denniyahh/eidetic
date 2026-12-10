@@ -5548,6 +5548,38 @@ fn benign_typesafe_reply() -> StubReply {
 }
 
 #[cfg(unix)]
+fn recorded_typesafe_candidate(root: &Path) -> String {
+    let request = fs::read_to_string(root.join("curl_request.json")).unwrap();
+    let quoted_data = request
+        .lines()
+        .find_map(|line| line.strip_prefix("data-binary = "))
+        .expect("fixture curl config contains request data");
+    let data: String = serde_json::from_str(quoted_data).unwrap();
+    let body: serde_json::Value = serde_json::from_str(&data).unwrap();
+    body["state"]["proposed_update"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[cfg(unix)]
+#[test]
+fn test_typesafe_authorisation_is_bound_to_the_evaluated_bytes() {
+    let temp = tempdir().unwrap();
+    let (ude, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
+    let project = typesafe_edited_project(temp.path(), &ude);
+    let push = ude(&project, &["sync", "push"]);
+    assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
+    assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), 1);
+    let evaluated = recorded_typesafe_candidate(temp.path());
+    assert!(evaluated.contains(TYPESAFE_FIXTURE_EDIT));
+    assert_eq!(
+        fs::read(project.join(AGENTS_TEMPLATE)).unwrap(),
+        evaluated.as_bytes()
+    );
+}
+
+#[cfg(unix)]
 const TYPESAFE_OUTBOUND_EDIT: &str = "A local rule edit.";
 
 #[cfg(unix)]

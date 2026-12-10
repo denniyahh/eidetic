@@ -4218,6 +4218,118 @@ fn check_for_override(local_root: &Path, rel: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Compile-only decision fixtures. The production push does not use them.
+    enum AgentRules {
+        Withheld,
+        Forced,
+        Authorised,
+    }
+
+    impl AgentRules {
+        fn authorise(_published: &[u8]) -> Self {
+            Self::Authorised
+        }
+
+        fn allows_edit(&self) -> bool {
+            !matches!(self, Self::Withheld)
+        }
+
+        fn allows_deletion(&self) -> bool {
+            matches!(self, Self::Forced)
+        }
+
+        fn permits_bytes(&self, _published: &[u8]) -> bool {
+            self.allows_edit()
+        }
+    }
+
+    fn agent_rules_refuse(
+        _sanitizer: &Sanitizer,
+        _rel: &Path,
+        _rules: &AgentRules,
+        _candidate: &[u8],
+    ) -> bool {
+        false
+    }
+
+    fn allows_agent_change(rules: &AgentRules, _status: &SyncStatus) -> bool {
+        rules.allows_edit()
+    }
+
+    #[test]
+    fn test_agent_rules_rows() {
+        for (rules, edit, deletion, matches, mismatch) in [
+            (AgentRules::Withheld, false, false, false, false),
+            (AgentRules::Forced, true, true, true, true),
+            (
+                AgentRules::authorise(b"fixture approved"),
+                true,
+                false,
+                true,
+                false,
+            ),
+        ] {
+            assert_eq!(rules.allows_edit(), edit);
+            assert_eq!(rules.allows_deletion(), deletion);
+            assert_eq!(rules.permits_bytes(b"fixture approved"), matches);
+            assert_eq!(rules.permits_bytes(b"fixture candidate"), mismatch);
+            assert_eq!(rules.permits_bytes(b""), mismatch);
+        }
+    }
+
+    #[test]
+    fn test_agent_rules_refuse_rows() {
+        let sanitizer = Sanitizer::new();
+        let agents = Path::new(".agents/AGENTS.md");
+        let approved = AgentRules::authorise(b"fixture approved");
+        assert!(agent_rules_refuse(
+            &sanitizer,
+            agents,
+            &approved,
+            b"fixture candidate"
+        ));
+        assert!(!agent_rules_refuse(
+            &sanitizer,
+            agents,
+            &approved,
+            b"fixture approved"
+        ));
+        assert!(!agent_rules_refuse(
+            &sanitizer,
+            agents,
+            &AgentRules::Forced,
+            b"fixture candidate"
+        ));
+        assert!(agent_rules_refuse(
+            &sanitizer,
+            agents,
+            &AgentRules::Withheld,
+            b"fixture candidate"
+        ));
+        assert!(!agent_rules_refuse(
+            &sanitizer,
+            Path::new("mise.toml"),
+            &approved,
+            b"fixture candidate"
+        ));
+    }
+
+    #[test]
+    fn test_agent_rules_publication_status_rows() {
+        let approved = AgentRules::authorise(b"fixture approved");
+        for (rules, status, allowed) in [
+            (&approved, SyncStatus::LocallyModified, true),
+            (&approved, SyncStatus::LocalDeleted, false),
+            (&approved, SyncStatus::Overridden, false),
+            (&AgentRules::Withheld, SyncStatus::LocallyModified, false),
+            (&AgentRules::Forced, SyncStatus::LocallyModified, true),
+            (&AgentRules::Forced, SyncStatus::LocalDeleted, true),
+            (&AgentRules::Forced, SyncStatus::Overridden, false),
+        ] {
+            assert_eq!(allows_agent_change(rules, &status), allowed, "{status:?}");
+        }
+    }
     use std::ffi::{OsStr, OsString};
     use std::process::{Output, Stdio};
     use tempfile::tempdir;

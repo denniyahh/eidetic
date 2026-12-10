@@ -48,8 +48,8 @@ pub struct DoctorArgs {
     #[arg(short, long)]
     pub repo: Option<PathBuf>,
 
-    /// Output format (text or json)
-    #[arg(long, default_value = "text")]
+    /// Output format, either text or json
+    #[arg(long, default_value = "text", value_parser = ["text", "json"])]
     pub format: String,
 }
 

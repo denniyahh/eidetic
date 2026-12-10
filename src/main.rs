@@ -1218,7 +1218,9 @@ fn main() {
                                 ) {
                                     Ok(msg) => {
                                         println!("  {} {msg}", "✓".green());
-                                        if !pr {
+                                        if !pr
+                                            && (!updated_records.is_empty() || !deleted.is_empty())
+                                        {
                                             let mut project_state =
                                                 match sync::ProjectState::load_from_dir(
                                                     &local_project,
@@ -1242,11 +1244,12 @@ fn main() {
                                                 project_state.save_to_dir(&local_project)
                                             {
                                                 eprintln!(
-                                                    "  {} Warning: Failed to save updated ancestor state: {e}",
-                                                    "!".yellow()
+                                                    "  {} The push finished, but the sync state could not be saved: {e}; run ude sync status before the next push",
+                                                    "✗".red()
                                                 );
+                                                std::process::exit(EXIT_HARD_FAILURE);
                                             }
-                                        } else {
+                                        } else if pr {
                                             println!(
                                                 "  {} Proposed changes pushed to branch. Canonical ancestor state preserves tracking '{}' until PR is merged.",
                                                 "ℹ".cyan(),

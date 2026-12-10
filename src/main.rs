@@ -32,6 +32,11 @@ fn doctor_exit_code<'a>(reports: impl IntoIterator<Item = &'a audit::AuditReport
     code
 }
 
+#[cfg(test)]
+fn status_needs_attention(_status: &sync::SyncStatus) -> bool {
+    false
+}
+
 fn main() {
     let args = cli::Cli::parse();
 
@@ -1908,6 +1913,29 @@ fn set_executable(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_status_needs_attention_rows() {
+        use sync::SyncStatus::*;
+        let rows = [
+            (InSync, false),
+            (LocallyModified, true),
+            (UpstreamModified, true),
+            (Merged, true),
+            (Conflicted, true),
+            (Overridden, false),
+            (LocalDeleted, true),
+            (UpstreamDeleted, true),
+            (MissingUpstream, false),
+            (BothDeleted, true),
+            (Unmanaged, false),
+            (Absent, false),
+            (ConflictPending, true),
+        ];
+        for (status, expected) in rows {
+            assert_eq!(status_needs_attention(&status), expected, "{status:?}");
+        }
+    }
 
     #[test]
     fn test_info_status_serialises_with_message() {

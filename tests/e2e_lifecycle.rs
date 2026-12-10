@@ -1796,6 +1796,36 @@ fn outputs(out: &Output) -> String {
     )
 }
 
+/// Asserts the exit code and, for exit 1, the per-file status that requires attention.
+fn assert_status_exit(out: &Output, code: i32, needs: &str) {
+    assert_eq!(out.status.code(), Some(code), "{}", outputs(out));
+    if code == 1 {
+        assert!(
+            !needs.trim().is_empty(),
+            "a status exit of 1 must name the status that causes it"
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains(needs),
+            "missing status {needs}: {}",
+            outputs(out)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+#[should_panic(expected = "must name the status")]
+fn test_assert_status_exit_requires_the_status_text() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let out = Output {
+        status: std::process::ExitStatus::from_raw(1 << 8),
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    };
+    assert_status_exit(&out, 1, "");
+}
+
 /// Commits `files` (path under the repo root, content) to `bare`'s main through a
 /// fresh clone at `clone`.
 fn commit_upstream(git: &GitFixture, bare: &Path, clone: &Path, files: &[(&str, &str)]) {
@@ -3766,6 +3796,31 @@ fn reinit_rust(ude: &impl Fn(&Path, &[&str]) -> Output, project: &Path) {
     let path = project.to_string_lossy().to_string();
     let init = ude(project, &["init", "--path", &path, "--type", "rust"]);
     assert_eq!(init.status.code(), Some(0), "{}", outputs(&init));
+}
+
+#[test]
+fn test_sync_status_exit_code_follows_drift() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    reinit_rust(&ude, &project);
+    let args = &["sync", "status"];
+
+    let clean = ude(&project, args);
+    assert_status_exit(&clean, 0, "");
+    assert!(!String::from_utf8_lossy(&clean.stderr).contains("need attention"));
+
+    let mise = project.join("mise.toml");
+    let original = fs::read(&mise).unwrap();
+    append_to(&mise, "\n# Fixture local edit\n");
+    let drift = ude(&project, args);
+    assert_status_exit(&drift, 1, "mise.toml: Locally Modified");
+    assert!(String::from_utf8_lossy(&drift.stderr).contains("1 managed file(s) need attention"));
+
+    fs::write(&mise, original).unwrap();
+    let restored = ude(&project, args);
+    assert_status_exit(&restored, 0, "");
+    assert!(!String::from_utf8_lossy(&restored.stderr).contains("need attention"));
 }
 
 #[test]

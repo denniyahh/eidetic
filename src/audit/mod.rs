@@ -223,54 +223,25 @@ impl Auditor {
         let hooks_dir = toplevel.join("scripts/hooks");
         for hook in &["commit-msg", "pre-commit", "pre-push"] {
             let hook_file = hooks_dir.join(hook);
-            let status = if !hook_file.exists() {
-                CheckStatus::Warning(format!("Missing hook: scripts/hooks/{hook}"))
-            } else if std::fs::metadata(&hook_file).map(|m| m.len()).unwrap_or(0) == 0 {
-                CheckStatus::Warning(format!("Hook 'scripts/hooks/{hook}' is empty (0 bytes)"))
-            } else {
-                // Verify tracked executable mode 100755 in git index
-                let mut ls_stage_cmd = std::process::Command::new("git");
-                ls_stage_cmd.current_dir(toplevel).args([
-                    "ls-files",
-                    "--stage",
-                    &format!("scripts/hooks/{hook}"),
-                ]);
-                let ls_stage = crate::process::run_bounded(
-                    ls_stage_cmd,
-                    "git ls-files --stage",
-                    crate::process::LOCAL_TIMEOUT,
-                )
-                .ok()
-                .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-                .unwrap_or_default();
-                let first_word = ls_stage.split_whitespace().next().unwrap_or("");
-                if first_word == "100755" {
-                    CheckStatus::Pass
-                } else if first_word == "100644" {
-                    CheckStatus::Warning(format!(
-                        "Hook 'scripts/hooks/{hook}' is tracked with non-executable mode 100644 in git index (run 'git update-index --chmod=+x scripts/hooks/{hook}')"
-                    ))
-                } else if ls_stage.is_empty() {
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        let perms = std::fs::metadata(&hook_file)
-                            .map(|m| m.permissions().mode())
-                            .unwrap_or(0);
-                        if perms & 0o111 != 0 {
-                            CheckStatus::Pass
-                        } else {
-                            CheckStatus::Warning(format!(
-                                "Hook 'scripts/hooks/{hook}' is untracked and non-executable on disk"
-                            ))
-                        }
-                    }
-                    #[cfg(not(unix))]
-                    CheckStatus::Pass
-                } else {
-                    CheckStatus::Warning(format!(
-                        "Hook 'scripts/hooks/{hook}' has unrecognized git index mode '{first_word}'"
-                    ))
+            let status = match hook_disk_status(hook, &hook_file) {
+                Err(status) => status,
+                Ok(disk_exec) => {
+                    let mut cmd = std::process::Command::new("git");
+                    cmd.current_dir(toplevel).args([
+                        "ls-files",
+                        "--stage",
+                        "--",
+                        &format!("scripts/hooks/{hook}"),
+                    ]);
+                    let ls_stage = crate::process::run_bounded(
+                        cmd,
+                        "git ls-files --stage",
+                        crate::process::LOCAL_TIMEOUT,
+                    )
+                    .ok()
+                    .map(|out| String::from_utf8_lossy(&out.stdout).to_string())
+                    .unwrap_or_default();
+                    hook_mode_status(hook, disk_exec, ls_stage.split_whitespace().next())
                 }
             };
             reports.push(AuditReport {
@@ -288,6 +259,65 @@ impl Auditor {
         });
 
         reports
+    }
+}
+
+/// Reads hook metadata once and reports whether Unix execute permissions are present.
+fn hook_disk_status(hook: &str, hook_file: &Path) -> Result<Option<bool>, CheckStatus> {
+    let metadata = match std::fs::metadata(hook_file) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(CheckStatus::Warning(format!(
+                "Missing hook: scripts/hooks/{hook}"
+            )));
+        }
+        Err(error) => {
+            return Err(CheckStatus::Fail(format!(
+                "Could not read scripts/hooks/{hook}: {error}"
+            )));
+        }
+    };
+    if !metadata.is_file() {
+        return Err(CheckStatus::Warning(format!(
+            "Hook 'scripts/hooks/{hook}' is not a regular file"
+        )));
+    }
+    if metadata.len() == 0 {
+        return Err(CheckStatus::Warning(format!(
+            "Hook 'scripts/hooks/{hook}' is empty (0 bytes)"
+        )));
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Ok(Some(metadata.permissions().mode() & 0o111 != 0))
+    }
+    #[cfg(not(unix))]
+    Ok(None)
+}
+
+/// Combines the disk and index mode findings into one report for this hook.
+fn hook_mode_status(hook: &str, disk_exec: Option<bool>, index_mode: Option<&str>) -> CheckStatus {
+    let mut warnings = Vec::new();
+    if disk_exec == Some(false) {
+        warnings.push(format!(
+            "Hook 'scripts/hooks/{hook}' is not executable on disk (run 'chmod +x scripts/hooks/{hook}')"
+        ));
+    }
+    match index_mode {
+        None | Some("100755") => {}
+        Some("100644") => warnings.push(format!(
+            "Hook 'scripts/hooks/{hook}' is tracked with non-executable mode 100644 in git index (run 'git update-index --chmod=+x scripts/hooks/{hook}')"
+        )),
+        Some(mode) => warnings.push(format!(
+            "Hook 'scripts/hooks/{hook}' has unrecognized git index mode '{mode}'"
+        )),
+    }
+    if warnings.is_empty() {
+        CheckStatus::Pass
+    } else {
+        CheckStatus::Warning(warnings.join("; "))
     }
 }
 

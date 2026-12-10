@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 03
 current_phase_name: Doctor & CLI Hardening
 status: executing
-stopped_at: Completed 03-06-PLAN.md
-last_updated: "2026-12-10T22:29:48.025Z"
+stopped_at: Completed 03-08-PLAN.md
+last_updated: "2026-12-10T22:47:30.866Z"
 last_activity: 2026-11-20
 last_activity_desc: Phase 03 planning complete
-state_head: e20740e28529e1734dee676d4f908707fbbb32e8
+state_head: e11b93e1dcd60a532c088a080c200ffd301b4f8e
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 49
-  completed_plans: 45
+  completed_plans: 46
   percent: 50
 milestone: null
 ---
@@ -29,7 +29,7 @@ See: `.planning/PROJECT.md` (updated 2026-10-22)
 ## Current Position
 
 Phase: 03 (Doctor & CLI Hardening) — READY TO EXECUTE
-Plan: 7 of 10
+Plan: 8 of 10
 Status: Ready to execute
 Last activity: 2026-11-20 — Phase 03 planning complete
 
@@ -106,6 +106,7 @@ Progress: [█████░░░░░] 50%
 | Phase 03 P04 | 11 min | 2 tasks | 2 files |
 | Phase 03 P05 | 19 min | 2 tasks | 3 files |
 | Phase 03 P06 | 15 min | 3 tasks | 3 files |
+| Phase 03 P08 | 15 min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -225,6 +226,9 @@ Recent decisions affecting current work:
 - [Phase 03]: Reuse the push scan and publication path for TypeSafe checks.
 - [Phase 03]: Classify TypeSafe candidates only when configured and report skipped requests with their first reason.
 - [Phase 03]: Report no-key publications and forced deletions only after a successful push outside proposal mode.
+- [Phase 03]: Bind TypeSafe approval to a SHA-256 digest, with operator force represented separately.
+- [Phase 03]: Parameterize both request texts and retain scanning of the original and evaluated bytes.
+- [Phase 03]: Use inert decision controls in place of request-time filesystem mutations.
 
 ### Pending Todos
 
@@ -269,6 +273,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T22:29:47.299Z
-Stopped at: Completed 03-06-PLAN.md
+Last session: 2026-12-10T22:47:30.305Z
+Stopped at: Completed 03-08-PLAN.md
 Resume file: None

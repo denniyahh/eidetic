@@ -861,6 +861,100 @@ fn doctor_repo_report(ude: &impl Fn(&Path, &[&str]) -> Output, path: &Path) -> s
         .unwrap_or_else(|error| panic!("doctor report is not JSON: {error} {}", outputs(&output)))
 }
 
+#[cfg(unix)]
+const DOCTOR_HOOKS: [&str; 3] = ["commit-msg", "pre-commit", "pre-push"];
+
+#[cfg(unix)]
+fn doctor_hook_fixture(root: &Path, git: &GitFixture) -> (DoctorHome, PathBuf) {
+    let ude = sync_cli(root);
+    let project = project_with_local_templates(root, "project");
+    git.run(&project, &["init", "-q"]);
+    reinit_rust(&ude, &project);
+    for hook in DOCTOR_HOOKS {
+        let path = format!("scripts/hooks/{hook}");
+        git.run(&project, &["add", "--", &path]);
+        git.run(&project, &["update-index", "--chmod=+x", "--", &path]);
+    }
+    commit_without_project_hooks(git, &project, "chore: commit doctor fixture hooks");
+    (DoctorHome::new(), project)
+}
+
+#[cfg(unix)]
+fn doctor_hook_report(home: &DoctorHome, project: &Path) -> (Output, serde_json::Value) {
+    let output = home.doctor(&[
+        "doctor",
+        "--repo",
+        project.to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    let report = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("doctor report is not JSON: {error} {}", outputs(&output)));
+    (output, report)
+}
+
+#[cfg(unix)]
+#[test]
+fn test_doctor_hook_modes_disk_and_index() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let (home, project) = doctor_hook_fixture(temp.path(), &git);
+    let relative = "scripts/hooks/pre-push";
+    let hook_file = project.join(relative);
+    let (clean, report) = doctor_hook_report(&home, &project);
+    assert_eq!(clean.status.code(), Some(0), "{}", outputs(&clean));
+    for hook in DOCTOR_HOOKS {
+        assert_eq!(
+            repo_report_status(&report, &format!("Hook: {hook}"))["status"],
+            "Pass"
+        );
+    }
+
+    for (disk_mode, index_flag, disk_warning, index_warning) in [
+        (0o644, "--chmod=+x", true, false),
+        (0o755, "--chmod=-x", false, true),
+        (0o644, "--chmod=-x", true, true),
+    ] {
+        fs::set_permissions(&hook_file, fs::Permissions::from_mode(disk_mode)).unwrap();
+        git.run(&project, &["update-index", index_flag, "--", relative]);
+        let (output, report) = doctor_hook_report(&home, &project);
+        let status = repo_report_status(&report, "Hook: pre-push");
+        assert_eq!(
+            status["status"], "Warning",
+            "disk={disk_mode:o}, index={index_flag}: {status}"
+        );
+        assert_eq!(output.status.code(), Some(1), "{}", outputs(&output));
+        let message = status["message"].as_str().unwrap();
+        assert_eq!(
+            message.contains("not executable on disk"),
+            disk_warning,
+            "{message}"
+        );
+        assert_eq!(
+            message.contains("run 'chmod +x scripts/hooks/pre-push'"),
+            disk_warning,
+            "{message}"
+        );
+        assert_eq!(message.contains("in git index"), index_warning, "{message}");
+        assert_eq!(
+            message.contains("git update-index --chmod=+x scripts/hooks/pre-push"),
+            index_warning,
+            "{message}"
+        );
+        assert_eq!(
+            report["repo"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|check| check["name"] == "Hook: pre-push")
+                .count(),
+            1
+        );
+    }
+}
+
 #[test]
 fn test_doctor_include_resolution_rows() {
     let temp = tempdir().unwrap();

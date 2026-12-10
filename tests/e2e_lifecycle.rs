@@ -488,6 +488,97 @@ fn test_doctor_host_exit_codes_follow_the_contract() {
 }
 
 #[cfg(unix)]
+#[test]
+fn test_doctor_json_exit_codes_match_text_mode() {
+    let rows = [
+        ("healthy", None, 0),
+        ("warning", Some("agents/AGENTS.md"), 1),
+        ("critical", Some("git/allowed_signers"), 2),
+    ];
+    for (label, missing, expected) in rows {
+        let home = DoctorHome::new();
+        if let Some(missing) = missing {
+            fs::remove_file(home.config.join(missing)).unwrap();
+        }
+        let text = home.doctor(&["doctor", "--host"]);
+        assert_eq!(
+            text.status.code(),
+            Some(expected),
+            "{label}: {}",
+            outputs(&text)
+        );
+        let json = home.doctor(&["doctor", "--host", "--format", "json"]);
+        let report: serde_json::Value = serde_json::from_slice(&json.stdout)
+            .unwrap_or_else(|error| panic!("{label} doctor JSON: {error}"));
+        assert_eq!(
+            json.status.code(),
+            Some(expected),
+            "{label}: {}",
+            outputs(&json)
+        );
+        assert!(json.stderr.is_empty(), "{label}: {}", outputs(&json));
+        if expected == 0 {
+            for tool in DOCTOR_OPTIONAL_TOOLS {
+                assert_eq!(
+                    doctor_tool_status(&report, tool),
+                    serde_json::json!({
+                        "status": "Info",
+                        "message": format!("Optional tool '{tool}' not found"),
+                    })
+                );
+            }
+            assert_eq!(doctor_tool_status(&report, "git")["status"], "Pass");
+            assert!(
+                report["host"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|check| { check["status"]["status"] != "Warning" })
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_doctor_repo_on_non_repository_exits_2() {
+    let home = DoctorHome::new();
+    let temp = tempdir().unwrap();
+    let outside = temp.path().join("not-a-repo");
+    fs::create_dir(&outside).unwrap();
+    let discover = scrubbed_git(&outside, &home.gitconfig)
+        .args(["rev-parse", "--git-dir"])
+        .output()
+        .unwrap();
+    assert!(
+        !discover.status.success(),
+        "fixture unexpectedly belongs to a repository"
+    );
+
+    let host = home.doctor(&["doctor", "--host"]);
+    assert_eq!(host.status.code(), Some(0), "{}", outputs(&host));
+    let outside = outside.to_str().unwrap();
+    let text = home.doctor(&["doctor", "--repo", outside]);
+    assert_eq!(text.status.code(), Some(2), "{}", outputs(&text));
+    assert_eq!(
+        String::from_utf8_lossy(&text.stderr).trim(),
+        "Doctor detected failing checks. Exit code 2."
+    );
+    assert!(String::from_utf8_lossy(&text.stdout).contains("is not a git repository"));
+
+    let json = home.doctor(&["doctor", "--repo", outside, "--format", "json"]);
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert!(report["repo"].as_array().unwrap().iter().any(|check| {
+        check["status"]["status"] == "Fail"
+            && check["status"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("is not a git repository"))
+    }));
+    assert_eq!(json.status.code(), Some(2), "{}", outputs(&json));
+    assert!(json.stderr.is_empty(), "{}", outputs(&json));
+}
+
+#[cfg(unix)]
 fn doctor_signers_report(output: &Output) -> serde_json::Value {
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("doctor JSON");
     report["host"]

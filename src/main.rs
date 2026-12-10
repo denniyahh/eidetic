@@ -1906,6 +1906,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_info_status_serialises_with_message() {
+        assert_eq!(
+            serde_json::to_value(audit::CheckStatus::Info("x".into())).unwrap(),
+            serde_json::json!({"status": "Info", "message": "x"})
+        );
+    }
+
+    #[test]
     fn test_doctor_exit_code_rows() {
         use audit::CheckStatus::{Critical, Fail, Info, Pass, Warning};
 

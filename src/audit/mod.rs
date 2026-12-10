@@ -1,3 +1,5 @@
+pub mod ssh;
+
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use which::which;
@@ -426,5 +428,43 @@ mod tests {
             signers_report.is_critical(),
             "Missing allowed_signers must be classified as Critical (exit code 2)"
         );
+    }
+
+    #[test]
+    fn test_audit_host_malformed_signer_is_critical_without_key_bytes() {
+        use base64ct::{Base64, Encoding};
+
+        let temp = tempdir().unwrap();
+        let auditor = Auditor {
+            user_home: temp.path().to_path_buf(),
+            xdg_config: temp.path().join(".config"),
+        };
+        let path = auditor.xdg_config.join("git/allowed_signers");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut blob = b"\0\0\0\x0bssh-ed25519\0\0\0\x20".to_vec();
+        blob.extend_from_slice(&[7; 32]);
+        let body = Base64::encode_string(&blob[..blob.len() - 4]);
+        let status = || {
+            auditor
+                .audit_host()
+                .into_iter()
+                .find(|report| report.name == "Allowed SSH Signers file")
+                .unwrap()
+                .status
+        };
+        std::fs::write(&path, format!("a@x ssh-ed25519 {body}")).unwrap();
+        let CheckStatus::Critical(message) = status() else {
+            panic!("a truncated signer must be Critical");
+        };
+        assert!(message.contains(path.to_str().unwrap()));
+        assert!(message.contains("line 1"));
+        assert!(!message.contains(&body));
+
+        std::fs::write(
+            &path,
+            format!("a@x ssh-ed25519 {}", Base64::encode_string(&blob)),
+        )
+        .unwrap();
+        assert_eq!(status(), CheckStatus::Pass);
     }
 }

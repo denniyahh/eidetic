@@ -1,3 +1,4 @@
+use base64ct::{Base64, Encoding};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -294,7 +295,7 @@ fn test_doctor_critical_security_exit_code_2_and_negative_control() {
     fs::create_dir_all(config_dir.join("git")).unwrap();
     fs::write(
         config_dir.join("git/allowed_signers"),
-        "alice@example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI...\n",
+        ed25519_signer_line("alice@example.com"),
     )
     .unwrap();
 
@@ -323,6 +324,225 @@ fn test_doctor_critical_security_exit_code_2_and_negative_control() {
         Some(2),
         "doctor must NOT exit 2 once critical security invariants are satisfied"
     );
+}
+
+/// Encodes runtime-built SSH wire bytes for a signer fixture.
+fn signer_line(principal: &str, key_type: &str, blob: &[u8]) -> String {
+    format!("{principal} {key_type} {}\n", Base64::encode_string(blob))
+}
+
+/// Builds an Ed25519 wire blob using synthetic key bytes.
+fn ed25519_blob(key: [u8; 32]) -> Vec<u8> {
+    let mut blob = b"\0\0\0\x0bssh-ed25519\0\0\0\x20".to_vec();
+    blob.extend_from_slice(&key);
+    blob
+}
+
+/// Creates a structurally valid signer line from a synthetic key.
+fn ed25519_signer_line(principal: &str) -> String {
+    signer_line(principal, "ssh-ed25519", &ed25519_blob([7; 32]))
+}
+
+/// An isolated home with the host doctor's signing prerequisites satisfied.
+#[cfg(unix)]
+struct DoctorHome {
+    _dir: tempfile::TempDir,
+    home: PathBuf,
+    config: PathBuf,
+    gitconfig: PathBuf,
+    bin: PathBuf,
+}
+
+#[cfg(unix)]
+impl DoctorHome {
+    fn new() -> Self {
+        let dir = tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        let config = home.join(".config");
+        let gitconfig = home.join(".gitconfig");
+        let bin = home.join("bin");
+        fs::create_dir_all(config.join("git")).unwrap();
+        fs::create_dir_all(config.join("agents")).unwrap();
+        fs::create_dir(&bin).unwrap();
+        fs::write(
+            config.join("git/allowed_signers"),
+            ed25519_signer_line("alice@example.com"),
+        )
+        .unwrap();
+        fs::write(config.join("agents/AGENTS.md"), "# Fixture agents\n").unwrap();
+        for (key, value) in [("gpg.format", "ssh"), ("commit.gpgsign", "true")] {
+            run_checked(
+                scrubbed_git(&home, &gitconfig),
+                &["config", "--global", key, value],
+            );
+        }
+        let git = which::which("git").expect("git not found on PATH");
+        std::os::unix::fs::symlink(git, bin.join("git")).unwrap();
+        Self {
+            _dir: dir,
+            home,
+            config,
+            gitconfig,
+            bin,
+        }
+    }
+
+    // These helpers support the optional-tool assertions in the following plan.
+    #[allow(dead_code)]
+    fn with_tool_shims(&self, tools: &[&str]) {
+        use std::os::unix::fs::PermissionsExt;
+        for tool in tools {
+            let path = self.bin.join(tool);
+            fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    #[allow(dead_code)]
+    fn without_git(&self) {
+        fs::remove_file(self.bin.join("git")).unwrap();
+    }
+
+    fn doctor(&self, args: &[&str]) -> Output {
+        let mut command = ude_command(env!("CARGO_BIN_EXE_ude"));
+        for name in FIXTURE_GIT_LOCAL_ENV_VARS {
+            command.env_remove(name);
+        }
+        command
+            .args(args)
+            .current_dir(&self.home)
+            .env("HOME", &self.home)
+            .env("XDG_CONFIG_HOME", &self.config)
+            .env("GIT_CONFIG_GLOBAL", &self.gitconfig)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("PATH", &self.bin)
+            .stdin(Stdio::null())
+            .output()
+            .expect("run doctor")
+    }
+}
+
+#[cfg(unix)]
+fn doctor_signers_report(output: &Output) -> serde_json::Value {
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("doctor JSON");
+    report["host"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["name"] == "Allowed SSH Signers file")
+        .expect("named signers check")
+        .clone()
+}
+
+#[cfg(unix)]
+#[test]
+fn test_doctor_reports_truncated_ed25519_signer_as_critical() {
+    let home = DoctorHome::new();
+    let path = home.config.join("git/allowed_signers");
+    let blob = ed25519_blob([7; 32]);
+    let truncated = &blob[..blob.len() - 4];
+    let body = Base64::encode_string(truncated);
+    fs::write(
+        &path,
+        signer_line("alice@example.com", "ssh-ed25519", truncated),
+    )
+    .unwrap();
+
+    let json = home.doctor(&["doctor", "--host", "--format", "json"]);
+    let report = doctor_signers_report(&json);
+    assert_eq!(report["status"]["status"], "Critical");
+    assert_eq!(json.status.code(), Some(2));
+    let message = report["status"]["message"].as_str().unwrap();
+    for fragment in [path.to_str().unwrap(), "line 1", "truncated"] {
+        assert!(message.contains(fragment), "missing {fragment}");
+    }
+    assert!(!String::from_utf8_lossy(&json.stdout).contains(&body));
+
+    let text = home.doctor(&["doctor", "--host"]);
+    assert_eq!(text.status.code(), Some(2));
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    for fragment in [path.to_str().unwrap(), "line 1", "truncated"] {
+        assert!(stdout.contains(fragment), "missing {fragment}");
+    }
+    assert!(!stdout.contains(&body));
+
+    fs::write(&path, ed25519_signer_line("alice@example.com")).unwrap();
+    let valid = home.doctor(&["doctor", "--host", "--format", "json"]);
+    assert_eq!(doctor_signers_report(&valid)["status"]["status"], "Pass");
+    assert_ne!(valid.status.code(), Some(2));
+}
+
+#[cfg(unix)]
+#[test]
+fn test_doctor_configured_signer_path() {
+    let home = DoctorHome::new();
+    let path = home.config.join("alternate signers");
+    let baseline = home.config.join("git/allowed_signers");
+    let key = "gpg.ssh.allowedSignersFile";
+    // Set the key through an include and use path-valued Git config expansion.
+    let include = home.home.join("signer-config");
+    run_checked(
+        scrubbed_git(&home.home, &include),
+        &["config", "--global", key, "~/.config/alternate signers"],
+    );
+    run_checked(
+        scrubbed_git(&home.home, &home.gitconfig),
+        &[
+            "config",
+            "--global",
+            "include.path",
+            include.to_str().unwrap(),
+        ],
+    );
+
+    let valid = ed25519_signer_line("alice@example.com");
+    let blob = ed25519_blob([7; 32]);
+    fs::write(
+        &path,
+        signer_line("alice@example.com", "ssh-ed25519", &blob[..blob.len() - 4]),
+    )
+    .unwrap();
+    let assert_selection = |expected: &Path, source: &str, status: &str, critical: bool| {
+        let json = home.doctor(&["doctor", "--host", "--format", "json"]);
+        assert_eq!(doctor_signers_report(&json)["status"]["status"], status);
+        assert_eq!(json.status.code() == Some(2), critical);
+        let reports: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+        assert!(
+            reports["host"].as_array().unwrap().iter().any(|report| {
+                report["name"].as_str().is_some_and(|name| {
+                    name.contains(source) && name.contains(expected.to_str().unwrap())
+                })
+            }),
+            "missing signer source {source} in JSON"
+        );
+
+        let text = home.doctor(&["doctor", "--host"]);
+        assert_eq!(text.status.code() == Some(2), critical);
+        assert!(
+            String::from_utf8_lossy(&text.stdout)
+                .lines()
+                .any(|line| { line.contains(source) && line.contains(expected.to_str().unwrap()) }),
+            "missing signer source {source} in text"
+        );
+    };
+    assert_selection(&path, "Git-configured", "Critical", true);
+    fs::remove_file(&path).unwrap();
+    assert_selection(&path, "Git-configured", "Critical", true);
+    fs::write(&path, &valid).unwrap();
+    assert_selection(&path, "Git-configured", "Pass", false);
+    run_checked(
+        scrubbed_git(&home.home, &include),
+        &["config", "--global", "--unset", key],
+    );
+    assert_selection(&baseline, "XDG baseline", "Pass", false);
+
+    // A failed config lookup must stay Critical even when the XDG file is valid.
+    fs::write(&include, "[broken\n").unwrap();
+    let json = home.doctor(&["doctor", "--host", "--format", "json"]);
+    let report = doctor_signers_report(&json);
+    assert_eq!(report["status"]["status"], "Critical");
+    assert_eq!(json.status.code(), Some(2));
+    assert!(report["status"]["message"].as_str().unwrap().contains(key));
 }
 
 #[test]

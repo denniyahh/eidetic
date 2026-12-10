@@ -420,6 +420,94 @@ impl DoctorHome {
 #[cfg(unix)]
 const DOCTOR_OPTIONAL_TOOLS: [&str; 5] = ["cargo", "zig", "gitleaks", "mise", "podman"];
 
+enum ExitDiagnostic {
+    Clean,
+    Stderr(&'static str),
+}
+
+struct ExitCase {
+    command: &'static str,
+    label: &'static str,
+    code: i32,
+    diagnostic: ExitDiagnostic,
+    run: fn() -> Output,
+}
+
+#[cfg(unix)]
+#[test]
+fn test_exit_contract_table() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    const REACHABLE: &[(&str, &[i32])] = &[("doctor", &[0, 1, 2])];
+
+    let rows = [
+        ExitCase {
+            command: "doctor",
+            label: "healthy host",
+            code: 0,
+            diagnostic: ExitDiagnostic::Clean,
+            run: || DoctorHome::new().doctor(&["doctor", "--host"]),
+        },
+        ExitCase {
+            command: "doctor",
+            label: "missing canonical agents file",
+            code: 1,
+            diagnostic: ExitDiagnostic::Stderr("Doctor found warnings that need attention."),
+            run: || {
+                let home = DoctorHome::new();
+                fs::remove_file(home.config.join("agents/AGENTS.md")).unwrap();
+                home.doctor(&["doctor", "--host"])
+            },
+        },
+    ];
+
+    let mut actual = BTreeMap::new();
+    for row in rows {
+        let out = (row.run)();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(row.code),
+            "{} ({})\n{}",
+            row.command,
+            row.label,
+            outputs(&out)
+        );
+        match row.diagnostic {
+            ExitDiagnostic::Clean => {
+                for failure in ["Exit code 1.", "Exit code 2.", "✗"] {
+                    assert!(
+                        !stderr.contains(failure),
+                        "{} ({}) unexpectedly printed {failure:?}\n{}",
+                        row.command,
+                        row.label,
+                        outputs(&out)
+                    );
+                }
+            }
+            ExitDiagnostic::Stderr(expected) => assert!(
+                stderr.contains(expected),
+                "{} ({}) did not print {expected:?}\n{}",
+                row.command,
+                row.label,
+                outputs(&out)
+            ),
+        }
+        actual
+            .entry(row.command)
+            .or_insert_with(BTreeSet::new)
+            .insert(row.code);
+    }
+    let expected = REACHABLE
+        .iter()
+        .map(|&(command, codes)| (command, codes.iter().copied().collect()))
+        .collect();
+    assert_eq!(
+        actual, expected,
+        "exit contract table lacks reachable outcomes"
+    );
+}
+
 #[cfg(unix)]
 fn doctor_tool_status(report: &serde_json::Value, tool: &str) -> serde_json::Value {
     let name = format!("CLI tool: {tool}");

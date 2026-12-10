@@ -453,9 +453,12 @@ fn include_check_status(paths: &RepoPaths) -> CheckStatus {
     if std::fs::metadata(&gitconfig).map(|m| m.len()).unwrap_or(0) == 0 {
         return CheckStatus::Warning("Root .gitconfig template is empty (0 bytes)".to_string());
     }
-    let Ok(mut targets) = include_targets(toplevel, "--local", "git config --local include.path")
-    else {
-        return CheckStatus::Warning(MISSING_ROOT_INCLUDE.to_string());
+    let mut targets = match include_targets(toplevel, "--local", "git config --local include.path")
+    {
+        Ok(targets) => targets,
+        Err(error) => {
+            return CheckStatus::Fail(format!("Could not read include.path: {error}"));
+        }
     };
     let use_worktree_config = match git_config_value(
         toplevel,
@@ -493,24 +496,25 @@ fn include_check_status(paths: &RepoPaths) -> CheckStatus {
 }
 
 fn hooks_path_status(dir: &Path) -> CheckStatus {
-    let mut cmd = std::process::Command::new("git");
-    cmd.current_dir(dir)
-        .args(["config", "--get", "core.hooksPath"]);
-    let value = crate::process::run_bounded(
-        cmd,
+    let value = match git_config_value(
+        dir,
+        &["config", "--get", "core.hooksPath"],
         "git config core.hooksPath",
-        crate::process::LOCAL_TIMEOUT,
-    )
-    .ok()
-    .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
-    .unwrap_or_default();
-    match value.as_str() {
+    ) {
+        Ok(value) => value,
+        Err(error) => {
+            return CheckStatus::Fail(format!("Could not read core.hooksPath: {error}"));
+        }
+    };
+    let value = String::from_utf8_lossy(value.as_deref().unwrap_or(b""));
+    match value.trim() {
         "scripts/hooks" => CheckStatus::Pass,
         "" => CheckStatus::Warning(
             "Repository core.hooksPath is unset (should be 'scripts/hooks')".to_string(),
         ),
-        _ => CheckStatus::Warning(format!(
-            "Repository core.hooksPath is set to '{value}', expected 'scripts/hooks'"
+        configured => CheckStatus::Warning(format!(
+            "Repository core.hooksPath is set to '{}', expected 'scripts/hooks'",
+            crate::process::redact_userinfo(configured)
         )),
     }
 }
@@ -518,6 +522,7 @@ fn hooks_path_status(dir: &Path) -> CheckStatus {
 /// Warns when [`SYNC_STATE_PATH`] is tracked by git although the project's ignore
 /// rules ignore it: the committed copy makes init on another machine treat every
 /// uncommitted managed file as deleted locally. The warning names the remedy.
+/// A failed Git query fails the check.
 fn sync_state_tracking_status(repo_path: &Path) -> CheckStatus {
     let tracked = git_exit_flag(
         repo_path,
@@ -534,7 +539,7 @@ fn sync_state_tracking_status(repo_path: &Path) -> CheckStatus {
         (Ok(true), Ok(true)) => CheckStatus::Warning(format!(
             "{SYNC_STATE_PATH} is tracked by git but is per-machine sync state that .gitignore ignores; another machine's init would treat uncommitted managed files as deleted (run 'git rm --cached {SYNC_STATE_PATH}', then commit)"
         )),
-        (Err(e), _) | (_, Err(e)) => CheckStatus::Warning(format!(
+        (Err(e), _) | (_, Err(e)) => CheckStatus::Fail(format!(
             "Could not check whether {SYNC_STATE_PATH} is tracked and ignored: {e}"
         )),
         _ => CheckStatus::Pass,

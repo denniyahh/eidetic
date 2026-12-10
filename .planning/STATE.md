@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 03
 current_phase_name: Doctor & CLI Hardening
 status: executing
-stopped_at: Completed 03-03-PLAN.md
-last_updated: "2026-12-10T21:35:54.967Z"
+stopped_at: Completed 03-04-PLAN.md
+last_updated: "2026-12-10T21:49:19.913Z"
 last_activity: 2026-11-20
 last_activity_desc: Phase 03 planning complete
-state_head: 908ce6eb090b92343d898ad760e9fd9b246b895d
+state_head: 03b58e01d1d508d55f4715c72e82350eed3a0077
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 49
-  completed_plans: 42
+  completed_plans: 43
   percent: 50
 milestone: null
 ---
@@ -29,7 +29,7 @@ See: `.planning/PROJECT.md` (updated 2026-10-22)
 ## Current Position
 
 Phase: 03 (Doctor & CLI Hardening) — READY TO EXECUTE
-Plan: 4 of 10
+Plan: 5 of 10
 Status: Ready to execute
 Last activity: 2026-11-20 — Phase 03 planning complete
 
@@ -103,6 +103,7 @@ Progress: [█████░░░░░] 50%
 | Phase 03 P01 | 20 min | 2 tasks | 6 files |
 | Phase 03 P02 | 12 min | 3 tasks | 4 files |
 | Phase 03 P03 | 14 min | 3 tasks | 2 files |
+| Phase 03 P04 | 11 min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -214,6 +215,8 @@ Recent decisions affecting current work:
 - [Phase 03]: The POSIX README example handles drift in its own branch and preserves operational exit 2.
 - [Phase 03]: Preserve native Git path bytes on Unix when comparing include targets.
 - [Phase 03]: Accept the main checkout configuration in a linked worktree when the common Git directory is named .git.
+- [Phase 03]: Treat a non-regular hook path as a warning, even when its permission bits include execute.
+- [Phase 03]: Report unresolved hook merges by the number of index entries.
 
 ### Pending Todos
 
@@ -258,6 +261,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T21:35:54.419Z
-Stopped at: Completed 03-03-PLAN.md
+Last session: 2026-12-10T21:49:19.015Z
+Stopped at: Completed 03-04-PLAN.md
 Resume file: None

@@ -428,11 +428,11 @@ fn main() {
                     let dst_hook = hooks_dir.join(hook);
                     if let Err(e) =
                         materialize_template(&renderer, tdir, &src_hook, &dst_hook, &ctx)
+                            .and_then(|wrote| set_executable_if_written(wrote, &dst_hook))
                     {
                         eprintln!("  {} Initialization failed: {e}", "✗".red());
                         std::process::exit(EXIT_HARD_FAILURE);
                     }
-                    set_executable(&dst_hook);
                 }
 
                 // Materialize container parity check
@@ -443,11 +443,11 @@ fn main() {
                     let dst_cont = container_dir.join("check-in-container.sh");
                     if let Err(e) =
                         materialize_template(&renderer, tdir, &src_cont, &dst_cont, &ctx)
+                            .and_then(|wrote| set_executable_if_written(wrote, &dst_cont))
                     {
                         eprintln!("  {} Initialization failed: {e}", "✗".red());
                         std::process::exit(EXIT_HARD_FAILURE);
                     }
-                    set_executable(&dst_cont);
                 }
 
                 // Materialize scratch scripts
@@ -462,11 +462,12 @@ fn main() {
                     }
                     let src_s = tdir.join(format!("projects/agents/scratch/{s}"));
                     let dst_s = scratch_dir.join(s);
-                    if let Err(e) = materialize_template(&renderer, tdir, &src_s, &dst_s, &ctx) {
+                    if let Err(e) = materialize_template(&renderer, tdir, &src_s, &dst_s, &ctx)
+                        .and_then(|wrote| set_executable_if_written(wrote, &dst_s))
+                    {
                         eprintln!("  {} Initialization failed: {e}", "✗".red());
                         std::process::exit(EXIT_HARD_FAILURE);
                     }
-                    set_executable(&dst_s);
                 }
 
                 // Materialize rendered templates (mise.toml, agents.md, mempalace)
@@ -529,54 +530,7 @@ fn main() {
                 }
             }
 
-            // 3. Register git include and hooks in local git repo if .git exists
-            if project_path.join(".git").exists() {
-                // Activate .gitconfig include
-                let mut include_cmd = Command::new("git");
-                include_cmd.current_dir(&project_path).args([
-                    "config",
-                    "--local",
-                    "include.path",
-                    "../.gitconfig",
-                ]);
-                let _ = process::run_bounded(
-                    include_cmd,
-                    "git config include.path",
-                    process::LOCAL_TIMEOUT,
-                );
-
-                // Set core.hooksPath
-                let mut hooks_cmd = Command::new("git");
-                hooks_cmd.current_dir(&project_path).args([
-                    "config",
-                    "--local",
-                    "core.hooksPath",
-                    "scripts/hooks",
-                ]);
-                let _ = process::run_bounded(
-                    hooks_cmd,
-                    "git config core.hooksPath",
-                    process::LOCAL_TIMEOUT,
-                );
-
-                // Ensure tracked hooks have mode 100755 in git index
-                for hook in &["commit-msg", "pre-commit", "pre-push"] {
-                    let mut chmod_cmd = Command::new("git");
-                    chmod_cmd.current_dir(&project_path).args([
-                        "update-index",
-                        "--add",
-                        "--chmod=+x",
-                        &format!("scripts/hooks/{hook}"),
-                    ]);
-                    let _ = process::run_bounded(
-                        chmod_cmd,
-                        "git update-index --chmod=+x",
-                        process::LOCAL_TIMEOUT,
-                    );
-                }
-            }
-
-            // 4. Record baseline ancestor checksums in .ude/state.json. Every prior
+            // 3. Prepare baseline ancestor checksums. Every prior
             // record (files, tombstones, open conflicts) is carried forward unchanged.
             let mut project_state = prior_state.clone();
             // The type that was rendered: "generic" resolves to a detected type, and
@@ -647,6 +601,14 @@ fn main() {
                         .map(|text| sync::SyncEngine::normalize_eol(&text));
                     project_state.record_file(rel, hash, content);
                 }
+            }
+
+            // 4. Register Git settings after reading baseline files and before saving state.
+            if project_path.join(".git").exists()
+                && let Err(e) = register_init_git_config(&project_path)
+            {
+                eprintln!("  {} Initialization failed: {e}", "✗".red());
+                std::process::exit(EXIT_HARD_FAILURE);
             }
             // Without state.json the unmanaged markers are lost and push would treat
             // a user's own file as publishable.
@@ -2004,20 +1966,25 @@ fn first_ude_templates(candidates: impl IntoIterator<Item = PathBuf>) -> Option<
 
 /// Materializes the template `src` (below `root`) at `dst`: rendered with `ctx` when
 /// it is UTF-8 and [`template::should_render`] holds, otherwise copied byte for byte.
-/// A missing `src` writes nothing.
+/// Returns true after writing `dst` and false when the optional source is absent.
 fn materialize_template(
     renderer: &template::TemplateRenderer,
     root: &Path,
     src: &Path,
     dst: &Path,
     ctx: &template::TemplateContext,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     sync::refuse_symlink_under(root, src)?;
-    if !src.exists() {
-        return Ok(());
-    }
-    let bytes =
-        fs::read(src).map_err(|e| format!("Failed to read template {}: {e}", src.display()))?;
+    let bytes = match fs::read(src) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(format!(
+                "Failed to read template {}: {error}",
+                src.display()
+            ));
+        }
+    };
     let rendered = match std::str::from_utf8(&bytes) {
         Ok(text) if template::should_render(src, text) => Some(
             renderer
@@ -2041,7 +2008,8 @@ fn materialize_template(
         None => fs::copy(src, dst)
             .map(|_| ())
             .map_err(|e| format!("Failed to copy {} to {}: {e}", src.display(), dst.display())),
-    }
+    }?;
+    Ok(true)
 }
 
 fn render_and_write(
@@ -2168,45 +2136,114 @@ fn recognised_repository(project: &Path) -> Result<bool, String> {
     Ok(out.status.success() || String::from_utf8_lossy(&out.stderr).contains("dubious ownership"))
 }
 
-fn set_executable(path: &Path) {
+fn register_init_git_config(project: &Path) -> Result<(), String> {
+    const ROOT_INCLUDE: &str = "../.gitconfig";
+    let git = |args: &[&str]| {
+        let mut command = Command::new("git");
+        command.current_dir(project).args(args);
+        command
+    };
+    let includes = run_git_values(
+        git(&["config", "--local", "--null", "--get-all", "include.path"]),
+        "git config --get-all include.path",
+    )?;
+    if !includes.iter().any(|value| value == ROOT_INCLUDE) {
+        run_git_step(
+            git(&["config", "--local", "--add", "include.path", ROOT_INCLUDE]),
+            "git config include.path",
+        )?;
+    }
+    run_git_step(
+        git(&["config", "--local", "core.hooksPath", "scripts/hooks"]),
+        "git config core.hooksPath",
+    )?;
+
+    for hook in ["commit-msg", "pre-commit", "pre-push"] {
+        let relative = format!("scripts/hooks/{hook}");
+        let path = project.join(&relative);
+        match fs::symlink_metadata(&path) {
+            Ok(_) => run_git_step(
+                git(&["update-index", "--add", "--chmod=+x", "--", &relative]),
+                "git update-index --chmod=+x",
+            )?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!(
+                    "Could not inspect hook {}: {error}",
+                    path.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn git_step_exit_error(label: &str, out: &process::RunOutput) -> String {
+    let code = out
+        .status
+        .code()
+        .map_or_else(|| "no exit status".to_string(), |code| code.to_string());
+    format!(
+        "{label} exited with {code}: {}",
+        process::stderr_excerpt(out)
+    )
+}
+
+/// Runs a bounded Git step and reports launch or command failure.
+fn run_git_step(cmd: Command, label: &str) -> Result<(), String> {
+    let out = process::run_bounded(cmd, label, process::LOCAL_TIMEOUT)?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(git_step_exit_error(label, &out))
+    }
+}
+
+/// Reads Git's NUL-delimited config values, interpreting exit 1 as an unset key.
+fn run_git_values(cmd: Command, label: &str) -> Result<Vec<String>, String> {
+    let out = process::run_bounded(cmd, label, process::LOCAL_TIMEOUT)?;
+    match out.status.code() {
+        Some(0) => {
+            let values = out
+                .stdout
+                .strip_suffix(b"\0")
+                .ok_or_else(|| format!("{label} returned an incomplete config value list"))?;
+            Ok(values
+                .split(|byte| *byte == 0)
+                .map(|value| String::from_utf8_lossy(value).into_owned())
+                .collect())
+        }
+        Some(1) if out.stdout.is_empty() && out.stderr.is_empty() => Ok(Vec::new()),
+        _ => Err(git_step_exit_error(label, &out)),
+    }
+}
+
+/// Applies executable permissions to a script that init materialized.
+fn set_executable_if_written(wrote: bool, path: &Path) -> Result<(), String> {
+    if wrote { set_executable(path) } else { Ok(()) }
+}
+
+fn set_executable(path: &Path) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if let Ok(metadata) = fs::metadata(path) {
-            let mut permissions = metadata.permissions();
-            permissions.set_mode(0o755);
-            let _ = fs::set_permissions(path, permissions);
-        }
+        let mut permissions = fs::metadata(path)
+            .map_err(|error| format!("Could not read permissions on {}: {error}", path.display()))?
+            .permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(path, permissions)
+            .map_err(|error| format!("Could not make {} executable: {error}", path.display()))
     }
     #[cfg(not(unix))]
     {
         let _ = path;
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // Compile-only adapters preserve the old ignored-result behavior for the RED checks.
-    fn run_git_step(cmd: Command, label: &str) -> Result<(), String> {
-        process::run_bounded(cmd, label, process::LOCAL_TIMEOUT).map(|_| ())
-    }
-
-    fn run_git_values(_cmd: Command, _label: &str) -> Result<Vec<String>, String> {
-        Ok(Vec::new())
-    }
-
-    #[cfg(unix)]
-    fn set_executable(path: &Path) -> Result<(), String> {
-        super::set_executable(path);
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    fn set_executable_if_written(wrote: bool, path: &Path) -> Result<(), String> {
-        if wrote { set_executable(path) } else { Ok(()) }
-    }
 
     fn init_fixture_git(directory: &Path, args: &[&str]) -> Command {
         let mut command = Command::new("git");

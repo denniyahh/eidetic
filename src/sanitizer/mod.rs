@@ -164,6 +164,23 @@ pub fn normalize_root(path: &str) -> &str {
     }
 }
 
+/// Reports a root that cannot be safely parameterized for external evaluation.
+pub fn unparameterizable_root(user_home: &str, xdg_config: &str) -> Option<String> {
+    let home = normalize_root(user_home);
+    let xdg = normalize_root(xdg_config);
+    if !is_parameterizable_root(home) {
+        Some(format!(
+            "the home directory {home:?} cannot be parameterized"
+        ))
+    } else if !xdg.is_empty() && xdg != home && !is_parameterizable_root(xdg) {
+        Some(format!(
+            "the XDG config directory {xdg:?} cannot be parameterized"
+        ))
+    } else {
+        None
+    }
+}
+
 /// Replaces each occurrence of `needle` in `content` whose leading and trailing
 /// boundaries both hold with `placeholder`, in one left-to-right pass over
 /// `str::match_indices`. Everything else is copied through unchanged.
@@ -342,10 +359,6 @@ impl Sanitizer {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn unparameterizable_root(_user_home: &str, _xdg_config: &str) -> Option<String> {
-        None
-    }
 
     #[test]
     fn test_unparameterizable_root_rows() {

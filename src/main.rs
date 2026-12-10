@@ -1468,6 +1468,12 @@ fn typesafe_push_approval(
         println!("  {} TypeSafe check not needed: {reason}", "ℹ".blue());
         return fallback;
     }
+    if let Some(reason) = sanitizer::unparameterizable_root(user_home, xdg_config) {
+        let reason =
+            format!("{reason}, so its paths would reach the TypeSafe API; nothing was sent");
+        eprintln!("{}", typesafe_not_authorised_line(&reason, force));
+        return fallback;
+    }
 
     let Some(local_text) = read_typesafe_text(&candidate_rules, false, force) else {
         return fallback;

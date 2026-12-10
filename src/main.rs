@@ -1102,47 +1102,19 @@ fn main() {
                     };
                     println!("{}", "==> Running Sanitization Gate & Sync Push...".bold());
 
-                    // If TypeSafe AI API is configured, evaluate semantic drift on agent rules
-                    let mut allow_agent_rules = force;
                     let typesafe = semantic::TypeSafeClient::new();
-                    if typesafe.is_available() {
-                        println!(
-                            "  {} TypeSafe System One (Jev) enabled for semantic drift auditing",
-                            "✓".green()
-                        );
-                        let candidate_rules = local_project.join(".agents/AGENTS.md");
-                        let upstream_rules = root_template_dir.join(TYPESAFE_AGENTS_TEMPLATE);
-                        // Never send a symlink's target: push refuses the link below, but
-                        // only after this check would have transmitted it.
-                        let linked = sync::refuse_symlink_under(&local_project, &candidate_rules)
-                            .and_then(|()| {
-                                sync::refuse_symlink_under(&root_template_dir, &upstream_rules)
-                            });
-                        if let Err(e) = &linked {
-                            println!(
-                                "  {} TypeSafe semantic evaluation skipped: {e}",
-                                "!".yellow()
-                            );
-                        }
-                        if linked.is_ok()
-                            && candidate_rules.exists()
-                            && upstream_rules.exists()
-                            && let (Ok(local_txt), Ok(up_txt)) = (
-                                fs::read_to_string(&candidate_rules),
-                                fs::read_to_string(&upstream_rules),
-                            )
-                            && local_txt != up_txt
-                        {
-                            allow_agent_rules = approve_typesafe_rules(
-                                &typesafe,
-                                &candidate_rules,
-                                &local_txt,
-                                &upstream_rules,
-                                &up_txt,
-                                force,
-                            );
-                        }
-                    }
+                    let typesafe_configured = typesafe.is_available();
+                    let allow_agent_rules = if typesafe_configured {
+                        typesafe_push_approval(
+                            &typesafe,
+                            &engine,
+                            &local_project,
+                            &root_template_dir,
+                            force,
+                        )
+                    } else {
+                        force
+                    };
 
                     let persist_immediately = remote_cache.is_none();
                     match engine.push_updates(
@@ -1363,7 +1335,122 @@ fn main() {
     }
 }
 
+const TYPESAFE_AGENTS: &str = ".agents/AGENTS.md";
 const TYPESAFE_AGENTS_TEMPLATE: &str = "projects/agents/agents.md.jinja";
+
+/// Returns the first publication gate that makes this path ineligible for TypeSafe.
+fn typesafe_send_refusal(
+    rel: &Path,
+    status: &sync::SyncStatus,
+    template_has_logic: bool,
+) -> Option<String> {
+    if matches!(push_boundary(rel), PushBoundary::Never) {
+        return Some(format!("{} is a local-only path", rel.display()));
+    }
+    let path = rel.display();
+    match status {
+        sync::SyncStatus::Overridden => Some(format!("{path} is overridden by a local override")),
+        sync::SyncStatus::LocallyModified | sync::SyncStatus::LocalDeleted
+            if template_has_logic =>
+        {
+            Some(format!(
+                "the upstream template of {path} has template logic, which push never overwrites or deletes"
+            ))
+        }
+        sync::SyncStatus::LocalDeleted => Some(format!(
+            "{path} is deleted locally; a deletion is never sent"
+        )),
+        sync::SyncStatus::LocallyModified => None,
+        _ => Some(format!("{path} is not a publish candidate ({status:?})")),
+    }
+}
+
+fn typesafe_push_approval(
+    typesafe: &semantic::TypeSafeClient,
+    engine: &sync::SyncEngine,
+    local_project: &Path,
+    root_template_dir: &Path,
+    force: bool,
+) -> bool {
+    let rel = Path::new(TYPESAFE_AGENTS);
+    let candidate_rules = local_project.join(rel);
+    let upstream_rules = root_template_dir.join(TYPESAFE_AGENTS_TEMPLATE);
+    let safe_paths = sync::refuse_symlink_under(local_project, &candidate_rules)
+        .and_then(|()| sync::refuse_symlink_under(root_template_dir, &upstream_rules));
+    if let Err(error) = safe_paths {
+        println!(
+            "  {} TypeSafe semantic evaluation skipped: {error}",
+            "!".yellow()
+        );
+        return force;
+    }
+
+    let ctx = template::TemplateContext::detect_for_project(local_project, "project", "generic");
+    let status = match engine
+        .scan_project(local_project, root_template_dir, Some(&ctx))
+        .and_then(|states| {
+            states
+                .into_iter()
+                .find(|state| state.relative_path == rel)
+                .map(|state| state.status)
+                .ok_or_else(|| "no managed file status was found".to_string())
+        }) {
+        Ok(status) => status,
+        Err(error) => {
+            eprintln!(
+                "  {} TypeSafe check skipped: could not classify {TYPESAFE_AGENTS}: {error}",
+                "!".yellow()
+            );
+            return force;
+        }
+    };
+    let has_logic = if matches!(
+        status,
+        sync::SyncStatus::LocallyModified | sync::SyncStatus::LocalDeleted
+    ) {
+        match sync::template_has_logic(&upstream_rules) {
+            Ok(has_logic) => has_logic,
+            Err(error) => {
+                eprintln!(
+                    "  {} TypeSafe check skipped: could not read the upstream template: {error}",
+                    "!".yellow()
+                );
+                return force;
+            }
+        }
+    } else {
+        false
+    };
+    if let Some(reason) = typesafe_send_refusal(rel, &status, has_logic) {
+        println!("  {} TypeSafe check not needed: {reason}", "ℹ".blue());
+        return force;
+    }
+
+    let Ok(local_text) = fs::read_to_string(&candidate_rules) else {
+        return force;
+    };
+    let upstream_text = match fs::read_to_string(&upstream_rules) {
+        Ok(text) => text,
+        Err(error) => {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                let reason = format!(
+                    "the upstream template {} does not exist; nothing was sent",
+                    upstream_rules.display()
+                );
+                eprintln!("{}", typesafe_not_authorised_line(&reason, force));
+            }
+            return force;
+        }
+    };
+    approve_typesafe_rules(
+        typesafe,
+        &candidate_rules,
+        &local_text,
+        &upstream_rules,
+        &upstream_text,
+        force,
+    )
+}
 
 fn approve_typesafe_rules(
     typesafe: &semantic::TypeSafeClient,
@@ -1957,14 +2044,6 @@ fn set_executable(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn typesafe_send_refusal(
-        _rel: &Path,
-        _status: &sync::SyncStatus,
-        _template_has_logic: bool,
-    ) -> Option<String> {
-        None
-    }
 
     #[test]
     fn test_typesafe_send_refusal_rows() {

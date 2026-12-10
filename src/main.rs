@@ -18,6 +18,11 @@ const EXIT_DRIFT: i32 = 1;
 /// Exit code for hard failures (I/O, state, remote).
 const EXIT_HARD_FAILURE: i32 = 2;
 
+#[cfg(test)]
+fn doctor_exit_code<'a>(_reports: impl IntoIterator<Item = &'a audit::AuditReport>) -> i32 {
+    0
+}
+
 fn main() {
     let args = cli::Cli::parse();
 
@@ -76,6 +81,9 @@ fn main() {
                     audit::CheckStatus::Pass => {
                         println!("  {} [{}] {}", "✓".green(), r.category, r.name);
                     }
+                    audit::CheckStatus::Info(message) => {
+                        println!("  {} [{}] {}: {}", "ℹ".blue(), r.category, r.name, message);
+                    }
                     audit::CheckStatus::Warning(w) => {
                         println!("  {} [{}] {}: {}", "!".yellow(), r.category, r.name, w);
                     }
@@ -103,6 +111,9 @@ fn main() {
                     match &r.status {
                         audit::CheckStatus::Pass => {
                             println!("  {} [{}] {}", "✓".green(), r.category, r.name);
+                        }
+                        audit::CheckStatus::Info(message) => {
+                            println!("  {} [{}] {}: {}", "ℹ".blue(), r.category, r.name, message);
                         }
                         audit::CheckStatus::Warning(w) => {
                             println!("  {} [{}] {}: {}", "!".yellow(), r.category, r.name, w);
@@ -1889,6 +1900,42 @@ fn set_executable(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_doctor_exit_code_rows() {
+        use audit::CheckStatus::{Critical, Fail, Info, Pass, Warning};
+
+        let info = || Info("information".into());
+        let warning = || Warning("warning".into());
+        let failure = || Fail("failure".into());
+        let critical = || Critical("critical".into());
+        let rows = [
+            (vec![], 0),
+            (vec![Pass, info()], 0),
+            (vec![warning()], EXIT_DRIFT),
+            (vec![info(), warning()], EXIT_DRIFT),
+            (vec![failure()], EXIT_HARD_FAILURE),
+            (vec![critical()], EXIT_HARD_FAILURE),
+            (vec![warning(), failure()], EXIT_HARD_FAILURE),
+            (vec![warning(), critical()], EXIT_HARD_FAILURE),
+        ];
+        for (statuses, expected) in rows {
+            let reports: Vec<_> = statuses
+                .into_iter()
+                .map(|status| audit::AuditReport {
+                    category: String::new(),
+                    name: String::new(),
+                    status,
+                })
+                .collect();
+            assert_eq!(doctor_exit_code(&reports), expected, "{reports:?}");
+            assert_eq!(
+                doctor_exit_code(reports.iter().rev()),
+                expected,
+                "reversed {reports:?}"
+            );
+        }
+    }
 
     fn ude_tree(root: &Path) -> PathBuf {
         let tree = root.join("ude");

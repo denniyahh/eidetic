@@ -387,8 +387,6 @@ impl DoctorHome {
         }
     }
 
-    // These helpers support the optional-tool assertions in the following plan.
-    #[allow(dead_code)]
     fn with_tool_shims(&self, tools: &[&str]) {
         use std::os::unix::fs::PermissionsExt;
         for tool in tools {
@@ -398,7 +396,6 @@ impl DoctorHome {
         }
     }
 
-    #[allow(dead_code)]
     fn without_git(&self) {
         fs::remove_file(self.bin.join("git")).unwrap();
     }
@@ -416,10 +413,73 @@ impl DoctorHome {
             .env("GIT_CONFIG_GLOBAL", &self.gitconfig)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("PATH", &self.bin)
+            .env("NO_COLOR", "1")
             .stdin(Stdio::null())
             .output()
             .expect("run doctor")
     }
+}
+
+#[cfg(unix)]
+const DOCTOR_OPTIONAL_TOOLS: [&str; 5] = ["cargo", "zig", "gitleaks", "mise", "podman"];
+
+#[cfg(unix)]
+fn doctor_tool_status(report: &serde_json::Value, tool: &str) -> serde_json::Value {
+    let name = format!("CLI tool: {tool}");
+    report["host"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["name"] == name)
+        .unwrap_or_else(|| panic!("missing doctor report for {tool}"))["status"]
+        .clone()
+}
+
+#[cfg(unix)]
+#[test]
+fn test_doctor_host_exit_codes_follow_the_contract() {
+    let home = DoctorHome::new();
+    let healthy = home.doctor(&["doctor", "--host"]);
+    assert_eq!(healthy.status.code(), Some(0), "{}", outputs(&healthy));
+    assert!(String::from_utf8_lossy(&healthy.stdout).contains("All required baselines verified"));
+    assert!(healthy.stderr.is_empty(), "{}", outputs(&healthy));
+
+    let home = DoctorHome::new();
+    fs::remove_file(home.config.join("agents/AGENTS.md")).unwrap();
+    let warning = home.doctor(&["doctor", "--host"]);
+    assert_eq!(warning.status.code(), Some(1), "{}", outputs(&warning));
+    assert_eq!(
+        String::from_utf8_lossy(&warning.stderr).trim(),
+        "Doctor found warnings that need attention. Exit code 1."
+    );
+
+    let home = DoctorHome::new();
+    fs::remove_file(home.config.join("git/allowed_signers")).unwrap();
+    let critical = home.doctor(&["doctor", "--host"]);
+    assert_eq!(critical.status.code(), Some(2), "{}", outputs(&critical));
+    assert_eq!(
+        String::from_utf8_lossy(&critical.stderr).trim(),
+        "Doctor detected critical security invariant failure(s). Exit code 2."
+    );
+
+    let home = DoctorHome::new();
+    home.with_tool_shims(&DOCTOR_OPTIONAL_TOOLS);
+    let installed = home.doctor(&["doctor", "--host", "--format", "json"]);
+    assert_eq!(installed.status.code(), Some(0), "{}", outputs(&installed));
+    let report: serde_json::Value = serde_json::from_slice(&installed.stdout).unwrap();
+    for tool in DOCTOR_OPTIONAL_TOOLS {
+        assert_eq!(doctor_tool_status(&report, tool)["status"], "Pass");
+    }
+
+    let home = DoctorHome::new();
+    home.without_git();
+    let missing = home.doctor(&["doctor", "--host", "--format", "json"]);
+    assert_eq!(missing.status.code(), Some(2), "{}", outputs(&missing));
+    let report: serde_json::Value = serde_json::from_slice(&missing.stdout).unwrap();
+    assert_eq!(
+        doctor_tool_status(&report, "git"),
+        serde_json::json!({"status": "Fail", "message": "Required tool 'git' is missing on PATH"})
+    );
 }
 
 #[cfg(unix)]

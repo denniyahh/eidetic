@@ -8,6 +8,8 @@ use which::which;
 #[serde(tag = "status", content = "message")]
 pub enum CheckStatus {
     Pass,
+    /// An informational finding that never affects the exit code.
+    Info(String),
     Warning(String),
     Fail(String),
     Critical(String),
@@ -31,6 +33,16 @@ impl AuditReport {
 
     pub fn is_warning(&self) -> bool {
         matches!(self.status, CheckStatus::Warning(_))
+    }
+}
+
+fn tool_status(tool: &str, required: bool, present: bool) -> CheckStatus {
+    if present {
+        CheckStatus::Pass
+    } else if required {
+        CheckStatus::Fail(format!("Required tool '{tool}' is missing on PATH"))
+    } else {
+        CheckStatus::Warning(format!("Optional tool '{tool}' not found"))
     }
 }
 
@@ -81,17 +93,10 @@ impl Auditor {
         ];
 
         for (tool, required) in required_tools {
-            let present = which(tool).is_ok();
             reports.push(AuditReport {
                 category: "Host Toolchains".to_string(),
                 name: format!("CLI tool: {tool}"),
-                status: if present {
-                    CheckStatus::Pass
-                } else if required {
-                    CheckStatus::Fail(format!("Required tool '{tool}' is missing on PATH"))
-                } else {
-                    CheckStatus::Warning(format!("Optional tool '{tool}' not found"))
-                },
+                status: tool_status(tool, required, which(tool).is_ok()),
             });
         }
 
@@ -458,6 +463,33 @@ fn audit_signers_file(path: &Path) -> CheckStatus {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn test_tool_status_rows() {
+        let rows = [
+            (
+                "zig",
+                false,
+                false,
+                CheckStatus::Info("Optional tool 'zig' not found".into()),
+            ),
+            ("zig", false, true, CheckStatus::Pass),
+            (
+                "git",
+                true,
+                false,
+                CheckStatus::Fail("Required tool 'git' is missing on PATH".into()),
+            ),
+            ("git", true, true, CheckStatus::Pass),
+        ];
+        for (name, required, present, expected) in rows {
+            assert_eq!(
+                tool_status(name, required, present),
+                expected,
+                "{name} present={present}"
+            );
+        }
+    }
 
     #[test]
     fn test_audit_critical_classification() {

@@ -1104,16 +1104,20 @@ fn main() {
 
                     let typesafe = semantic::TypeSafeClient::new();
                     let typesafe_configured = typesafe.is_available();
-                    let allow_agent_rules = if typesafe_configured {
+                    let agent_rules = if typesafe_configured {
                         typesafe_push_approval(
                             &typesafe,
                             &engine,
                             &local_project,
                             &root_template_dir,
+                            &user_home,
+                            &xdg_config,
                             force,
                         )
+                    } else if force {
+                        sync::AgentRules::Forced
                     } else {
-                        force
+                        sync::AgentRules::Withheld
                     };
 
                     let persist_immediately = remote_cache.is_none();
@@ -1122,7 +1126,7 @@ fn main() {
                         &root_template_dir,
                         &user_home,
                         &xdg_config,
-                        allow_agent_rules,
+                        agent_rules,
                         persist_immediately,
                     ) {
                         sync::PushResult::Success {
@@ -1133,6 +1137,7 @@ fn main() {
                             skipped_conflicts,
                             skipped_merged,
                             skipped_boundary,
+                            skipped_changed,
                             skipped_templates,
                             skipped_missing_upstream,
                             validated_blobs,
@@ -1200,6 +1205,13 @@ fn main() {
                                     ),
                                 };
                                 eprintln!("  {} {}: {change}, {reason}", "✗".red(), file.display());
+                            }
+                            for file in &skipped_changed {
+                                eprintln!(
+                                    "  {} {}: changed after the TypeSafe check; skipped (re-run ude sync push)",
+                                    "✗".red(),
+                                    file.display()
+                                );
                             }
                             for file in &skipped_missing_upstream {
                                 println!(
@@ -1312,6 +1324,7 @@ fn main() {
                             if !skipped_conflicts.is_empty()
                                 || !skipped_merged.is_empty()
                                 || !skipped_boundary.is_empty()
+                                || !skipped_changed.is_empty()
                                 || !skipped_templates.is_empty()
                             {
                                 std::process::exit(EXIT_DRIFT);
@@ -1393,8 +1406,15 @@ fn typesafe_push_approval(
     engine: &sync::SyncEngine,
     local_project: &Path,
     root_template_dir: &Path,
+    user_home: &str,
+    xdg_config: &str,
     force: bool,
-) -> bool {
+) -> sync::AgentRules {
+    let fallback = if force {
+        sync::AgentRules::Forced
+    } else {
+        sync::AgentRules::Withheld
+    };
     let rel = Path::new(TYPESAFE_AGENTS);
     let candidate_rules = local_project.join(rel);
     let upstream_rules = root_template_dir.join(TYPESAFE_AGENTS_TEMPLATE);
@@ -1405,7 +1425,7 @@ fn typesafe_push_approval(
             "  {} TypeSafe semantic evaluation skipped: {error}",
             "!".yellow()
         );
-        return force;
+        return fallback;
     }
 
     let ctx = template::TemplateContext::detect_for_project(local_project, "project", "generic");
@@ -1424,7 +1444,7 @@ fn typesafe_push_approval(
                 "  {} TypeSafe check skipped: could not classify {TYPESAFE_AGENTS}: {error}",
                 "!".yellow()
             );
-            return force;
+            return fallback;
         }
     };
     let has_logic = if matches!(
@@ -1438,7 +1458,7 @@ fn typesafe_push_approval(
                     "  {} TypeSafe check skipped: could not read the upstream template: {error}",
                     "!".yellow()
                 );
-                return force;
+                return fallback;
             }
         }
     } else {
@@ -1446,22 +1466,45 @@ fn typesafe_push_approval(
     };
     if let Some(reason) = typesafe_send_refusal(rel, &status, has_logic) {
         println!("  {} TypeSafe check not needed: {reason}", "ℹ".blue());
-        return force;
+        return fallback;
     }
 
     let Some(local_text) = read_typesafe_text(&candidate_rules, false, force) else {
-        return force;
+        return fallback;
     };
     let Some(upstream_text) = read_typesafe_text(&upstream_rules, true, force) else {
-        return force;
+        return fallback;
+    };
+    let (Ok(local_sent), Ok(upstream_sent)) = (
+        String::from_utf8(engine.publish_bytes(
+            local_text.as_bytes(),
+            Some(&upstream_rules),
+            user_home,
+            xdg_config,
+        )),
+        String::from_utf8(engine.publish_bytes(
+            upstream_text.as_bytes(),
+            Some(&upstream_rules),
+            user_home,
+            xdg_config,
+        )),
+    ) else {
+        eprintln!(
+            "{}",
+            typesafe_not_authorised_line(
+                "the evaluated agent-rule text is not UTF-8; nothing was sent",
+                force,
+            )
+        );
+        return fallback;
     };
     approve_typesafe_rules(
         typesafe,
         &candidate_rules,
-        &local_text,
+        (&local_text, &local_sent),
         &upstream_rules,
-        &upstream_text,
-        force,
+        (&upstream_text, &upstream_sent),
+        fallback,
     )
 }
 
@@ -1533,14 +1576,26 @@ fn typesafe_after_push_line(
 fn approve_typesafe_rules(
     typesafe: &semantic::TypeSafeClient,
     candidate_rules: &Path,
-    local_text: &str,
+    (local_text, local_sent): (&str, &str),
     upstream_rules: &Path,
-    upstream_text: &str,
-    force: bool,
-) -> bool {
+    (upstream_text, upstream_sent): (&str, &str),
+    fallback: sync::AgentRules,
+) -> sync::AgentRules {
+    let force = matches!(fallback, sync::AgentRules::Forced);
     let sanitizer = sanitizer::Sanitizer::new();
     let publish_path = Path::new(TYPESAFE_AGENTS_TEMPLATE);
-    if let Some(finding) = sanitizer.scan_bytes(local_text.as_bytes(), publish_path) {
+    let scan = |original: &str, sent: &str| {
+        sanitizer
+            .scan_bytes(original.as_bytes(), publish_path)
+            .or_else(|| {
+                if original == sent {
+                    None
+                } else {
+                    sanitizer.scan_bytes(sent.as_bytes(), publish_path)
+                }
+            })
+    };
+    if let Some(finding) = scan(local_text, local_sent) {
         eprintln!(
             "  {} Security Gate: Secret detected in {} before API transmission: {}",
             "✗".red(),
@@ -1549,17 +1604,17 @@ fn approve_typesafe_rules(
         );
         std::process::exit(EXIT_DRIFT);
     }
-    if let Some(finding) = sanitizer.scan_bytes(upstream_text.as_bytes(), publish_path) {
+    if let Some(finding) = scan(upstream_text, upstream_sent) {
         let reason = format!(
             "the upstream template {} holds a secret ({}); nothing was sent",
             upstream_rules.display(),
             finding.reason()
         );
         eprintln!("{}", typesafe_not_authorised_line(&reason, force));
-        return force;
+        return fallback;
     }
 
-    match typesafe.evaluate_drift("AGENTS.md", upstream_text, local_text) {
+    match typesafe.evaluate_drift("AGENTS.md", upstream_sent, local_sent) {
         Ok(semantic::SemanticDriftVerdict::PolicyShift) if !force => {
             eprintln!(
                 "  {} TypeSafe Verdict: [policy_shift] Staged rule modification alters or weakens core governance policies.",
@@ -1573,7 +1628,7 @@ fn approve_typesafe_rules(
                 "  {} TypeSafe Warning: [policy_shift] Overriding policy change due to --force flag.",
                 "!".yellow()
             );
-            true
+            fallback
         }
         Ok(semantic::SemanticDriftVerdict::ProjectException) => {
             eprintln!(
@@ -1583,18 +1638,22 @@ fn approve_typesafe_rules(
                     force
                 )
             );
-            force
+            fallback
         }
         Ok(semantic::SemanticDriftVerdict::BenignRephrase) => {
             println!(
                 "  {} TypeSafe Verdict: [benign_rephrase] Clear phrasing / stylistic refinement.",
                 "✓".green()
             );
-            true
+            if force {
+                fallback
+            } else {
+                sync::AgentRules::authorise(local_sent.as_bytes())
+            }
         }
         Ok(semantic::SemanticDriftVerdict::Uncertain(reason)) | Err(reason) => {
             eprintln!("{}", typesafe_not_authorised_line(&reason, force));
-            force
+            fallback
         }
     }
 }

@@ -157,6 +157,65 @@ impl ValidatedBlobs {
     }
 }
 
+/// Authority to publish agent rules under SEC-05 and the explicit force option (D-18).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentRules {
+    /// Keep agent-rule changes local.
+    Withheld,
+    /// Publish under the operator's explicit force option.
+    Forced,
+    /// Publish only the edit whose bytes the semantic check authorised.
+    Authorised { sha256: [u8; 32] },
+}
+
+impl AgentRules {
+    /// Binds a successful semantic assessment to the exact proposed publication bytes.
+    pub fn authorise(published: &[u8]) -> Self {
+        Self::Authorised {
+            sha256: Sha256::digest(published).into(),
+        }
+    }
+
+    /// Reports whether the publication gate can consider an agent-rule edit.
+    pub fn allows_edit(&self) -> bool {
+        !matches!(self, Self::Withheld)
+    }
+
+    /// Reports whether the operator explicitly allowed an agent-rule deletion.
+    pub fn allows_deletion(&self) -> bool {
+        matches!(self, Self::Forced)
+    }
+
+    /// Checks whether these exact candidate bytes are covered by this authority.
+    pub fn permits_bytes(&self, published: &[u8]) -> bool {
+        match self {
+            Self::Withheld => false,
+            Self::Forced => true,
+            Self::Authorised { sha256 } => {
+                let candidate: [u8; 32] = Sha256::digest(published).into();
+                *sha256 == candidate
+            }
+        }
+    }
+}
+
+fn allows_agent_change(rules: &AgentRules, status: &SyncStatus) -> bool {
+    match status {
+        SyncStatus::LocallyModified => rules.allows_edit(),
+        SyncStatus::LocalDeleted => rules.allows_deletion(),
+        _ => false,
+    }
+}
+
+fn agent_rules_refuse(
+    sanitizer: &Sanitizer,
+    rel: &Path,
+    rules: &AgentRules,
+    published: &[u8],
+) -> bool {
+    sanitizer.is_local_only_path(rel, false) && !rules.permits_bytes(published)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum PushResult {
     Success {
@@ -174,6 +233,8 @@ pub enum PushResult {
         /// Locally deleted or edited files inside the private publish boundary, never
         /// published; the rest of the push goes ahead (CR-01, D-10 pattern).
         skipped_boundary: Vec<PathBuf>,
+        /// Agent-rule edits whose candidate bytes differ from the TypeSafe approval (SEC-05).
+        skipped_changed: Vec<PathBuf>,
         /// Locally edited files whose upstream `.jinja` template has logic a rendered
         /// push would erase; the template must be edited upstream (CR-02).
         skipped_templates: Vec<PathBuf>,
@@ -1661,6 +1722,31 @@ impl SyncEngine {
         PullResult::Success(report)
     }
 
+    /// Produces the publication bytes for an edit, shared by push and TypeSafe.
+    pub fn publish_bytes(
+        &self,
+        raw: &[u8],
+        upstream_target: Option<&Path>,
+        user_home: &str,
+        xdg_config: &str,
+    ) -> Vec<u8> {
+        let Ok(text) = std::str::from_utf8(raw) else {
+            return raw.to_vec();
+        };
+        let parameterized = self.sanitizer.parameterize_paths(
+            text,
+            crate::sanitizer::normalize_root(user_home),
+            crate::sanitizer::normalize_root(xdg_config),
+        );
+        // New templates keep the local line endings.
+        match upstream_target.and_then(existing_text_eol_style) {
+            Some(style) => {
+                apply_eol_style(&Self::normalize_eol(&parameterized), style).into_bytes()
+            }
+            None => parameterized.into_bytes(),
+        }
+    }
+
     /// Pre-validates and pushes locally modified files to upstream template directory.
     /// Operates atomically: verifies that ALL candidate files pass read integrity and
     /// secret scanning before performing any upstream modifications. Files inside the
@@ -1671,7 +1757,7 @@ impl SyncEngine {
         upstream_root: &Path,
         user_home: &str,
         xdg_config: &str,
-        allow_agent_rules: bool,
+        agent_rules: AgentRules,
         persist_ancestor_immediately: bool,
     ) -> PushResult {
         // Gate 3 and gate 5's render context must use one spelling of each root,
@@ -1697,6 +1783,7 @@ impl SyncEngine {
         let mut skipped_conflicts = Vec::new();
         let mut skipped_merged = Vec::new();
         let mut skipped_boundary = Vec::new();
+        let mut skipped_changed = Vec::new();
         let mut skipped_templates = Vec::new();
         let mut skipped_missing_upstream = Vec::new();
 
@@ -1770,9 +1857,10 @@ impl SyncEngine {
             }
 
             if boundary_change
-                && self
-                    .sanitizer
-                    .is_local_only_path(&state.relative_path, allow_agent_rules)
+                && self.sanitizer.is_local_only_path(
+                    &state.relative_path,
+                    allows_agent_change(&agent_rules, &state.status),
+                )
             {
                 skipped_boundary.push(state.relative_path.clone());
                 continue;
@@ -1802,25 +1890,24 @@ impl SyncEngine {
                     }
                 };
 
-                let (published, raw_local_str) =
-                    if let Ok(content) = std::str::from_utf8(&raw_bytes) {
-                        // Gate 3: path parameterization and line endings (UTF-8 only)
-                        let parameterized = self
-                            .sanitizer
-                            .parameterize_paths(content, user_home, xdg_config);
-                        // Keep an existing template's line endings; a new template
-                        // is published as the local text is.
-                        let published =
-                            match upstream_target.as_deref().and_then(existing_text_eol_style) {
-                                Some(style) => {
-                                    apply_eol_style(&Self::normalize_eol(&parameterized), style)
-                                }
-                                None => parameterized,
-                            };
-                        (published.into_bytes(), Some(Self::normalize_eol(content)))
-                    } else {
-                        (raw_bytes.clone(), None)
-                    };
+                let published = self.publish_bytes(
+                    &raw_bytes,
+                    upstream_target.as_deref(),
+                    user_home,
+                    xdg_config,
+                );
+                if agent_rules_refuse(
+                    &self.sanitizer,
+                    &state.relative_path,
+                    &agent_rules,
+                    &published,
+                ) {
+                    skipped_changed.push(state.relative_path.clone());
+                    continue;
+                }
+                let raw_local_str = std::str::from_utf8(&raw_bytes)
+                    .ok()
+                    .map(Self::normalize_eol);
 
                 // Gate 4: secret scan of the exact bytes that will be published, for
                 // UTF-8 and non-UTF-8 files alike. A refusal returns before staging.
@@ -1970,6 +2057,7 @@ impl SyncEngine {
             skipped_conflicts,
             skipped_merged,
             skipped_boundary,
+            skipped_changed,
             skipped_templates,
             skipped_missing_upstream,
             validated_blobs,
@@ -4219,44 +4307,6 @@ fn check_for_override(local_root: &Path, rel: &Path) -> bool {
 mod tests {
     use super::*;
 
-    // Compile-only decision fixtures. The production push does not use them.
-    enum AgentRules {
-        Withheld,
-        Forced,
-        Authorised,
-    }
-
-    impl AgentRules {
-        fn authorise(_published: &[u8]) -> Self {
-            Self::Authorised
-        }
-
-        fn allows_edit(&self) -> bool {
-            !matches!(self, Self::Withheld)
-        }
-
-        fn allows_deletion(&self) -> bool {
-            matches!(self, Self::Forced)
-        }
-
-        fn permits_bytes(&self, _published: &[u8]) -> bool {
-            self.allows_edit()
-        }
-    }
-
-    fn agent_rules_refuse(
-        _sanitizer: &Sanitizer,
-        _rel: &Path,
-        _rules: &AgentRules,
-        _candidate: &[u8],
-    ) -> bool {
-        false
-    }
-
-    fn allows_agent_change(rules: &AgentRules, _status: &SyncStatus) -> bool {
-        rules.allows_edit()
-    }
-
     #[test]
     fn test_agent_rules_rows() {
         for (rules, edit, deletion, matches, mismatch) in [
@@ -5084,7 +5134,7 @@ mod tests {
             upstream_dir.path(),
             "/home/alice",
             "/home/alice/.config",
-            false,
+            AgentRules::Withheld,
             true,
         );
         match res {
@@ -5181,7 +5231,7 @@ mod tests {
             upstream.path(),
             "/home/alice",
             "/home/alice/.config",
-            false,
+            AgentRules::Withheld,
             true,
         );
         assert!(
@@ -6588,7 +6638,7 @@ mod tests {
             upstream,
             "/home/alice",
             "/home/alice/.config",
-            false,
+            AgentRules::Withheld,
             true,
         )
     }
@@ -7759,7 +7809,7 @@ mod tests {
             upstream_dir.path(),
             "/home/denniyahh",
             "/home/denniyahh/.config",
-            false,
+            AgentRules::Withheld,
             true,
         );
 
@@ -7792,7 +7842,7 @@ mod tests {
             upstream_dir.path(),
             home,
             xdg,
-            false,
+            AgentRules::Withheld,
             true,
         );
         match res {
@@ -7852,7 +7902,7 @@ mod tests {
             upstream_dir.path(),
             home,
             xdg,
-            false,
+            AgentRules::Withheld,
             true,
         );
         let published =
@@ -7928,7 +7978,7 @@ mod tests {
             upstream_dir.path(),
             "/home/denniyahh",
             "/home/denniyahh/.config",
-            false,
+            AgentRules::Withheld,
             true,
         );
 
@@ -7969,7 +8019,7 @@ mod tests {
             upstream_dir.path(),
             "/home/alice",
             "/home/alice/.config",
-            false,
+            AgentRules::Withheld,
             true,
         );
         (res, upstream_dir)
@@ -8217,7 +8267,7 @@ mod tests {
             upstream_dir.path(),
             "/home/denniyahh",
             "/home/denniyahh/.config",
-            false,
+            AgentRules::Withheld,
             true,
         )
     }
@@ -8265,7 +8315,7 @@ mod tests {
             upstream_dir.path(),
             "/home/denniyahh",
             "/home/denniyahh/.config",
-            false,
+            AgentRules::Withheld,
             true,
         )
     }
@@ -8310,7 +8360,7 @@ mod tests {
             upstream_dir.path(),
             "/home/denniyahh",
             "/home/denniyahh/.config",
-            false,
+            AgentRules::Withheld,
             true,
         );
         (res, upstream_dir)
@@ -8385,7 +8435,7 @@ mod tests {
             upstream_dir.path(),
             "/home/alice",
             "/home/alice/.config",
-            false,
+            AgentRules::Withheld,
             true,
         );
         assert!(
@@ -8463,7 +8513,7 @@ mod tests {
             upstream_dir.path(),
             "/home/alice",
             "/home/alice/.config",
-            false,
+            AgentRules::Withheld,
             true,
         );
 
@@ -8529,7 +8579,7 @@ mod tests {
                 upstream,
                 "/home/alice",
                 "/home/alice/.config",
-                false,
+                AgentRules::Withheld,
                 true,
             )
         };
@@ -8587,7 +8637,7 @@ mod tests {
             upstream_dir.path(),
             "/home/denniyahh",
             "/home/denniyahh/.config",
-            false,
+            AgentRules::Withheld,
             true,
         );
 
@@ -8632,7 +8682,7 @@ mod tests {
             upstream_dir.path(),
             "/home/denniyahh",
             "/home/denniyahh/.config",
-            false,
+            AgentRules::Withheld,
             true,
         );
 
@@ -8961,7 +9011,7 @@ mod tests {
             upstream_dir.path(),
             "/home/alice",
             "/home/alice/.config",
-            false,
+            AgentRules::Withheld,
             false, // Remote push in progress; do not commit ancestor yet!
         );
         assert!(matches!(push_res, PushResult::Success { .. }));
@@ -9074,7 +9124,7 @@ mod tests {
             upstream_dir.path(),
             user_home,
             "/home/fixture/.config",
-            false,
+            AgentRules::Withheld,
             true,
         );
         assert!(matches!(

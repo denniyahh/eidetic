@@ -57,29 +57,180 @@ pub struct SignersAudit {
     pub issues: Vec<LineIssue>,
 }
 
-/// Validate a single non-comment signer line.
+const KEY_TYPES: [&str; 7] = [
+    "ssh-ed25519",
+    "ssh-rsa",
+    "ecdsa-sha2-nistp256",
+    "ecdsa-sha2-nistp384",
+    "ecdsa-sha2-nistp521",
+    "sk-ssh-ed25519@openssh.com",
+    "sk-ecdsa-sha2-nistp256@openssh.com",
+];
+
+fn is_field_separator(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t')
+}
+
+fn split_unquoted(
+    input: &str,
+    is_separator: impl Fn(u8) -> bool,
+    escape_quotes: bool,
+) -> Result<(&str, Option<&str>), SignerLineError> {
+    let mut quoted = false;
+    let mut previous = 0;
+    for (index, byte) in input.bytes().enumerate() {
+        if byte == b'"' && (!escape_quotes || previous != b'\\') {
+            quoted = !quoted;
+        } else if !quoted && is_separator(byte) {
+            return Ok((&input[..index], Some(&input[index + 1..])));
+        }
+        previous = byte;
+    }
+    if quoted {
+        return Err(SignerLineError::BadOptions);
+    }
+    Ok((input, None))
+}
+
+fn has_principal(field: &str) -> bool {
+    let principals = field
+        .strip_prefix('"')
+        .and_then(|quoted| quoted.strip_suffix('"'))
+        .unwrap_or(field);
+    !KEY_TYPES.contains(&field)
+        && !principals.contains('"')
+        && principals.split(',').any(|item| !item.is_empty())
+}
+
+fn valid_openssh_time(value: &str) -> bool {
+    let value = value.strip_suffix(['Z', 'z']).unwrap_or(value);
+    if !matches!(value.len(), 8 | 12 | 14) || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    [
+        (4, "01", "12"),
+        (6, "01", "31"),
+        (8, "00", "23"),
+        (10, "00", "59"),
+        (12, "00", "61"),
+    ]
+    .into_iter()
+    .all(|(start, min, max)| {
+        value
+            .get(start..start + 2)
+            .is_none_or(|digits| (min..=max).contains(&digits))
+    })
+}
+
+fn validate_option(option: &str) -> Result<(), SignerLineError> {
+    use SignerLineError::BadOptions;
+    if option.eq_ignore_ascii_case("cert-authority") {
+        return Ok(());
+    }
+    let (keyword, quoted_value) = option.split_once('=').ok_or(BadOptions)?;
+    let value = quoted_value.strip_prefix('"').ok_or(BadOptions)?;
+    // Within an option, a quote after a backslash is literal.
+    let closing_quote = value
+        .bytes()
+        .enumerate()
+        .find(|&(index, byte)| byte == b'"' && !value.as_bytes()[..index].ends_with(b"\\"))
+        .map(|(index, _)| index)
+        .filter(|index| index + 1 == value.len())
+        .ok_or(BadOptions)?;
+    let value = &value[..closing_quote];
+    let is_time =
+        keyword.eq_ignore_ascii_case("valid-after") || keyword.eq_ignore_ascii_case("valid-before");
+    if keyword.eq_ignore_ascii_case("namespaces") || (is_time && valid_openssh_time(value)) {
+        Ok(())
+    } else {
+        Err(BadOptions)
+    }
+}
+
+fn validate_options(mut field: &str) -> Result<(), SignerLineError> {
+    loop {
+        let (option, rest) = split_unquoted(field, |byte| byte == b',', true)?;
+        // OpenSSH skips an empty item before another comma but rejects a trailing comma.
+        if !option.is_empty() || rest.is_none() {
+            validate_option(option)?;
+        }
+        let Some(rest) = rest else {
+            return Ok(());
+        };
+        field = rest;
+    }
+}
+
+/// Validate a principal list and the key's SSH wire structure.
+///
+/// The first field is the principal list. If the next field is a supported key
+/// type, the field after it is the encoded key. Otherwise, the next field must
+/// be options followed by the type and key. Text after the key is a comment.
 pub fn parse_signer_line(line: &str) -> Result<(), SignerLineError> {
-    let mut fields = line.split_ascii_whitespace();
-    let principal = fields.next().ok_or(SignerLineError::NoPrincipal)?;
-    if principal == "ssh-ed25519" {
-        return Err(SignerLineError::NoPrincipal);
+    use SignerLineError::*;
+    let line = line.trim_start_matches([' ', '\t']);
+    let (principals, rest) = split_unquoted(line, is_field_separator, false)?;
+    if !has_principal(principals) {
+        return Err(NoPrincipal);
     }
-    let declared = fields.next().ok_or(SignerLineError::NoPrincipal)?;
-    let body = fields.next().ok_or(SignerLineError::NoPrincipal)?;
-    if declared != "ssh-ed25519" {
-        return Err(SignerLineError::UnknownKeyType);
-    }
-    let decoded = Base64::decode_vec(body).map_err(|_| SignerLineError::BadBase64)?;
+    let rest = rest.ok_or(NoPrincipal)?.trim_start_matches([' ', '\t']);
+    let mut fields = rest.split_ascii_whitespace();
+    let candidate = fields.next().ok_or(NoPrincipal)?;
+    let declared = if KEY_TYPES.contains(&candidate) {
+        candidate
+    } else {
+        let (options, key) = split_unquoted(rest, is_field_separator, true)?;
+        fields = key.unwrap_or_default().split_ascii_whitespace();
+        let declared = fields
+            .next()
+            .filter(|field| KEY_TYPES.contains(field))
+            .ok_or(UnknownKeyType)?;
+        validate_options(options)?;
+        declared
+    };
+    let body = fields.next().ok_or(Truncated)?;
+    let decoded = Base64::decode_vec(body).map_err(|_| BadBase64)?;
     let mut wire = decoded.as_slice();
     if read_string(&mut wire)? != declared.as_bytes() {
-        return Err(SignerLineError::TypeMismatch);
+        return Err(TypeMismatch);
     }
-    if read_string(&mut wire)?.len() != 32 {
-        return Err(SignerLineError::BadKeyLength);
+    match declared {
+        "ssh-ed25519" => read_ed25519(&mut wire)?,
+        "ssh-rsa" => {
+            read_string(&mut wire)?;
+            read_string(&mut wire)?;
+        }
+        "ecdsa-sha2-nistp256" => read_ecdsa(&mut wire, b"nistp256")?,
+        "ecdsa-sha2-nistp384" => read_ecdsa(&mut wire, b"nistp384")?,
+        "ecdsa-sha2-nistp521" => read_ecdsa(&mut wire, b"nistp521")?,
+        "sk-ssh-ed25519@openssh.com" => {
+            read_ed25519(&mut wire)?;
+            read_string(&mut wire)?;
+        }
+        "sk-ecdsa-sha2-nistp256@openssh.com" => {
+            read_ecdsa(&mut wire, b"nistp256")?;
+            read_string(&mut wire)?;
+        }
+        _ => return Err(UnknownKeyType),
     }
     if !wire.is_empty() {
-        return Err(SignerLineError::TrailingBytes);
+        return Err(TrailingBytes);
     }
+    Ok(())
+}
+
+fn read_ed25519(wire: &mut &[u8]) -> Result<(), SignerLineError> {
+    if read_string(wire)?.len() != 32 {
+        return Err(SignerLineError::BadKeyLength);
+    }
+    Ok(())
+}
+
+fn read_ecdsa(wire: &mut &[u8], curve: &[u8]) -> Result<(), SignerLineError> {
+    if read_string(wire)? != curve {
+        return Err(SignerLineError::TypeMismatch);
+    }
+    read_string(wire)?;
     Ok(())
 }
 
@@ -122,10 +273,6 @@ pub fn audit_allowed_signers(content: &str) -> SignersAudit {
 mod tests {
     use super::*;
     use base64ct::{Base64, Encoding};
-
-    fn valid_openssh_time(_value: &str) -> bool {
-        false
-    }
 
     fn key_blob(key_type: &str, fields: &[&[u8]]) -> Vec<u8> {
         let mut blob = Vec::new();
@@ -396,7 +543,7 @@ mod tests {
     proptest::proptest! {
         #[test]
         fn prop_parse_signer_line_never_panics(
-            text in ".{0,512}",
+            text in "(?s:.{0,512})",
             bytes in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..=256),
         ) {
             let _ = parse_signer_line(&text);

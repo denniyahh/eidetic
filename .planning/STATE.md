@@ -2,17 +2,17 @@
 gsd_state_version: "1.0"
 current_phase: 03
 current_phase_name: Doctor & CLI Hardening
-status: executing
-stopped_at: Completed 03-10-PLAN.md
-last_updated: "2026-12-10T23:13:20.392Z"
+status: verifying
+stopped_at: Completed 03-07-PLAN.md
+last_updated: "2026-12-10T23:35:21.545Z"
 last_activity: 2026-11-20
 last_activity_desc: Phase 03 planning complete
-state_head: aecab54fc02fcd14690d893f836b2113ffab0d2e
+state_head: 42126d593c43e26706fd02faa4185a5954933a40
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 49
-  completed_plans: 48
+  completed_plans: 49
   percent: 50
 milestone: null
 ---
@@ -30,7 +30,7 @@ See: `.planning/PROJECT.md` (updated 2026-10-22)
 
 Phase: 03 (Doctor & CLI Hardening) — READY TO EXECUTE
 Plan: 10 of 10
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-11-20 — Phase 03 planning complete
 
 Progress: [█████░░░░░] 50%
@@ -109,6 +109,7 @@ Progress: [█████░░░░░] 50%
 | Phase 03 P08 | 15 min | 2 tasks | 4 files |
 | Phase 03 P09 | 13 min | 2 tasks | 3 files |
 | Phase 03 P10 | 9 min | 2 tasks | 2 files |
+| Phase 03 P07 | 19 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -235,6 +236,8 @@ Recent decisions affecting current work:
 - [Phase 03]: Apply executable permissions only to a script init wrote.
 - [Phase 03]: Skip the post-push state handler when the result has no updates or deletions.
 - [Phase 03]: Treat only NotFound as absence during the managed-file baseline read.
+- [Phase 03]: Keep the exit statuses fixed and seed the test home using the host's configuration directory convention.
+- [Phase 03]: Use the existing publication-status fixture in the sync mutation scope after the concurrent fixture substitution recorded in plan 03-08.
 
 ### Pending Todos
 
@@ -279,6 +282,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T23:13:19.844Z
-Stopped at: Completed 03-10-PLAN.md
+Last session: 2026-12-10T23:35:21.067Z
+Stopped at: Completed 03-07-PLAN.md
 Resume file: None

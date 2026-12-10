@@ -164,7 +164,7 @@ Plans:
   4. All CLI invocations return POSIX exit code `0` on clean success, `1` on non-critical warning/drift, and `2` on critical security/system failures.
   5. TypeSafe drift verdicts with confidence < 0.85 or a top-two margin < 0.20 fail closed (never authorize publication); both local and upstream texts are secret-scanned and local-only/overridden files are never transmitted to the API.
 
-**Plans**: 9/10 plans executed
+**Plans**: 10/10 plans executed
 
 Plans:
 **Wave 1**
@@ -195,7 +195,7 @@ Plans:
 - [x] 03-10-PLAN.md — Push state save and init read and compare failures exit 2 (CLI-04)
 
 **Wave 10** *(blocked on Wave 9 completion)*
-- [ ] 03-07-PLAN.md — Exit-contract table across all subcommands and phase gates (CLI-04)
+- [x] 03-07-PLAN.md — Exit-contract table across all subcommands and phase gates (CLI-04)
 
 ### Phase 4: Templates, Archetypes & Manifest Decoupling
 
@@ -224,7 +224,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 |-------|----------------|--------|-----------|
 | 1. Sync Engine & State Hermeticity | 11/11 | Complete    | 2026-10-22 |
 | 2. Sanitizer, Boundaries & Security Hardening | 28/28 | Complete    | 2026-11-04 |
-| 3. Doctor & CLI Hardening | 9/10 | In Progress | - |
+| 3. Doctor & CLI Hardening | 10/10 | In Progress | - |
 | 4. Templates, Archetypes & Manifest Decoupling | 0/3 | Not started | - |
 
 ## Backlog

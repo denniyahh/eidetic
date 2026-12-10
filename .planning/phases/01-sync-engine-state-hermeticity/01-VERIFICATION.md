@@ -1,10 +1,10 @@
 ---
 phase: 01-sync-engine-state-hermeticity
-verified: 2026-11-20T15:51:44Z
+verified: 2026-12-10T19:23:37Z
 status: passed
 score: 18/18 must-haves verified
 covered_files: [".config/nextest.toml", ".planning/phases/01-sync-engine-state-hermeticity/01-01-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-01-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-02-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-02-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-03-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-03-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-04-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-04-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-05-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-05-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-06-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-06-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-07-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-07-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-08-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-08-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-09-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-09-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-10-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-10-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-11-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-11-SUMMARY.md", "Cargo.lock", "Cargo.toml", "deny.toml", "scripts/hooks/pre-push", "src/audit/mod.rs", "src/cli/mod.rs", "src/main.rs", "src/process.rs", "src/sanitizer/mod.rs", "src/semantic/mod.rs", "src/sync/merge.rs", "src/sync/mod.rs", "src/sync/staging.rs", "src/sync/state.rs", "src/template/mod.rs", "templates/projects/generic/gitignore.repo", "tests/e2e_lifecycle.rs"]
-covered_digest: "v4:sha256:e89204a5883b76fd7147f2bf069a66283aade8ad6e322564197bd6c178612166"
+covered_digest: "v4:sha256:1b29a578dba596022ef6a597fe0c0595052d17efd16ec550f098e6a2851df197"
 behavior_unverified: 0
 overrides_applied: 1
 overrides:
@@ -15,8 +15,8 @@ overrides:
 re_verification:
   previous_status: passed
   previous_score: 18/18
-  previous_head: 8853a50
-  current_head: 6797e2c
+  previous_head: 6797e2c
+  current_head: 07be2c22564400554508e957c6125ce1d1e8ad89
   gaps_closed: []
   gaps_remaining: []
   regressions: []
@@ -25,7 +25,7 @@ re_verification:
 deferred:
   - truth: "Windows runtime behaviour of the bounded runner (JobObject kill), the remote cache lock (release on process death) and staged state.json replace"
     addressed_in: "Phase 999.1 (backlog)"
-    evidence: "ROADMAP.md:207 'Phase 999.1: Windows runtime checks for the phase 01 sync engine (BACKLOG)'; operator waiver 2026-10-20. Windows-target clippy last run at 1e058a9 (check only); not re-run at 6797e2c"
+    evidence: "ROADMAP.md:207 and 01-UAT.md record the operator waiver of 2026-10-20. Windows-target clippy last ran at 1e058a9 (compile check only). This run was on Linux."
   - truth: "A file that ude init kept must not be publishable by a plain push (an uncommitted own .gitignore with no gitignore template reads Locally Modified and push publishes it)"
     addressed_in: "Phase 4"
     evidence: "Phase 4 goal (ROADMAP.md:177): '... safe re-initialization protections.' Operator accepted for phase 01 on 2026-10-19"
@@ -40,34 +40,35 @@ deferred:
 # Phase 1: Sync Engine & State Hermeticity Verification Report
 
 **Phase Goal:** Ensure bidirectional synchronization is hermetic, crash-resilient, and atomic without phantom drift or zombie file resurrections.
-**Verified:** 2026-11-20T15:51:44Z, at HEAD 6797e2c on branch gsd/phase-02-sanitizer-boundaries-security-hardening (Linux).
+**Verified:** 2026-12-10T19:23:37Z at `07be2c22564400554508e957c6125ce1d1e8ad89` on branch `gsd/phase-02-sanitizer-boundaries-security-hardening` (Linux).
 **Status:** passed. Windows runtime stays deferred to backlog Phase 999.1 under the operator's waiver.
-**Re-verification:** Yes. Previous report: passed 18/18 at 8853a50. Phase 2 (386 commits since) changed src/main.rs, src/process.rs, src/sanitizer/mod.rs, src/sync/mod.rs, src/template/mod.rs, tests/e2e_lifecycle.rs and scripts/hooks/pre-push. src/sync/staging.rs, src/sync/state.rs, src/sync/merge.rs and src/semantic/mod.rs are unchanged since 8853a50. Every truth below was re-checked by re-running its named tests at 6797e2c; source lines were re-located.
+**Re-verification:** The previous report passed 18/18 at `6797e2c`. The covered implementation delta is 101 added lines in the `#[cfg(test)]` module in `src/sync/mod.rs` from `5538a14`. The production sync implementation, CLI, e2e tests and lockfile match the previous verified revision. The Linux host run supplied current behavioral evidence for all six roadmap criteria.
 
-## Read this first: what argues against "passed"
+## Evidence limits
 
-1. **The revert controls (A to E) and probes (P1, P1b, P7r, P8) were not re-run at 6797e2c.** They were run at 1e058a9/8853a50. The tests they proved bite all still exist and pass, and the code sites they targeted are still in place (src/main.rs:1235 and :1245 use `shared_template_path`; src/sync/mod.rs:979 calls `never_deleted_upstream` with `?`), but whether each test would still fail under the same revert on Phase 2's rewritten code is not re-established.
+1. The revert controls A–E and probes P1, P1b, P7r and P8 are historical evidence from `1e058a9` and `8853a50`. The current suite reran their associated tests. The effect of repeating those production reverts at this revision remains unverified.
 2. **The push scan-failure test still runs in local mode** (carried forward). `test_scan_failure_is_not_reported_as_a_state_file_error` loops over `status`, `pull`, `push` without `--remote`. By reading: src/sync/mod.rs:979 propagates a history-lookup error with `?` from `scan_project`, and src/main.rs:1342 has push's `ScanFailed` arm.
 3. **One symlinked managed file still stops every sync command** (01-REVIEW WR-01, carried forward, operator deferred). Fails closed with exit 2.
 
-None of these breaks the phase goal: nothing is lost, published or reported as drift that does not exist.
+4. The staging guarantee covers failures before commit. The accepted D-01 design can leave earlier replacements in place after a later rename fails. The error reports the applied count and the file transaction returns before updating the ancestor ledger. See `01-SECURITY.md` AR-01-02 and `src/sync/staging.rs:188`.
+5. `cargo deny` failed the dependency gate on `serde_json` 1.0.151. This result is independent of the sync behavior score. The three advisory IDs are recorded below.
 
 ## Goal Achievement
 
 ### Observable Truths
 
-All named tests below were run at 6797e2c in one filtered `cargo test --workspace` invocation (exit 0; 38 unit + 51 e2e passed, 0 failed), and each name was matched individually as `... ok` in the saved log; a made-up name read MISSING (control). The regression gate's full `cargo test` at this branch: 598 passed, 0 failed, 1 ignored (the ignored one is `test_dump_parity_corpus`, src/sanitizer/gitleaks.rs:1083, a Phase 2 corpus writer). `cargo test -- --list` enumerates 599 tests.
+The Linux host suite passed 602 tests, with the Phase 2 corpus writer `test_dump_parity_corpus` skipped at `src/sanitizer/gitleaks.rs:1084`. Each named behavior test below was matched against an individual PASS in the host output. A separate nextest run with a nonexistent exact name returned exit 4 under `--no-tests=fail`.
 
 | # | Truth | Status | Evidence |
 |---|-------|--------|----------|
 | 1 | SC1: an upstream template deletion propagates locally on pull via tombstones and does not come back on later pushes | ✓ VERIFIED | `test_pull_upstream_deletion`, `test_push_local_deletion`, `test_both_deleted`, `test_fresh_clone_does_not_resurrect_template_deleted_upstream`, `test_pull_deletes_only_templates_the_remote_history_deleted`, `test_pull_confirms_a_deletion_made_while_resolving_a_merge` pass |
-| 2 | SC2: writes are staged in a shadow step before the atomic update, with no partial writes on error | ✓ VERIFIED | `test_pull_staging_failure_no_partial_writes`, `test_push_staging_failure_no_partial_writes`, `test_state_save_atomic` pass; staging.rs and state.rs unchanged since 8853a50 |
+| 2 | SC2: all updates stage before replacement, so a staging failure leaves the workspace unchanged | ✓ VERIFIED | `test_pull_staging_failure_no_partial_writes`, `test_push_staging_failure_no_partial_writes` and `test_state_save_atomic` pass. Pull stages files and ledger before commit and persists the ledger last (`src/sync/mod.rs:1555`, `:1638–1660`). D-01 accepts the late rename failure noted above. |
 | 3 | SC3: git/gh calls have bounded timeouts and a hung child is killed | ✓ VERIFIED (Linux) | `test_timeout_kills_group`, `test_push_timeout_hanging_hook`, `test_drains_large_output`, `test_env_scrub` pass. src/process.rs:12 `LOCAL_TIMEOUT` 30 s, :15 `NETWORK_TIMEOUT` 60 s. No `.output()`/`.status()`/`.spawn()` outside process.rs in production code except src/semantic/mod.rs:152 (curl to the semantic API, not git/gh; unchanged). Windows deferred to 999.1 |
-| 4 | SC4: CRLF-normalized fingerprints give no false drift | ✓ VERIFIED | `test_sync_status_crlf_only_change_in_sync` and 11 CRLF/EOL unit tests pass |
+| 4 | SC4: CRLF-normalized fingerprints give no false drift | ✓ VERIFIED | `test_sync_status_crlf_only_change_in_sync`, `test_fingerprint_crlf_lf_equivalence_prop`, `test_scan_crlf_only_difference_in_sync` and `test_pull_preserves_eol_style` pass. |
 | 5 | SC5: divergent edits produce `.conflict` files and keep local changes | ✓ VERIFIED | `test_sync_pull_conflict_exits_1_and_writes_sidecar`, `test_sync_resolve_end_to_end`, `test_pull_deletion_conflicts_write_sidecars`, `test_sidecar_mode_follows_local` pass |
 | 6 | SC6: push verifies branch continuity and rejects divergent candidates | ✓ VERIFIED | `test_direct_push_aborts_when_upstream_moved`, `test_push_continuity_violation_is_hard_failure`, `test_force_does_not_bypass_upstream_moved`, `test_push_skips_conflicts_and_merged`, `test_sync_push_skips_unresolved_conflict_exit_1` pass |
 | 7 | 01-06 backstop: in remote mode the cache lock serializes commands for the whole command | ✓ VERIFIED (Linux) | `test_remote_lock_concurrency_serialization_and_timeout`, `test_remote_lock_released_when_holder_killed`, `test_remote_lock_not_inherited_by_children` pass |
-| 8 | 01-01 backstop: the deadline boundary is inclusive, with a 10 ms poll | PASSED (override) | Override conditions re-read at 6797e2c: src/process.rs:18 `POLL_INTERVAL = Duration::from_millis(10)`; :199-208 `try_wait()` `Ok(Some)` returns the real status before the `Instant::now() >= deadline` kill arm. Phase 2's process.rs change is additive (+177/-1, the -1 an import) |
+| 8 | 01-01 backstop: the deadline boundary is inclusive, with a 10 ms poll | PASSED (override) | Current `src/process.rs:18` sets `POLL_INTERVAL = Duration::from_millis(10)`. The poll at `:199–208` returns the real status from `try_wait()` before the deadline kill arm. The operator's accepted override covers exact-boundary test evidence. |
 | 9 | Re-init keeps every prior record (files, tombstones, open conflicts) | ✓ VERIFIED | All 10 `test_reinit_*` e2e tests pass |
 | 10 | A committed file that init keeps with no template is never deleted by pull or published by push | ✓ VERIFIED | `test_init_keeps_committed_gitignore_when_template_is_absent`, `test_fresh_clone_does_not_resurrect_template_deleted_upstream` pass |
 | 11 | A user's own uncommitted file with no template is left Unmanaged, and status says "no shared template" | ✓ VERIFIED (except `.gitignore`, deferred to Phase 4) | `test_init_leaves_uncommitted_file_without_template_unmanaged` passes |
@@ -75,9 +76,9 @@ All named tests below were run at 6797e2c in one filtered `cargo test --workspac
 | 13 | Init fails closed on unreadable or unsaveable state and on a parent repo git recognises but cannot read | ✓ VERIFIED | `test_init_fails_when_parent_repo_index_is_unreadable` and the other `test_init_*` tests pass |
 | 14 | Init records the rendered project type; `--type` is validated; `--mempalace=false` and `--graphify=false` work | ✓ VERIFIED | `test_init_rejects_an_unknown_type` and the other `test_init_*` tests pass |
 | 15 | Hermetic tests and runtime: no `set_var`/`remove_var`; fixtures use scrubbed builders; inherited `GIT_DIR` ignored; git discovery fenced | ✓ VERIFIED | `rg 'set_var\|remove_var' src tests`: no match, exit 1 (control: `fn map_to_upstream` matches 1 in src/sync/mod.rs). `test_sync_ignores_inherited_git_dir` passes. Production pushes strip inherited git test env (`remove_git_test_env`, src/sync/mod.rs:2316, :2470) |
-| 16 | D-14 amended: push never deletes a `.jinja` template that has template logic; status, pull and init agree; the remedy names the template in the shared templates | ✓ VERIFIED | `test_push_never_deletes_a_template_with_logic` and `test_push_names_the_shared_template_in_remote_mode` pass. Push's edit-site and deletion-site messages use `shared_template_path` (src/main.rs:1235, :1245; fn at :1434). Revert controls C/D/D2 not re-run (see "Read this first" 1) |
+| 16 | D-14 amended: push never deletes a `.jinja` template that has template logic, and the commands agree on which shared template to edit | ✓ VERIFIED | `test_push_never_deletes_a_template_with_logic` and `test_push_names_the_shared_template_in_remote_mode` pass. Both push messages call `shared_template_path` (`src/main.rs:1235` and `:1245`). See Evidence limits for historical revert controls. |
 | 17 | D-12 amended: with a remote, status and pull treat a template as deleted only when the cache checkout's history shows its deletion, including one made in a merge; one the remote never had reads Missing upstream and pull keeps the file and its record; failure to confirm fails closed | ✓ VERIFIED | `test_pull_deletes_only_templates_the_remote_history_deleted`, `test_pull_confirms_a_deletion_made_while_resolving_a_merge`, `test_edited_file_with_template_the_remote_never_had_is_missing_upstream` pass. src/sync/mod.rs:979 reclassifies to `MissingUpstream` and propagates lookup failure with `?` |
-| 18 | An edited file whose template the remote never had is handled the same way by status, pull, push and resolve, and each command says what happens to it | ✓ VERIFIED | `test_edited_file_with_template_the_remote_never_had_is_missing_upstream` passes. The resolve leg was shown by probe P1 at 1e058a9, not re-run |
+| 18 | An edited file whose template the remote never had is handled consistently by status, pull, push and resolve | ✓ VERIFIED | `test_edited_file_with_template_the_remote_never_had_is_missing_upstream` covers status, pull and push. `test_resolve_rejects_invalid_targets` exercises the same no-open-conflict branch on a managed file and checks ledger bytes. Probe P1 exercised the combined case at `1e058a9`. The integrated resolve leg remains historical. |
 
 **Score:** 18/18 truths verified (1 by override; 0 present-but-behavior-unverified; 0 failed)
 
@@ -90,15 +91,15 @@ All named tests below were run at 6797e2c in one filtered `cargo test --workspac
 | 3 | Re-init side effects (REINIT WR-02, WR-03, IN-01) | Phase 4 | deferred-items.md |
 | 4 | "No shared template" judged against local, not remote, templates (IN-04) | Phase 4 | 01-REVIEW-DISPOSITION.md |
 
-Closed since the previous report: W2 (home-path placeholder followed by punctuation), by Phase 2; three tests pass at 6797e2c (frontmatter `previous_items_closed`).
+Phase 2 closed W2 before this run. The current suite passed `test_path_boundary_table`, `test_push_parameterizes_punctuation_delimited_home_paths` and `test_cli_push_parameterizes_trailing_separator_home`.
 
 ### Advisory (New Scope, Unevidenced)
 
-None.
+The Phase 02 test delta has one advisory review warning. The shallow-state fixture can acknowledge after a rendezvous timeout or failed write (`src/sync/mod.rs:10193`), so the marker at `:11855` gives incomplete evidence that setup succeeded. This is a static finding. A failing control for this fixture remains unverified. Phase 01 behavior does not rely on this fixture.
 
 ### Required Artifacts
 
-`verify.artifacts` at 6797e2c: 32/32 across the 11 plans, every plan exit 0, `all_passed: true`.
+`verify.artifacts` passed all 32 checks across the 11 plans on `07be2c2`.
 
 | Artifact | Expected | Status | Details |
 |----------|----------|--------|---------|
@@ -106,19 +107,30 @@ None.
 | `src/sync/staging.rs` | Stage, validate, commit | ✓ VERIFIED | Unchanged since 8853a50 |
 | `src/sync/state.rs` | v2 schema, tombstones, conflicts, staged save | ✓ VERIFIED | Unchanged since 8853a50 |
 | `src/sync/merge.rs` | diffy diff3, sidecar renderer | ✓ VERIFIED | Unchanged since 8853a50 |
-| `src/sync/mod.rs` | Deletion states, conflicts, resolve, push skips, continuity, lock, history-confirmed deletion | ✓ VERIFIED | Changed by Phase 2; production code ends at :4217 (`#[cfg(test)]` at :4218) |
+| `src/sync/mod.rs` | Deletion states, conflicts, resolve, push skips, continuity, lock, history-confirmed deletion | ✓ VERIFIED | Production code ends at `:4217`. Both covered diff hunks are below the test marker at `:4218`. |
 | `src/main.rs` | Dispatch, exit codes, status/pull/push wording | ✓ VERIFIED | Changed by Phase 2 |
 | `tests/e2e_lifecycle.rs` | Hermetic e2e coverage | ✓ VERIFIED | 114 e2e tests |
 
 ### Key Link Verification
 
-`verify.key-links`: 01-01 3/3; 01-02 to 01-11 fail only on the tool's "from must be a relative file path" parser mismatch (plans write `from: "src/sync/mod.rs scan_project"`), as at the previous verification. Manual check of all 26 declared patterns at 6797e2c: 23 found by `rg -c` in their declared file; the 3 whose `from` names only a symbol (`clear_conflict`, `skipped_merged`, `UpstreamMoved`) are present in production code (src/sync/state.rs:311, src/sync/mod.rs:173, :427). A made-up pattern returns no match (control). Presence only; behaviour is carried by the tests.
+`verify.key-links` passed all three Plan 01-01 links. Plans 01-02 through 01-11 returned the existing source-path parser error because metadata puts qualifiers such as `scan_project` inside `from`. The fallback verified all 26 declared patterns by resolving file qualifiers and the three symbol-only source references to their actual files. A made-up pattern returned no match. The runtime tests in the table above supply the behavior evidence.
 
 ### Data-Flow Trace (Level 4)
 
 Not applicable: a CLI with no rendered UI.
 
 ### Behavioral Spot-Checks
+
+| Behavior | Command | Result | Status |
+|----------|---------|--------|--------|
+| Full Linux suite | `CARGO_NET_OFFLINE=true timeout 600s cargo nextest run --workspace --all-targets --locked --no-fail-fast` | Run `460e0c75-f449-4518-b8ce-8ff3925f8384`, exit 0, 602 passed and 1 skipped in 205.469 s. The loopback curl test passed with host permissions after the sandbox denied its bind. | ✓ PASS |
+| Staging failure and name-filter control | `cargo nextest run --locked --config-file /dev/null --bin ude --no-tests=fail -E 'test(=sync::tests::test_pull_staging_failure_no_partial_writes)'` | One exact test passed. A nonexistent exact name returned exit 4. | ✓ PASS |
+| Rust lint and dependency usage | `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo machete` | Both exit 0. | ✓ PASS |
+| Pre-push hook syntax | `bash -n scripts/hooks/pre-push` | Exit 0. | ✓ PASS |
+| Dependency policy | Pinned `cargo-deny` 0.20.2, offline, with a writable copy of the cached advisory DB | Exit 1. Bans, licenses and sources passed. Advisories RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659 affect locked `serde_json` 1.0.151. | ✗ FAIL |
+| TDD gate | GSD review checkpoint | 10/10 TDD plans passed. | ✓ PASS |
+
+#### Prior behavioral evidence at `6797e2c`
 
 | Behavior | Command | Result | Status |
 |----------|---------|--------|--------|
@@ -145,9 +157,9 @@ No `scripts/*/tests/probe-*.sh` exist and no plan declares one, so Step 7c does 
 | SYNC-05 | 01-08, 01-09, 01-10 | `.conflict` files; local edits preserved | ✓ SATISFIED | Truth 5 |
 | SYNC-06 | 01-10, 01-11 | Safe push candidates; continuity | ✓ SATISFIED | Truths 6, 18 |
 
-All six IDs are claimed in plan `requirements:` fields (re-extracted per plan at 6797e2c). REQUIREMENTS.md maps exactly these six to Phase 1 (lines 71-76). None is orphaned.
+All six plan requirement IDs agree with their summary and the Phase 1 traceability rows in `REQUIREMENTS.md:71–76`. The validation record reports Nyquist compliance and the security register records zero open blocking threats.
 
-**Prohibitions.** The five test-tier items are `status: resolved` and their enforcement tests pass at 6797e2c, so none is flagged.
+**Prohibitions.** The five test-tier items are `status: resolved` and each enforcement test passed on `07be2c2`.
 - **Never widen a synced file's mode:** `test_staged_write_modes`, `test_state_save_mode`.
 - **Never destroy local edits without resolve:** `test_pull_deletion_conflicts_write_sidecars`.
 - **A sidecar is never wider than its file:** `test_sidecar_mode_follows_local`.
@@ -171,9 +183,9 @@ None. No truth is behavior-unverified or abstained. The Windows checks are opera
 
 ### Gaps Summary
 
-No gaps. Phase 2's rewrites of src/main.rs, src/process.rs, src/sync/mod.rs and tests/e2e_lifecycle.rs did not regress any Phase 1 truth: every named test still exists and passes at 6797e2c, the override's code conditions still hold, and all six SYNC requirements stay satisfied. Phase 2 also closed the W2 deferral. The revert controls and probes stand on earlier runs.
+All six Phase 01 requirements remain verified on Linux, with the exact deadline boundary covered by the existing override. The dependency policy failure and the Phase 02 fixture warning are recorded above. Windows runtime checks remain in Phase 999.1.
 
 ---
 
-_Verified: 2026-11-20T15:51:44Z_
-_Verifier: Claude (gsd-verifier)_
+_Verified: 2026-12-10T19:23:37Z_
+_Verifier: Codex (gsd-verifier)_

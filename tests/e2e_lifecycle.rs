@@ -5466,7 +5466,9 @@ cat > "$root/curl_request.json""#
     match reply {
         StubReply::Json(body) => {
             fs::write(root.join("curl_response.json"), body).unwrap();
-            script.push_str("\ncat \"$root/curl_response.json\"\n");
+            script.push_str(
+                "\ncat \"$root/curl_response.json\"\nprintf '\\nUDE_TYPESAFE_STATUS:200\\n' >&2\n",
+            );
         }
         StubReply::Exit(code) => script.push_str(&format!("\nexit {code}\n")),
     }
@@ -5671,6 +5673,12 @@ fn test_typesafe_fail_closed_rows() {
         let push = ude(&project, &["sync", "push"]);
         assert_eq!(push.status.code(), Some(1), "{case}: {}", outputs(&push));
         assert_eq!(fs::read(&template).unwrap(), original, "{case}");
+        let curl_argv = fs::read_to_string(temp.path().join("curl_argv.txt")).unwrap();
+        assert_eq!(
+            curl_argv.lines().next(),
+            Some("-q"),
+            "{case}: curl must disable its default config"
+        );
         assert_eq!(
             fs::read_to_string(&count).unwrap().lines().count(),
             1,

@@ -66,16 +66,99 @@ pub const MIN_CONFIDENCE: f64 = 0.85;
 pub const MIN_MARGIN: f64 = 0.20;
 /// Absorbs binary rounding at the authorization thresholds.
 const SCORE_TOLERANCE: f64 = 1e-12;
+const EXPECTED_CHOICES: [&str; 3] = ["benign_rephrase", "project_exception", "policy_shift"];
+const HTTP_STATUS_PREFIX: &str = "UDE_TYPESAFE_STATUS:";
 
-/// Checks whether a benign verdict meets the required confidence.
+/// TypeSafe's three-option Choice confidence, confirmed by the Phase 03 recorded answer.
+/// See <https://docs.typesafe.ai/confidence#how-confidence-is-calculated>.
+pub const fn derived_confidence(largest: f64) -> f64 {
+    (3.0 * largest - 1.0) / 2.0
+}
+
+/// Largest permitted difference between reported and derived confidence.
+pub const CONFIDENCE_AGREEMENT: f64 = 0.01;
+/// Allows for three probabilities each rounded to two decimal places.
+pub const PROBABILITY_SUM_TOLERANCE: f64 = 0.015;
+
+/// Requires valid scores, both confidence thresholds, the margin, and agreement.
+/// A self-consistent three-choice answer above the confidence threshold already
+/// clears the margin. The two checks help detect inconsistent response fields.
 pub fn authorize_benign(
     confidence: f64,
-    _probabilities: &HashMap<String, f64>,
+    probabilities: &HashMap<String, f64>,
 ) -> Result<(), String> {
-    if confidence.is_finite() && confidence >= MIN_CONFIDENCE - SCORE_TOLERANCE {
+    let scores = check_scores(confidence, probabilities)?;
+    if !at_least(confidence, MIN_CONFIDENCE) {
+        return Err(format!("confidence {confidence} is below {MIN_CONFIDENCE}"));
+    }
+    check_margin(scores)?;
+    let derived = derived_confidence(scores.into_iter().fold(0.0, f64::max));
+    if !at_least(derived, MIN_CONFIDENCE) {
+        return Err(format!(
+            "the probabilities give confidence {derived}, below {MIN_CONFIDENCE}"
+        ));
+    }
+    check_agreement(confidence, derived)
+}
+
+fn at_least(value: f64, threshold: f64) -> bool {
+    value.is_finite() && value >= threshold - SCORE_TOLERANCE
+}
+
+fn at_most(value: f64, limit: f64) -> bool {
+    value.is_finite() && value <= limit + SCORE_TOLERANCE
+}
+
+fn check_scores(confidence: f64, probabilities: &HashMap<String, f64>) -> Result<[f64; 3], String> {
+    if probabilities.len() != EXPECTED_CHOICES.len()
+        || EXPECTED_CHOICES
+            .iter()
+            .any(|name| !probabilities.contains_key(*name))
+    {
+        return Err(
+            "probabilities must name exactly benign_rephrase, project_exception and policy_shift"
+                .to_string(),
+        );
+    }
+    let scores = EXPECTED_CHOICES.map(|name| probabilities[name]);
+    for (name, score) in EXPECTED_CHOICES.into_iter().zip(scores) {
+        if !(0.0..=1.0).contains(&score) {
+            return Err(format!("probability of {name} is {score}, outside 0..=1"));
+        }
+    }
+    if !(0.0..=1.0).contains(&confidence) {
+        return Err(format!("confidence {confidence} is outside 0..=1"));
+    }
+    let sum = scores.into_iter().sum::<f64>();
+    if !at_most((sum - 1.0).abs(), PROBABILITY_SUM_TOLERANCE) {
+        return Err(format!("probabilities sum to {sum}, not 1"));
+    }
+    Ok(scores)
+}
+
+fn check_margin([benign, project, policy]: [f64; 3]) -> Result<(), String> {
+    let (runner_name, runner) = if project >= policy {
+        (EXPECTED_CHOICES[1], project)
+    } else {
+        (EXPECTED_CHOICES[2], policy)
+    };
+    let margin = benign - runner;
+    if at_least(margin, MIN_MARGIN) {
         Ok(())
     } else {
-        Err(format!("confidence {confidence} is below {MIN_CONFIDENCE}"))
+        Err(format!(
+            "top-two margin {margin} (benign_rephrase {benign} against {runner_name} {runner}) is below {MIN_MARGIN}"
+        ))
+    }
+}
+
+fn check_agreement(confidence: f64, derived: f64) -> Result<(), String> {
+    if at_most((confidence - derived).abs(), CONFIDENCE_AGREEMENT) {
+        Ok(())
+    } else {
+        Err(format!(
+            "confidence {confidence} disagrees with its probabilities, which give {derived}"
+        ))
     }
 }
 
@@ -169,46 +252,66 @@ impl TypeSafeClient {
         };
 
         let req_json = serde_json::to_string(&request)
-            .map_err(|e| format!("Failed to serialize request: {e}"))?;
+            .map_err(|_| "TypeSafe request could not be serialized".to_string())?;
 
-        // The key and body go to curl as a config on stdin: on the command line the key
-        // would be visible to other local users in the process list.
-        let mut child = Command::new("curl")
-            .args([
-                "-s",
-                "--connect-timeout",
-                "5",
-                "--max-time",
-                "15",
-                "-X",
-                "POST",
-                "https://api.typesafe.ai/v1/systemone",
-                "-H",
-                "Content-Type: application/json",
-                "--config",
-                "-",
-            ])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("Failed to spawn curl: {e}"))?;
-
-        if let Some(mut stdin) = child.stdin.take() {
-            use std::io::Write;
-            let _ = stdin.write_all(curl_config(api_key, &req_json).as_bytes());
-        }
-
-        let output = child
-            .wait_with_output()
-            .map_err(|e| format!("curl execution failed: {e}"))?;
+        // The key and body travel on stdin. Disable default curl config so the
+        // endpoint and response streams are controlled by this invocation.
+        let status_format = format!("%{{stderr}}\\n{HTTP_STATUS_PREFIX}%{{http_code}}\\n");
+        let mut curl = Command::new("curl");
+        curl.args([
+            "-q",
+            "-s",
+            "--connect-timeout",
+            "5",
+            "--max-time",
+            "15",
+            "-X",
+            "POST",
+            "https://api.typesafe.ai/v1/systemone",
+            "-H",
+            "Content-Type: application/json",
+            "--write-out",
+            &status_format,
+            "--config",
+            "-",
+        ])
+        .env_remove("TYPESAFE_API_KEY");
+        let output = crate::process::run_bounded_with_input(
+            curl,
+            "curl TypeSafe",
+            crate::process::NETWORK_TIMEOUT,
+            curl_config(api_key, &req_json).into_bytes(),
+        )
+        .map_err(|error| format!("TypeSafe request could not run: {error}"))?;
 
         if !output.status.success() {
-            return Err("HTTP request failed or timed out".to_string());
+            return Err(match output.status.code() {
+                Some(28) => "TypeSafe request timed out (curl exit 28)".to_string(),
+                Some(code) => format!("TypeSafe request failed (curl exit {code})"),
+                None => "TypeSafe request failed (no curl exit code)".to_string(),
+            });
         }
-
+        check_http_status(&output.stderr)?;
         let response = parse_response(&output.stdout)?;
         verdict_from_response(&response)
+    }
+}
+
+/// Checks the final status record from curl's stderr, independently of the JSON body.
+fn check_http_status(stderr: &[u8]) -> Result<(), String> {
+    let status = stderr
+        .strip_suffix(b"\n")
+        .and_then(|stream| stream.rsplit(|byte| *byte == b'\n').next())
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+        .and_then(|line| line.strip_prefix(HTTP_STATUS_PREFIX.as_bytes()))
+        .filter(|digits| digits.len() == 3 && digits.iter().all(u8::is_ascii_digit))
+        .and_then(|digits| std::str::from_utf8(digits).ok())
+        .and_then(|digits| digits.parse::<u16>().ok())
+        .ok_or_else(|| "TypeSafe response is missing valid HTTP status metadata".to_string())?;
+    if (200..300).contains(&status) {
+        Ok(())
+    } else {
+        Err(format!("TypeSafe request returned HTTP status {status}"))
     }
 }
 
@@ -251,33 +354,6 @@ fn curl_config_quote(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const CONFIDENCE_AGREEMENT: f64 = 0.01;
-    const PROBABILITY_SUM_TOLERANCE: f64 = 0.015;
-
-    fn check_margin(_scores: [f64; 3]) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn check_agreement(_reported: f64, _derived: f64) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn derived_confidence(largest: f64) -> f64 {
-        largest
-    }
-
-    fn at_least(value: f64, threshold: f64) -> bool {
-        value.is_finite() && value >= threshold - SCORE_TOLERANCE
-    }
-
-    fn at_most(value: f64, limit: f64) -> bool {
-        value.is_finite() && value <= limit
-    }
-
-    fn check_http_status(_stderr: &[u8]) -> Result<(), String> {
-        Ok(())
-    }
 
     #[test]
     fn test_check_margin_rows() {
@@ -510,6 +586,7 @@ mod tests {
         for status in [
             b"\nUDE_TYPESAFE_STATUS:200\n".as_slice(),
             b"\nUDE_TYPESAFE_STATUS:299\n",
+            b"\r\nUDE_TYPESAFE_STATUS:200\r\n",
         ] {
             assert_eq!(check_http_status(status), Ok(()));
         }

@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 03
 current_phase_name: Doctor & CLI Hardening
 status: executing
-stopped_at: Completed 03-01-PLAN.md
-last_updated: "2026-12-10T21:03:51.035Z"
+stopped_at: Completed 03-02-PLAN.md
+last_updated: "2026-12-10T21:19:24.701Z"
 last_activity: 2026-11-20
 last_activity_desc: Phase 03 planning complete
-state_head: f69563f5d43c62b5cc88937b129e7fb9cf3bf47a
+state_head: f8f7b26b18f4d4d048409a208c8289661a18c7a4
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 49
-  completed_plans: 40
+  completed_plans: 41
   percent: 50
 milestone: null
 ---
@@ -29,7 +29,7 @@ See: `.planning/PROJECT.md` (updated 2026-10-22)
 ## Current Position
 
 Phase: 03 (Doctor & CLI Hardening) — READY TO EXECUTE
-Plan: 2 of 10
+Plan: 3 of 10
 Status: Ready to execute
 Last activity: 2026-11-20 — Phase 03 planning complete
 
@@ -101,6 +101,7 @@ Progress: [█████░░░░░] 50%
 | Phase 02 P27 | 51min | 3 tasks | 2 files |
 | Phase 02 P28 | 96min | 3 tasks | 5 files |
 | Phase 03 P01 | 20 min | 2 tasks | 6 files |
+| Phase 03 P02 | 12 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -208,6 +209,8 @@ Recent decisions affecting current work:
 - [Phase 02]: Plan 02-28: all 20 control rows on the final code came out same (no corrected row, T-02-119 unused); scoped mutation run 44 listed, 43 caught, 0 missed, 1 unviable
 - [Phase 03]: Preserve the named Allowed SSH Signers file check and report the selected path and source separately.
 - [Phase 03]: The operator authorized the separate serde_json lockfile update for issue #6 and the advisory gate passed after the update.
+- [Phase 03]: Stable sync statuses are informational. A clean merge available to pull still needs attention.
+- [Phase 03]: The POSIX README example handles drift in its own branch and preserves operational exit 2.
 
 ### Pending Todos
 
@@ -252,6 +255,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T21:02:57.066Z
-Stopped at: Completed 03-01-PLAN.md
+Last session: 2026-12-10T21:19:24.183Z
+Stopped at: Completed 03-02-PLAN.md
 Resume file: None

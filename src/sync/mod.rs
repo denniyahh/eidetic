@@ -4308,6 +4308,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_publish_bytes_matches_push_staging() {
+        let engine = SyncEngine::new();
+        let local = tempdir().unwrap();
+        let upstream = tempdir().unwrap();
+        fs::create_dir(local.path().join(".agents")).unwrap();
+        let raw = b"Read the local notes at /home/fixture/notes.md.\n";
+        fs::write(local.path().join(".agents/AGENTS.md"), raw).unwrap();
+        let home = "/home/fixture";
+        let xdg = "/home/fixture/.config";
+        let published = engine.publish_bytes(raw, None, home, xdg);
+        assert_eq!(
+            published,
+            b"Read the local notes at {{ user.home }}/notes.md.\n"
+        );
+        let result = engine.push_updates(
+            local.path(),
+            upstream.path(),
+            home,
+            xdg,
+            AgentRules::authorise(&published),
+            true,
+        );
+        assert!(
+            matches!(&result, PushResult::Success { synced_files: 1, skipped_changed, .. } if skipped_changed.is_empty()),
+            "{result:?}"
+        );
+        let target = upstream.path().join("projects/agents/agents.md.jinja");
+        assert_eq!(fs::read(&target).unwrap(), published);
+
+        let binary = b"fixture caf\xe9";
+        assert_eq!(
+            engine.publish_bytes(binary, Some(&target), home, xdg),
+            binary
+        );
+        fs::write(&target, b"Existing CRLF template.\r\n").unwrap();
+        assert_eq!(
+            engine.publish_bytes(raw, Some(&target), home, xdg),
+            b"Read the local notes at {{ user.home }}/notes.md.\r\n"
+        );
+    }
+
+    #[test]
     fn test_agent_rules_rows() {
         for (rules, edit, deletion, matches, mismatch) in [
             (AgentRules::Withheld, false, false, false, false),

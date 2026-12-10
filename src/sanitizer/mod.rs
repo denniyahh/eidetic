@@ -343,6 +343,37 @@ impl Sanitizer {
 mod tests {
     use super::*;
 
+    fn unparameterizable_root(_user_home: &str, _xdg_config: &str) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn test_unparameterizable_root_rows() {
+        let home = std::env::temp_dir().join("ude-fixture-home");
+        let xdg = home.join("config");
+        let home = home.to_str().unwrap();
+        let xdg = xdg.to_str().unwrap();
+        let separator = std::path::MAIN_SEPARATOR;
+        assert_eq!(unparameterizable_root(home, xdg), None);
+        assert_eq!(
+            unparameterizable_root(&format!("{home}{separator}"), &format!("{xdg}{separator}")),
+            None
+        );
+        assert_eq!(unparameterizable_root(home, ""), None);
+        assert_eq!(unparameterizable_root(home, home), None);
+        for invalid in ["/", "", "."] {
+            let reason = unparameterizable_root(invalid, xdg).expect("invalid home must refuse");
+            assert!(
+                reason.contains("home directory") && reason.contains("cannot be parameterized")
+            );
+        }
+        let reason =
+            unparameterizable_root(home, "relative/dir").expect("relative XDG must refuse");
+        assert!(
+            reason.contains("XDG config directory") && reason.contains("cannot be parameterized")
+        );
+    }
+
     #[test]
     fn test_secret_detection_github_token() {
         let sanitizer = Sanitizer::new();

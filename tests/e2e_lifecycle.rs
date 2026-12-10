@@ -5451,7 +5451,16 @@ fn typesafe_stub_reply(
     root: &Path,
     reply: StubReply,
 ) -> (impl Fn(&Path, &[&str]) -> Output, PathBuf) {
-    typesafe_stub_reply_with_key(root, reply, true)
+    typesafe_stub_reply_with_env(root, reply, Vec::new())
+}
+
+#[cfg(unix)]
+fn typesafe_stub_reply_with_env(
+    root: &Path,
+    reply: StubReply,
+    extra: Vec<(String, String)>,
+) -> (impl Fn(&Path, &[&str]) -> Output, PathBuf) {
+    configure_typesafe_stub_reply(root, reply, true, extra)
 }
 
 #[cfg(unix)]
@@ -5459,6 +5468,16 @@ fn typesafe_stub_reply_with_key(
     root: &Path,
     reply: StubReply,
     key_set: bool,
+) -> (impl Fn(&Path, &[&str]) -> Output, PathBuf) {
+    configure_typesafe_stub_reply(root, reply, key_set, Vec::new())
+}
+
+#[cfg(unix)]
+fn configure_typesafe_stub_reply(
+    root: &Path,
+    reply: StubReply,
+    key_set: bool,
+    extra: Vec<(String, String)>,
 ) -> (impl Fn(&Path, &[&str]) -> Output, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     let stub_dir = root.join("stub_bin");
@@ -5500,6 +5519,7 @@ cat > "$root/curl_request.json""#
     if key_set {
         env.push(("TYPESAFE_API_KEY".to_string(), "stub-key".to_string()));
     }
+    env.extend(extra);
     let ude = sync_cli_with_env(root, env);
     (ude, root.join("curl_count.txt"))
 }
@@ -5548,7 +5568,7 @@ fn benign_typesafe_reply() -> StubReply {
 }
 
 #[cfg(unix)]
-fn recorded_typesafe_candidate(root: &Path) -> String {
+fn recorded_typesafe_text(root: &Path, field: &str) -> String {
     let request = fs::read_to_string(root.join("curl_request.json")).unwrap();
     let quoted_data = request
         .lines()
@@ -5556,10 +5576,7 @@ fn recorded_typesafe_candidate(root: &Path) -> String {
         .expect("fixture curl config contains request data");
     let data: String = serde_json::from_str(quoted_data).unwrap();
     let body: serde_json::Value = serde_json::from_str(&data).unwrap();
-    body["state"]["proposed_update"]
-        .as_str()
-        .unwrap()
-        .to_string()
+    body["state"][field].as_str().unwrap().to_string()
 }
 
 #[cfg(unix)]
@@ -5571,12 +5588,131 @@ fn test_typesafe_authorisation_is_bound_to_the_evaluated_bytes() {
     let push = ude(&project, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
     assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), 1);
-    let evaluated = recorded_typesafe_candidate(temp.path());
+    let evaluated = recorded_typesafe_text(temp.path(), "proposed_update");
     assert!(evaluated.contains(TYPESAFE_FIXTURE_EDIT));
     assert_eq!(
         fs::read(project.join(AGENTS_TEMPLATE)).unwrap(),
         evaluated.as_bytes()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_typesafe_evaluates_parameterized_rules() {
+    let temp = tempdir().unwrap();
+    let home = temp.path().join("fake_home");
+    let xdg = home.join(".config");
+    let (ude, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
+    let project = project_with_local_templates(temp.path(), "project");
+    let path = project.join(AGENTS_TEMPLATE);
+    append_to(
+        &path,
+        &format!(
+            "\nExisting fixture notes live in {}/old.md.\n",
+            home.display()
+        ),
+    );
+    reinit_rust(&ude, &project);
+    append_to(
+        &project.join(".agents/AGENTS.md"),
+        &format!(
+            "\nNotes live in {}/notes.md and config in {}/rules.toml.\n",
+            home.display(),
+            xdg.display()
+        ),
+    );
+    let push = ude(&project, &["sync", "push"]);
+    assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
+    assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), 1);
+    let original = recorded_typesafe_text(temp.path(), "original_rule");
+    let evaluated = recorded_typesafe_text(temp.path(), "proposed_update");
+    assert!(original.contains("{{ user.home }}/old.md"));
+    assert!(evaluated.contains("{{ user.home }}/notes.md"));
+    assert!(evaluated.contains("{{ user.xdg_config }}/rules.toml"));
+    assert!(!original.contains(home.to_str().unwrap()));
+    assert!(!evaluated.contains(home.to_str().unwrap()));
+    assert_eq!(fs::read(&path).unwrap(), evaluated.as_bytes());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_typesafe_authorised_remote_crlf_bytes() {
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let (ude, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
+    let project = project_with_local_templates(temp.path(), "project");
+    let original = fs::read_to_string(project.join(AGENTS_TEMPLATE)).unwrap();
+    let crlf = original.replace("\r\n", "\n").replace('\n', "\r\n");
+    let bare = seed_mise_remote_at(&git, temp.path(), "agent-crlf", AGENTS_TEMPLATE, &crlf);
+    reinit_rust(&ude, &project);
+    append_to(
+        &project.join(".agents/AGENTS.md"),
+        &format!("\n{TYPESAFE_FIXTURE_EDIT}\n"),
+    );
+
+    let push = ude(
+        &project,
+        &["sync", "push", "--remote", bare.to_str().unwrap()],
+    );
+    assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
+    assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), 1);
+    let output = run_checked(
+        git.cmd(&bare),
+        &["show", &format!("main:{AGENTS_TEMPLATE}")],
+    );
+    let evaluated = recorded_typesafe_text(temp.path(), "proposed_update");
+    assert!(evaluated.contains(TYPESAFE_FIXTURE_EDIT));
+    assert!(evaluated.contains("\r\n"));
+    assert!(!evaluated.replace("\r\n", "").contains('\n'));
+    assert_eq!(output.stdout, evaluated.as_bytes());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_typesafe_refuses_unparameterizable_home() {
+    for force in [false, true] {
+        let temp = tempdir().unwrap();
+        let normal = sync_cli(temp.path());
+        let project = typesafe_edited_project(temp.path(), &normal);
+        let path = project.join(AGENTS_TEMPLATE);
+        let before = fs::read(&path).unwrap();
+        let (ude, count) = typesafe_stub_reply_with_env(
+            temp.path(),
+            benign_typesafe_reply(),
+            vec![("HOME".into(), "/".into())],
+        );
+        let mut args = vec!["sync", "push"];
+        if force {
+            args.push("--force");
+        }
+        let push = ude(&project, &args);
+        assert!(
+            !count.exists(),
+            "an unparameterizable home reached TypeSafe"
+        );
+        assert_eq!(
+            push.status.code(),
+            Some(if force { 0 } else { 1 }),
+            "{}",
+            outputs(&push)
+        );
+        let stderr = String::from_utf8_lossy(&push.stderr);
+        assert!(
+            stderr.contains("cannot be parameterized") && stderr.contains("nothing was sent"),
+            "{stderr}"
+        );
+        if force {
+            assert!(stderr.contains("advisory only under --force"), "{stderr}");
+            assert!(
+                fs::read_to_string(&path)
+                    .unwrap()
+                    .contains(TYPESAFE_FIXTURE_EDIT)
+            );
+        } else {
+            assert!(stderr.contains("TypeSafe check failed closed"), "{stderr}");
+            assert_eq!(fs::read(&path).unwrap(), before);
+        }
+    }
 }
 
 #[cfg(unix)]

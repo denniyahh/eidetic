@@ -459,6 +459,19 @@ fn test_exit_contract_table() {
                 home.doctor(&["doctor", "--host"])
             },
         },
+        ExitCase {
+            command: "doctor",
+            label: "missing trusted signers",
+            code: 2,
+            diagnostic: ExitDiagnostic::Stderr(
+                "Doctor detected critical security invariant failure(s).",
+            ),
+            run: || {
+                let home = DoctorHome::new();
+                fs::remove_file(home.config.join("git/allowed_signers")).unwrap();
+                home.doctor(&["doctor", "--host"])
+            },
+        },
     ];
 
     let mut actual = BTreeMap::new();

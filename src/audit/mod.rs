@@ -206,43 +206,10 @@ impl Auditor {
         let toplevel = &paths.toplevel;
 
         // 1. Check tracked .gitconfig include
-        let gitconfig = toplevel.join(".gitconfig");
-        let gitconfig_status = if !gitconfig.exists() {
-            CheckStatus::Warning("Missing root .gitconfig template".to_string())
-        } else if std::fs::metadata(&gitconfig).map(|m| m.len()).unwrap_or(0) == 0 {
-            CheckStatus::Warning("Root .gitconfig template is empty (0 bytes)".to_string())
-        } else {
-            // Verify repository-local .git/config includes the root .gitconfig
-            let mut include_cmd = std::process::Command::new("git");
-            include_cmd.current_dir(toplevel).args([
-                "config",
-                "--local",
-                "--get-all",
-                "include.path",
-            ]);
-            let include_out = crate::process::run_bounded(
-                include_cmd,
-                "git config include.path",
-                crate::process::LOCAL_TIMEOUT,
-            )
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-            .unwrap_or_default();
-            let has_include = include_out
-                .lines()
-                .any(|l| l.trim() == "../.gitconfig" || l.trim() == ".gitconfig");
-            if has_include {
-                CheckStatus::Pass
-            } else {
-                CheckStatus::Warning(
-                    "Repository .git/config does not include root .gitconfig (missing 'include.path = ../.gitconfig')".to_string(),
-                )
-            }
-        };
         reports.push(AuditReport {
             category: "Repository Baseline".to_string(),
             name: "Tracked .gitconfig Include".to_string(),
-            status: gitconfig_status,
+            status: include_check_status(&paths),
         });
 
         // 2. Check core.hooksPath configuration
@@ -416,6 +383,135 @@ fn path_from_git(bytes: &[u8]) -> Option<PathBuf> {
     std::str::from_utf8(bytes).ok().map(PathBuf::from)
 }
 
+const MISSING_ROOT_INCLUDE: &str = "Repository .git/config does not include root .gitconfig (missing 'include.path = ../.gitconfig')";
+
+/// Reads a config value, preserving the bytes Git emitted for a successful query.
+fn git_config_value(dir: &Path, args: &[&str], label: &str) -> Result<Option<Vec<u8>>, String> {
+    let mut cmd = std::process::Command::new("git");
+    cmd.current_dir(dir).args(args);
+    let out = crate::process::run_bounded(cmd, label, crate::process::LOCAL_TIMEOUT)?;
+    match out.status.code() {
+        Some(0) => Ok(Some(out.stdout)),
+        Some(1) if out.stdout.is_empty() && out.stderr.is_empty() => Ok(None),
+        code => Err(format!(
+            "{label} exited with {code:?}: {}",
+            crate::process::stderr_excerpt(&out)
+        )),
+    }
+}
+
+/// Parses NUL-delimited origin and value pairs, retaining the file-backed paths.
+fn parse_show_origin_z(out: &[u8]) -> Vec<(PathBuf, PathBuf)> {
+    let mut fields = out.split(|byte| *byte == 0);
+    std::iter::from_fn(|| Some((fields.next()?, fields.next()?)))
+        .filter_map(|(origin, value)| {
+            let origin = path_from_git(origin.strip_prefix(b"file:")?)?;
+            Some((origin, path_from_git(value)?))
+        })
+        .collect()
+}
+
+/// Resolves a relative include against the directory of its defining config file.
+fn resolve_include(toplevel: &Path, origin: &Path, value: &Path) -> PathBuf {
+    if value.is_absolute() {
+        return value.to_path_buf();
+    }
+    let origin = toplevel.join(origin);
+    origin.parent().unwrap_or(toplevel).join(value)
+}
+
+/// Reports whether any existing include targets an expected config file.
+fn include_status(targets: &[PathBuf], expected: &[PathBuf]) -> CheckStatus {
+    if targets.is_empty() {
+        return CheckStatus::Warning(MISSING_ROOT_INCLUDE.to_string());
+    }
+    let expected: Vec<_> = expected
+        .iter()
+        .filter_map(|path| std::fs::canonicalize(path).ok())
+        .filter(|path| path.is_file())
+        .collect();
+    let mut descriptions = Vec::new();
+    for target in targets {
+        match std::fs::canonicalize(target) {
+            Ok(path) if expected.contains(&path) => return CheckStatus::Pass,
+            Ok(path) => descriptions.push(path.display().to_string()),
+            Err(_) => descriptions.push(format!("{} (missing)", target.display())),
+        }
+    }
+    CheckStatus::Warning(format!(
+        "Repository .git/config does not include root .gitconfig: include.path resolves to {}",
+        descriptions.join(", ")
+    ))
+}
+
+fn include_targets(toplevel: &Path, scope: &str, label: &str) -> Result<Vec<PathBuf>, String> {
+    let out = git_config_value(
+        toplevel,
+        &[
+            "config",
+            scope,
+            "--show-origin",
+            "-z",
+            "--type=path",
+            "--get-all",
+            "include.path",
+        ],
+        label,
+    )?;
+    Ok(parse_show_origin_z(out.as_deref().unwrap_or(b""))
+        .into_iter()
+        .map(|(origin, value)| resolve_include(toplevel, &origin, &value))
+        .collect())
+}
+
+fn include_check_status(paths: &RepoPaths) -> CheckStatus {
+    let toplevel = &paths.toplevel;
+    let gitconfig = toplevel.join(".gitconfig");
+    if !gitconfig.is_file() {
+        return CheckStatus::Warning("Missing root .gitconfig template".to_string());
+    }
+    if std::fs::metadata(&gitconfig).map(|m| m.len()).unwrap_or(0) == 0 {
+        return CheckStatus::Warning("Root .gitconfig template is empty (0 bytes)".to_string());
+    }
+    let Ok(mut targets) = include_targets(toplevel, "--local", "git config --local include.path")
+    else {
+        return CheckStatus::Warning(MISSING_ROOT_INCLUDE.to_string());
+    };
+    let use_worktree_config = match git_config_value(
+        toplevel,
+        &[
+            "config",
+            "--local",
+            "--type=bool",
+            "--get",
+            "extensions.worktreeConfig",
+        ],
+        "git config extensions.worktreeConfig",
+    ) {
+        Ok(value) => value.is_some_and(|value| String::from_utf8_lossy(&value).trim() == "true"),
+        Err(error) => {
+            return CheckStatus::Fail(format!("Could not read extensions.worktreeConfig: {error}"));
+        }
+    };
+    if use_worktree_config {
+        match include_targets(toplevel, "--worktree", "git config --worktree include.path") {
+            Ok(worktree_targets) => targets.extend(worktree_targets),
+            Err(error) => {
+                return CheckStatus::Fail(format!("Could not read include.path: {error}"));
+            }
+        }
+    }
+
+    let mut expected = vec![gitconfig];
+    if paths.git_dir != paths.common_dir
+        && paths.common_dir.ends_with(".git")
+        && let Some(main_worktree) = paths.common_dir.parent()
+    {
+        expected.push(main_worktree.join(".gitconfig"));
+    }
+    include_status(&targets, &expected)
+}
+
 /// Warns when [`SYNC_STATE_PATH`] is tracked by git although the project's ignore
 /// rules ignore it: the committed copy makes init on another machine treat every
 /// uncommitted managed file as deleted locally. The warning names the remedy.
@@ -536,18 +632,6 @@ fn audit_signers_file(path: &Path) -> CheckStatus {
 mod tests {
     use super::*;
     use tempfile::tempdir;
-
-    fn parse_show_origin_z(_out: &[u8]) -> Vec<(PathBuf, PathBuf)> {
-        Vec::new()
-    }
-
-    fn resolve_include(_toplevel: &Path, _origin: &Path, value: &Path) -> PathBuf {
-        value.to_path_buf()
-    }
-
-    fn include_status(_targets: &[PathBuf], _expected: &[PathBuf]) -> CheckStatus {
-        CheckStatus::Warning("include target was not resolved".to_string())
-    }
 
     #[test]
     fn test_parse_show_origin_z() {

@@ -50,10 +50,9 @@ fn main() {
             let mut reports = host_reports
                 .iter()
                 .chain(repo_reports.iter().flat_map(|(_, reports)| reports));
-            let has_critical = reports.clone().any(audit::AuditReport::is_critical);
+            let code = doctor_exit_code(reports.clone());
 
             if doctor_args.format == "json" {
-                let has_failures = reports.any(audit::AuditReport::is_fail);
                 #[derive(serde::Serialize)]
                 struct JsonDoctorReport {
                     host: Vec<audit::AuditReport>,
@@ -66,16 +65,21 @@ fn main() {
                     repo: repo_reports.map(|(_, reports)| reports),
                 };
 
-                println!("{}", serde_json::to_string_pretty(&json_data).unwrap());
-                if has_critical {
-                    std::process::exit(2);
-                } else if has_failures {
-                    std::process::exit(1);
+                let json = match serde_json::to_string_pretty(&json_data) {
+                    Ok(json) => json,
+                    Err(error) => {
+                        eprintln!("  ✗ Doctor could not serialise its JSON report: {error}");
+                        std::process::exit(EXIT_HARD_FAILURE);
+                    }
+                };
+                println!("{json}");
+                if code != 0 {
+                    std::process::exit(code);
                 }
                 return;
             }
 
-            let code = doctor_exit_code(reports);
+            let has_critical = reports.any(audit::AuditReport::is_critical);
             println!("{}", "==> Running UDE Environment Doctor...".bold());
 
             // Run host audit

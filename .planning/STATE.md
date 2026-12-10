@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 03
 current_phase_name: Doctor & CLI Hardening
 status: executing
-stopped_at: Completed 03-08-PLAN.md
-last_updated: "2026-12-10T22:47:30.866Z"
+stopped_at: Completed 03-09-PLAN.md
+last_updated: "2026-12-10T23:02:40.073Z"
 last_activity: 2026-11-20
 last_activity_desc: Phase 03 planning complete
-state_head: e11b93e1dcd60a532c088a080c200ffd301b4f8e
+state_head: 97a948dde41a89215e1f1d764b13a59b3896a636
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 49
-  completed_plans: 46
+  completed_plans: 47
   percent: 50
 milestone: null
 ---
@@ -29,7 +29,7 @@ See: `.planning/PROJECT.md` (updated 2026-10-22)
 ## Current Position
 
 Phase: 03 (Doctor & CLI Hardening) — READY TO EXECUTE
-Plan: 8 of 10
+Plan: 9 of 10
 Status: Ready to execute
 Last activity: 2026-11-20 — Phase 03 planning complete
 
@@ -107,6 +107,7 @@ Progress: [█████░░░░░] 50%
 | Phase 03 P05 | 19 min | 2 tasks | 3 files |
 | Phase 03 P06 | 15 min | 3 tasks | 3 files |
 | Phase 03 P08 | 15 min | 2 tasks | 4 files |
+| Phase 03 P09 | 13 min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -229,6 +230,8 @@ Recent decisions affecting current work:
 - [Phase 03]: Bind TypeSafe approval to a SHA-256 digest, with operator force represented separately.
 - [Phase 03]: Parameterize both request texts and retain scanning of the original and evaluated bytes.
 - [Phase 03]: Use inert decision controls in place of request-time filesystem mutations.
+- [Phase 03]: Read Git’s NUL-delimited values so an embedded newline remains part of one include value.
+- [Phase 03]: Apply executable permissions only to a script init wrote.
 
 ### Pending Todos
 
@@ -273,6 +276,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T22:47:30.305Z
-Stopped at: Completed 03-08-PLAN.md
+Last session: 2026-12-10T23:02:39.563Z
+Stopped at: Completed 03-09-PLAN.md
 Resume file: None

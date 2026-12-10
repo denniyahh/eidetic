@@ -2189,6 +2189,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_doctor_format_parse_rows() {
+        for value in ["yaml", "JSON"] {
+            let error = cli::Cli::try_parse_from(["ude", "doctor", "--format", value])
+                .expect_err("unsupported format should be a usage error");
+            assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
+        }
+        for value in ["text", "json"] {
+            let args = cli::Cli::try_parse_from(["ude", "doctor", "--format", value]).unwrap();
+            let cli::Commands::Doctor(doctor) = args.command else {
+                panic!("expected doctor command");
+            };
+            assert_eq!(doctor.format, value);
+        }
+    }
+
+    #[test]
     fn test_typesafe_after_push_line_rows() {
         use AgentsOutcome::*;
         let rows = [

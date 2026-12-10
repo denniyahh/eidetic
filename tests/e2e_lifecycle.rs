@@ -538,6 +538,36 @@ fn test_doctor_json_exit_codes_match_text_mode() {
 
 #[cfg(unix)]
 #[test]
+fn test_doctor_format_accepts_only_text_and_json() {
+    let home = DoctorHome::new();
+    for value in ["yaml", "JSON"] {
+        let output = home.doctor(&["doctor", "--host", "--format", value]);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{value}: {}",
+            outputs(&output)
+        );
+        assert!(output.stdout.is_empty(), "{value}: {}", outputs(&output));
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains(&format!("invalid value '{value}'")),
+            "{error}"
+        );
+        assert!(error.contains("[possible values: text, json]"), "{error}");
+    }
+
+    let json = home.doctor(&["doctor", "--host", "--format", "json"]);
+    assert_eq!(json.status.code(), Some(0), "{}", outputs(&json));
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert!(report["host"].is_array());
+    let text = home.doctor(&["doctor", "--host", "--format", "text"]);
+    assert_eq!(text.status.code(), Some(0), "{}", outputs(&text));
+    assert!(String::from_utf8_lossy(&text.stdout).contains("All required baselines verified"));
+}
+
+#[cfg(unix)]
+#[test]
 fn test_doctor_repo_on_non_repository_exits_2() {
     let home = DoctorHome::new();
     let temp = tempdir().unwrap();

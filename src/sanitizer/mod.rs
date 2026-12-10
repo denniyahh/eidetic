@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 
 /// Result of a sanitization check
 #[derive(Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub enum SanitizationResult {
     Clean(String),
     SecretDetected { reason: String, pattern: String },
@@ -203,10 +204,9 @@ impl Sanitizer {
         Self
     }
 
-    /// Checks text for secrets and credentials; a thin wrapper over [`Self::scan_bytes`]
-    /// for callers that hold a `&str` (the pre-API AGENTS.md scan).
-    ///
-    /// It passes an empty path, so path-scoped rules never fire through it.
+    /// Test-only string wrapper over [`Self::scan_bytes`] using an empty path.
+    /// Production scans supply the publish-relative path.
+    #[cfg(test)]
     pub fn check_secrets(&self, content: &str) -> SanitizationResult {
         match self.scan_bytes(content.as_bytes(), Path::new("")) {
             None => SanitizationResult::Clean(content.to_string()),

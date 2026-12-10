@@ -1111,8 +1111,7 @@ fn main() {
                             "✓".green()
                         );
                         let candidate_rules = local_project.join(".agents/AGENTS.md");
-                        let upstream_rules =
-                            root_template_dir.join("projects/agents/agents.md.jinja");
+                        let upstream_rules = root_template_dir.join(TYPESAFE_AGENTS_TEMPLATE);
                         // Never send a symlink's target: push refuses the link below, but
                         // only after this check would have transmitted it.
                         let linked = sync::refuse_symlink_under(&local_project, &candidate_rules)
@@ -1134,61 +1133,14 @@ fn main() {
                             )
                             && local_txt != up_txt
                         {
-                            // Pre-scan secrets locally BEFORE sending candidate text to any external API
-                            let pre_sanitizer = sanitizer::Sanitizer::new();
-                            if let sanitizer::SanitizationResult::SecretDetected {
-                                reason, ..
-                            } = pre_sanitizer.check_secrets(&local_txt)
-                            {
-                                eprintln!(
-                                    "  {} Security Gate: Secret detected in {} before API transmission: {}",
-                                    "✗".red(),
-                                    candidate_rules.display(),
-                                    reason
-                                );
-                                std::process::exit(1);
-                            }
-
-                            match typesafe.evaluate_drift("AGENTS.md", &up_txt, &local_txt) {
-                                Ok(semantic::SemanticDriftVerdict::PolicyShift) => {
-                                    if !force {
-                                        eprintln!(
-                                            "  {} TypeSafe Verdict: [policy_shift] Staged rule modification alters or weakens core governance policies.",
-                                            "✗".red()
-                                        );
-                                        eprintln!(
-                                            "     Use --force to override if this policy change is intentional."
-                                        );
-                                        std::process::exit(1);
-                                    } else {
-                                        println!(
-                                            "  {} TypeSafe Warning: [policy_shift] Overriding policy change due to --force flag.",
-                                            "!".yellow()
-                                        );
-                                        allow_agent_rules = true;
-                                    }
-                                }
-                                Ok(semantic::SemanticDriftVerdict::ProjectException) => {
-                                    eprintln!(
-                                        "{}",
-                                        typesafe_not_authorised_line(
-                                            "verdict project_exception does not authorise agent rules",
-                                            force,
-                                        )
-                                    );
-                                }
-                                Ok(semantic::SemanticDriftVerdict::BenignRephrase) => {
-                                    println!(
-                                        "  {} TypeSafe Verdict: [benign_rephrase] Clear phrasing / stylistic refinement.",
-                                        "✓".green()
-                                    );
-                                    allow_agent_rules = true;
-                                }
-                                Ok(semantic::SemanticDriftVerdict::Uncertain(reason))
-                                | Err(reason) => {
-                                    eprintln!("{}", typesafe_not_authorised_line(&reason, force));
-                                }
-                            }
+                            allow_agent_rules = approve_typesafe_rules(
+                                &typesafe,
+                                &candidate_rules,
+                                &local_txt,
+                                &upstream_rules,
+                                &up_txt,
+                                force,
+                            );
                         }
                     }
 
@@ -1407,6 +1359,77 @@ fn main() {
                     }
                 }
             }
+        }
+    }
+}
+
+const TYPESAFE_AGENTS_TEMPLATE: &str = "projects/agents/agents.md.jinja";
+
+fn approve_typesafe_rules(
+    typesafe: &semantic::TypeSafeClient,
+    candidate_rules: &Path,
+    local_text: &str,
+    upstream_rules: &Path,
+    upstream_text: &str,
+    force: bool,
+) -> bool {
+    let sanitizer = sanitizer::Sanitizer::new();
+    let publish_path = Path::new(TYPESAFE_AGENTS_TEMPLATE);
+    if let Some(finding) = sanitizer.scan_bytes(local_text.as_bytes(), publish_path) {
+        eprintln!(
+            "  {} Security Gate: Secret detected in {} before API transmission: {}",
+            "✗".red(),
+            candidate_rules.display(),
+            finding.reason()
+        );
+        std::process::exit(EXIT_DRIFT);
+    }
+    if let Some(finding) = sanitizer.scan_bytes(upstream_text.as_bytes(), publish_path) {
+        let reason = format!(
+            "the upstream template {} holds a secret ({}); nothing was sent",
+            upstream_rules.display(),
+            finding.reason()
+        );
+        eprintln!("{}", typesafe_not_authorised_line(&reason, force));
+        return force;
+    }
+
+    match typesafe.evaluate_drift("AGENTS.md", upstream_text, local_text) {
+        Ok(semantic::SemanticDriftVerdict::PolicyShift) if !force => {
+            eprintln!(
+                "  {} TypeSafe Verdict: [policy_shift] Staged rule modification alters or weakens core governance policies.",
+                "✗".red()
+            );
+            eprintln!("     Use --force to override if this policy change is intentional.");
+            std::process::exit(1);
+        }
+        Ok(semantic::SemanticDriftVerdict::PolicyShift) => {
+            println!(
+                "  {} TypeSafe Warning: [policy_shift] Overriding policy change due to --force flag.",
+                "!".yellow()
+            );
+            true
+        }
+        Ok(semantic::SemanticDriftVerdict::ProjectException) => {
+            eprintln!(
+                "{}",
+                typesafe_not_authorised_line(
+                    "verdict project_exception does not authorise agent rules",
+                    force
+                )
+            );
+            force
+        }
+        Ok(semantic::SemanticDriftVerdict::BenignRephrase) => {
+            println!(
+                "  {} TypeSafe Verdict: [benign_rephrase] Clear phrasing / stylistic refinement.",
+                "✓".green()
+            );
+            true
+        }
+        Ok(semantic::SemanticDriftVerdict::Uncertain(reason)) | Err(reason) => {
+            eprintln!("{}", typesafe_not_authorised_line(&reason, force));
+            force
         }
     }
 }

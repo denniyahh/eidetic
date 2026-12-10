@@ -663,6 +663,15 @@ fn test_exit_contract_table() {
             },
         },
         ExitCase {
+            command: "sync resolve",
+            label: "no open conflict",
+            code: 2,
+            diagnostic: ExitDiagnostic::Stderr(&["No open conflict"]),
+            run: || {
+                with_exit_project(|project, ude| ude(project, &["sync", "resolve", ".gitignore"]))
+            },
+        },
+        ExitCase {
             command: "init",
             label: "new project",
             code: 0,

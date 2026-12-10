@@ -421,8 +421,8 @@ impl DoctorHome {
 const DOCTOR_OPTIONAL_TOOLS: [&str; 5] = ["cargo", "zig", "gitleaks", "mise", "podman"];
 
 enum ExitDiagnostic {
-    Clean,
-    Stderr(&'static str),
+    Clean(Option<&'static str>),
+    Stderr(&'static [&'static str]),
 }
 
 struct ExitCase {
@@ -433,47 +433,305 @@ struct ExitCase {
     run: fn() -> Output,
 }
 
-#[cfg(unix)]
+fn with_exit_project(
+    run: impl FnOnce(&Path, &dyn Fn(&Path, &[&str]) -> Output) -> Output,
+) -> Output {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    reinit_rust(&ude, &project);
+    run(&project, &ude)
+}
+
+fn run_exit_init(project: &Path, ude: &dyn Fn(&Path, &[&str]) -> Output) -> Output {
+    ude(
+        project,
+        &[
+            "init",
+            "--path",
+            project.to_str().unwrap(),
+            "--type",
+            "rust",
+        ],
+    )
+}
+
+fn introduce_exit_table_conflict(project: &Path) {
+    append_to(&project.join(".gitignore"), "\nlocal_exit_table/\n");
+    append_to(
+        &project.join(GITIGNORE_TEMPLATE),
+        "\nupstream_exit_table/\n",
+    );
+}
+
 #[test]
 fn test_exit_contract_table() {
     use std::collections::{BTreeMap, BTreeSet};
 
-    const REACHABLE: &[(&str, &[i32])] = &[("doctor", &[0, 1, 2])];
+    const REACHABLE: &[(&str, &[i32])] = &[
+        #[cfg(unix)]
+        ("doctor", &[0, 1, 2]),
+        #[cfg(not(unix))]
+        ("doctor", &[2]),
+        ("sync status", &[0, 1, 2]),
+        ("sync pull", &[0, 1, 2]),
+        ("sync push", &[0, 1, 2]),
+        ("sync resolve", &[0, 2]),
+        ("init", &[0, 2]),
+        ("cli", &[0, 2]),
+    ];
+    const CORRUPT_STATE: &[&str] = &["state.json", "corrupt"];
 
     let rows = [
+        #[cfg(unix)]
         ExitCase {
             command: "doctor",
             label: "healthy host",
             code: 0,
-            diagnostic: ExitDiagnostic::Clean,
+            diagnostic: ExitDiagnostic::Clean(Some("All required baselines verified")),
             run: || DoctorHome::new().doctor(&["doctor", "--host"]),
         },
+        #[cfg(unix)]
         ExitCase {
             command: "doctor",
             label: "missing canonical agents file",
             code: 1,
-            diagnostic: ExitDiagnostic::Stderr("Doctor found warnings that need attention."),
+            diagnostic: ExitDiagnostic::Stderr(&["Doctor found warnings that need attention."]),
             run: || {
                 let home = DoctorHome::new();
                 fs::remove_file(home.config.join("agents/AGENTS.md")).unwrap();
                 home.doctor(&["doctor", "--host"])
             },
         },
+        #[cfg(unix)]
         ExitCase {
             command: "doctor",
             label: "missing trusted signers",
             code: 2,
-            diagnostic: ExitDiagnostic::Stderr(
+            diagnostic: ExitDiagnostic::Stderr(&[
                 "Doctor detected critical security invariant failure(s).",
-            ),
+            ]),
             run: || {
                 let home = DoctorHome::new();
                 fs::remove_file(home.config.join("git/allowed_signers")).unwrap();
                 home.doctor(&["doctor", "--host"])
             },
         },
+        ExitCase {
+            command: "doctor",
+            label: "unsupported output format",
+            code: 2,
+            diagnostic: ExitDiagnostic::Stderr(&["invalid value 'yaml'"]),
+            run: || {
+                ude_command(env!("CARGO_BIN_EXE_ude"))
+                    .args(["doctor", "--format", "yaml"])
+                    .output()
+                    .unwrap()
+            },
+        },
+        ExitCase {
+            command: "sync status",
+            label: "clean project",
+            code: 0,
+            diagnostic: ExitDiagnostic::Clean(Some("mise.toml: In Sync")),
+            run: || with_exit_project(|project, ude| ude(project, &["sync", "status"])),
+        },
+        ExitCase {
+            command: "sync status",
+            label: "managed file edited locally",
+            code: 1,
+            diagnostic: ExitDiagnostic::Stderr(&["managed file(s) need attention"]),
+            run: || {
+                with_exit_project(|project, ude| {
+                    append_to(&project.join("mise.toml"), "\n# Exit table local edit\n");
+                    ude(project, &["sync", "status"])
+                })
+            },
+        },
+        ExitCase {
+            command: "sync status",
+            label: "corrupt state",
+            code: 2,
+            diagnostic: ExitDiagnostic::Stderr(CORRUPT_STATE),
+            run: || {
+                with_exit_project(|project, ude| {
+                    fs::write(project.join(".ude/state.json"), b"{not json").unwrap();
+                    ude(project, &["sync", "status"])
+                })
+            },
+        },
+        ExitCase {
+            command: "sync pull",
+            label: "nothing to pull",
+            code: 0,
+            diagnostic: ExitDiagnostic::Clean(Some("No pending upstream updates")),
+            run: || with_exit_project(|project, ude| ude(project, &["sync", "pull"])),
+        },
+        ExitCase {
+            command: "sync pull",
+            label: "conflicting changes",
+            code: 1,
+            diagnostic: ExitDiagnostic::Stderr(&["conflicting local and upstream changes"]),
+            run: || {
+                with_exit_project(|project, ude| {
+                    introduce_exit_table_conflict(project);
+                    ude(project, &["sync", "pull"])
+                })
+            },
+        },
+        ExitCase {
+            command: "sync pull",
+            label: "corrupt state",
+            code: 2,
+            diagnostic: ExitDiagnostic::Stderr(CORRUPT_STATE),
+            run: || {
+                with_exit_project(|project, ude| {
+                    fs::write(project.join(".ude/state.json"), b"{not json").unwrap();
+                    ude(project, &["sync", "pull"])
+                })
+            },
+        },
+        ExitCase {
+            command: "sync push",
+            label: "publish a managed edit",
+            code: 0,
+            diagnostic: ExitDiagnostic::Clean(None),
+            run: || {
+                with_exit_project(|project, ude| {
+                    append_to(&project.join(".gitconfig"), "\n# Exit table local edit\n");
+                    ude(project, &["sync", "push"])
+                })
+            },
+        },
+        ExitCase {
+            command: "sync push",
+            label: "synthetic secret rejected",
+            code: 1,
+            diagnostic: ExitDiagnostic::Stderr(&["Push rejected on"]),
+            run: || {
+                with_exit_project(|project, ude| {
+                    append_to(
+                        &project.join(".gitconfig"),
+                        &format!("\n# {}\n", cli_token()),
+                    );
+                    ude(project, &["sync", "push"])
+                })
+            },
+        },
+        #[cfg(unix)]
+        ExitCase {
+            command: "sync push",
+            label: "managed path is a symlink",
+            code: 2,
+            diagnostic: ExitDiagnostic::Stderr(&["could not compare the project with upstream"]),
+            run: || {
+                with_exit_project(|project, ude| {
+                    let local = project.join(".gitconfig");
+                    let target = project.join("exit-table-fixture.txt");
+                    fs::write(&target, "fixture\n").unwrap();
+                    fs::remove_file(&local).unwrap();
+                    std::os::unix::fs::symlink(&target, &local).unwrap();
+                    ude(project, &["sync", "push"])
+                })
+            },
+        },
+        #[cfg(not(unix))]
+        ExitCase {
+            command: "sync push",
+            label: "corrupt state",
+            code: 2,
+            diagnostic: ExitDiagnostic::Stderr(CORRUPT_STATE),
+            run: || {
+                with_exit_project(|project, ude| {
+                    fs::write(project.join(".ude/state.json"), b"{not json").unwrap();
+                    ude(project, &["sync", "push"])
+                })
+            },
+        },
+        ExitCase {
+            command: "sync resolve",
+            label: "resolve an open conflict",
+            code: 0,
+            diagnostic: ExitDiagnostic::Clean(Some("Resolved .gitignore")),
+            run: || {
+                with_exit_project(|project, ude| {
+                    introduce_exit_table_conflict(project);
+                    let pull = ude(project, &["sync", "pull"]);
+                    assert_eq!(pull.status.code(), Some(1), "{}", outputs(&pull));
+                    ude(project, &["sync", "resolve", ".gitignore"])
+                })
+            },
+        },
+        ExitCase {
+            command: "init",
+            label: "new project",
+            code: 0,
+            diagnostic: ExitDiagnostic::Clean(None),
+            run: || {
+                let temp = tempdir().unwrap();
+                let ude = sync_cli(temp.path());
+                let project = project_with_local_templates(temp.path(), "project");
+                run_exit_init(&project, &ude)
+            },
+        },
+        ExitCase {
+            command: "init",
+            label: "target is a file",
+            code: 2,
+            diagnostic: ExitDiagnostic::Stderr(&["is an existing regular file"]),
+            run: || {
+                let temp = tempdir().unwrap();
+                let ude = sync_cli(temp.path());
+                let file = temp.path().join("fixture.txt");
+                fs::write(&file, []).unwrap();
+                ude(
+                    temp.path(),
+                    &["init", "--path", file.to_str().unwrap(), "--type", "rust"],
+                )
+            },
+        },
+        #[cfg(unix)]
+        ExitCase {
+            command: "init",
+            label: "held repository configuration lock",
+            code: 2,
+            diagnostic: ExitDiagnostic::Stderr(&["git config", "could not lock config file"]),
+            run: || {
+                let temp = tempdir().unwrap();
+                let ude = sync_cli_with_env(temp.path(), vec![("LC_ALL".into(), "C".into())]);
+                let project = project_with_local_templates(temp.path(), "project");
+                GitFixture::new().run(&project, &["init", "-q"]);
+                fs::write(project.join(".git/config.lock"), []).unwrap();
+                run_exit_init(&project, &ude)
+            },
+        },
+        ExitCase {
+            command: "cli",
+            label: "help flag",
+            code: 0,
+            diagnostic: ExitDiagnostic::Clean(Some("Usage:")),
+            run: || {
+                ude_command(env!("CARGO_BIN_EXE_ude"))
+                    .arg("--help")
+                    .output()
+                    .unwrap()
+            },
+        },
+        ExitCase {
+            command: "cli",
+            label: "unknown flag",
+            code: 2,
+            diagnostic: ExitDiagnostic::Stderr(&["unexpected argument"]),
+            run: || {
+                ude_command(env!("CARGO_BIN_EXE_ude"))
+                    .arg("--bogus-flag")
+                    .output()
+                    .unwrap()
+            },
+        },
     ];
 
+    let row_count = rows.len();
     let mut actual = BTreeMap::new();
     for row in rows {
         let out = (row.run)();
@@ -487,8 +745,8 @@ fn test_exit_contract_table() {
             outputs(&out)
         );
         match row.diagnostic {
-            ExitDiagnostic::Clean => {
-                for failure in ["Exit code 1.", "Exit code 2.", "✗"] {
+            ExitDiagnostic::Clean(stdout) => {
+                for failure in ["Exit code 1.", "Exit code 2.", "✗", "need attention"] {
                     assert!(
                         !stderr.contains(failure),
                         "{} ({}) unexpectedly printed {failure:?}\n{}",
@@ -497,14 +755,27 @@ fn test_exit_contract_table() {
                         outputs(&out)
                     );
                 }
+                if let Some(expected) = stdout {
+                    assert!(
+                        String::from_utf8_lossy(&out.stdout).contains(expected),
+                        "{} ({}) did not print {expected:?}\n{}",
+                        row.command,
+                        row.label,
+                        outputs(&out)
+                    );
+                }
             }
-            ExitDiagnostic::Stderr(expected) => assert!(
-                stderr.contains(expected),
-                "{} ({}) did not print {expected:?}\n{}",
-                row.command,
-                row.label,
-                outputs(&out)
-            ),
+            ExitDiagnostic::Stderr(expected) => {
+                for message in expected {
+                    assert!(
+                        stderr.contains(message),
+                        "{} ({}) did not print {message:?}\n{}",
+                        row.command,
+                        row.label,
+                        outputs(&out)
+                    );
+                }
+            }
         }
         actual
             .entry(row.command)
@@ -519,6 +790,74 @@ fn test_exit_contract_table() {
         actual, expected,
         "exit contract table lacks reachable outcomes"
     );
+    assert_eq!(row_count, if cfg!(unix) { 20 } else { 16 });
+}
+
+#[cfg(unix)]
+#[test]
+fn test_readme_status_example() {
+    let (_, marked) = include_str!("../README.md")
+        .split_once("<!-- ude-sync-status-example -->")
+        .expect("marked status example");
+    let script = marked
+        .trim_start()
+        .strip_prefix("```sh\n")
+        .and_then(|block| block.split_once("\n```"))
+        .expect("shell status example")
+        .0;
+    let bin_dir = Path::new(env!("CARGO_BIN_EXE_ude")).parent().unwrap();
+    let inherited_path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(
+        std::iter::once(bin_dir.to_path_buf()).chain(std::env::split_paths(&inherited_path)),
+    )
+    .unwrap();
+
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    reinit_rust(&ude, &project);
+    let home = temp.path().join("fake_home");
+    let config = home.join(".config");
+    let run = || {
+        let mut shell = Command::new("sh");
+        for name in FIXTURE_GIT_LOCAL_ENV_VARS {
+            shell.env_remove(name);
+        }
+        shell
+            .args(["-c", script])
+            .current_dir(&project)
+            .stdin(Stdio::null())
+            .env("PATH", &path)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &config)
+            .env("XDG_CACHE_HOME", temp.path().join("cache"))
+            .env("GIT_CONFIG_GLOBAL", config.join("git/config"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CEILING_DIRECTORIES", std::env::temp_dir())
+            .env_remove("TYPESAFE_API_KEY")
+            .output()
+            .expect("run README status example")
+    };
+
+    let clean = run();
+    assert_eq!(clean.status.code(), Some(0), "{}", outputs(&clean));
+    assert!(String::from_utf8_lossy(&clean.stdout).contains("Sync status is clean."));
+
+    append_to(&project.join("mise.toml"), "\n# README example edit\n");
+    let drift = run();
+    assert_eq!(drift.status.code(), Some(0), "{}", outputs(&drift));
+    assert!(String::from_utf8_lossy(&drift.stdout).contains("Sync drift needs attention."));
+
+    fs::write(project.join(".ude/state.json"), b"{not json").unwrap();
+    let failed = run();
+    assert_eq!(failed.status.code(), Some(2), "{}", outputs(&failed));
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        stderr.contains("Sync status failed."),
+        "{}",
+        outputs(&failed)
+    );
+    assert!(stderr.contains("state.json"), "{}", outputs(&failed));
 }
 
 #[cfg(unix)]
@@ -3025,11 +3364,9 @@ fn holds_object(git: &GitFixture, repo: &Path, oid: &str) -> bool {
 
 /// The body of the GitHub PAT shape the CLI push tests use, joined to its prefix at
 /// runtime so no token literal is committed.
-#[cfg(unix)]
 const CLI_TOKEN_BODY: &str = "111122223333444455556666777788889999";
 
 /// A GitHub PAT shape, built at runtime.
-#[cfg(unix)]
 fn cli_token() -> String {
     let prefix = "ghp_";
     format!("{prefix}{CLI_TOKEN_BODY}")

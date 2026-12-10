@@ -213,30 +213,10 @@ impl Auditor {
         });
 
         // 2. Check core.hooksPath configuration
-        let mut hooks_path_cmd = std::process::Command::new("git");
-        hooks_path_cmd
-            .current_dir(toplevel)
-            .args(["config", "--get", "core.hooksPath"]);
-        let hooks_path_out = crate::process::run_bounded(
-            hooks_path_cmd,
-            "git config core.hooksPath",
-            crate::process::LOCAL_TIMEOUT,
-        )
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
         reports.push(AuditReport {
             category: "Git Hooks".to_string(),
             name: "Repository core.hooksPath".to_string(),
-            status: if hooks_path_out == "scripts/hooks" {
-                CheckStatus::Pass
-            } else if hooks_path_out.is_empty() {
-                CheckStatus::Warning("Repository core.hooksPath is unset (should be 'scripts/hooks')".to_string())
-            } else {
-                CheckStatus::Warning(format!(
-                    "Repository core.hooksPath is set to '{hooks_path_out}', expected 'scripts/hooks'"
-                ))
-            },
+            status: hooks_path_status(toplevel),
         });
 
         // 3. Check hooks suite & index execution modes
@@ -512,6 +492,29 @@ fn include_check_status(paths: &RepoPaths) -> CheckStatus {
     include_status(&targets, &expected)
 }
 
+fn hooks_path_status(dir: &Path) -> CheckStatus {
+    let mut cmd = std::process::Command::new("git");
+    cmd.current_dir(dir)
+        .args(["config", "--get", "core.hooksPath"]);
+    let value = crate::process::run_bounded(
+        cmd,
+        "git config core.hooksPath",
+        crate::process::LOCAL_TIMEOUT,
+    )
+    .ok()
+    .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    .unwrap_or_default();
+    match value.as_str() {
+        "scripts/hooks" => CheckStatus::Pass,
+        "" => CheckStatus::Warning(
+            "Repository core.hooksPath is unset (should be 'scripts/hooks')".to_string(),
+        ),
+        _ => CheckStatus::Warning(format!(
+            "Repository core.hooksPath is set to '{value}', expected 'scripts/hooks'"
+        )),
+    }
+}
+
 /// Warns when [`SYNC_STATE_PATH`] is tracked by git although the project's ignore
 /// rules ignore it: the committed copy makes init on another machine treat every
 /// uncommitted managed file as deleted locally. The warning names the remedy.
@@ -632,6 +635,98 @@ fn audit_signers_file(path: &Path) -> CheckStatus {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn test_git_config_value_maps_exit_codes() {
+        let repo = git_test_repo();
+        let local = &["config", "--local", "--get", "fixture.value"];
+        assert_eq!(
+            git_config_value(repo.path(), local, "fixture config"),
+            Ok(None)
+        );
+        let set = fixture_git(
+            repo.path(),
+            &["config", "--local", "fixture.value", "value"],
+        );
+        assert!(set.status.success());
+        assert_eq!(
+            git_config_value(repo.path(), local, "fixture config"),
+            Ok(Some(b"value\n".to_vec()))
+        );
+        let invalid = gitfile_dir();
+        let error = git_config_value(invalid.path(), local, "fixture config").unwrap_err();
+        assert!(
+            error.contains("fixture config") && error.contains("128"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn test_include_check_fails_when_config_cannot_be_read() {
+        let invalid = gitfile_dir();
+        std::fs::write(
+            invalid.path().join(".gitconfig"),
+            "[fixture]\n\tactive = true\n",
+        )
+        .unwrap();
+        let paths = RepoPaths {
+            toplevel: invalid.path().to_path_buf(),
+            git_dir: invalid.path().join(".git"),
+            common_dir: invalid.path().join(".git"),
+        };
+        let status = include_check_status(&paths);
+        let CheckStatus::Fail(message) = status else {
+            panic!("config read failure should be Fail, got {status:?}");
+        };
+        assert!(message.contains("Could not read include.path"), "{message}");
+        assert!(message.contains("128"), "{message}");
+
+        let repo = git_test_repo();
+        std::fs::write(
+            repo.path().join(".gitconfig"),
+            "[fixture]\n\tactive = true\n",
+        )
+        .unwrap();
+        let set = fixture_git(
+            repo.path(),
+            &["config", "--local", "include.path", "../.gitconfig"],
+        );
+        assert!(set.status.success());
+        let paths = RepoPaths::detect(repo.path()).unwrap();
+        assert_eq!(include_check_status(&paths), CheckStatus::Pass);
+    }
+
+    #[test]
+    fn test_hooks_path_check_fails_when_config_cannot_be_read() {
+        let repo = git_test_repo();
+        let status = hooks_path_status(&repo.path().join("missing"));
+        let CheckStatus::Fail(message) = status else {
+            panic!("hooksPath read failure should be Fail, got {status:?}");
+        };
+        assert!(
+            message.contains("Could not read core.hooksPath"),
+            "{message}"
+        );
+        let set = fixture_git(
+            repo.path(),
+            &["config", "--local", "core.hooksPath", "scripts/hooks"],
+        );
+        assert!(set.status.success());
+        assert_eq!(hooks_path_status(repo.path()), CheckStatus::Pass);
+    }
+
+    #[test]
+    fn test_sync_state_check_fails_when_git_fails() {
+        let invalid = gitfile_dir();
+        let status = sync_state_tracking_status(invalid.path());
+        let CheckStatus::Fail(message) = status else {
+            panic!("sync state read failure should be Fail, got {status:?}");
+        };
+        assert!(message.contains("Could not check whether .ude/state.json is tracked and ignored"));
+        assert!(message.contains("128"), "{message}");
+        let repo = git_test_repo();
+        assert_eq!(sync_state_tracking_status(repo.path()), CheckStatus::Pass);
+    }
 
     #[test]
     fn test_parse_show_origin_z() {

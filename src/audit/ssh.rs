@@ -1,5 +1,6 @@
 //! Validate SSH signer lines without retaining key material in diagnostics.
 
+use base64ct::{Base64, Encoding};
 use std::fmt;
 
 /// A malformed signer line's error kind.
@@ -57,8 +58,42 @@ pub struct SignersAudit {
 }
 
 /// Validate a single non-comment signer line.
-pub fn parse_signer_line(_line: &str) -> Result<(), SignerLineError> {
+pub fn parse_signer_line(line: &str) -> Result<(), SignerLineError> {
+    let mut fields = line.split_ascii_whitespace();
+    let principal = fields.next().ok_or(SignerLineError::NoPrincipal)?;
+    if principal == "ssh-ed25519" {
+        return Err(SignerLineError::NoPrincipal);
+    }
+    let declared = fields.next().ok_or(SignerLineError::NoPrincipal)?;
+    let body = fields.next().ok_or(SignerLineError::NoPrincipal)?;
+    if declared != "ssh-ed25519" {
+        return Err(SignerLineError::UnknownKeyType);
+    }
+    let decoded = Base64::decode_vec(body).map_err(|_| SignerLineError::BadBase64)?;
+    let mut wire = decoded.as_slice();
+    if read_string(&mut wire)? != declared.as_bytes() {
+        return Err(SignerLineError::TypeMismatch);
+    }
+    if read_string(&mut wire)?.len() != 32 {
+        return Err(SignerLineError::BadKeyLength);
+    }
+    if !wire.is_empty() {
+        return Err(SignerLineError::TrailingBytes);
+    }
     Ok(())
+}
+
+fn read_string<'a>(wire: &mut &'a [u8]) -> Result<&'a [u8], SignerLineError> {
+    let (length, remainder) = wire
+        .split_first_chunk::<4>()
+        .ok_or(SignerLineError::Truncated)?;
+    let length =
+        usize::try_from(u32::from_be_bytes(*length)).map_err(|_| SignerLineError::Truncated)?;
+    let (field, remainder) = remainder
+        .split_at_checked(length)
+        .ok_or(SignerLineError::Truncated)?;
+    *wire = remainder;
+    Ok(field)
 }
 
 /// Validate all non-comment entries, preserving their original line numbers.

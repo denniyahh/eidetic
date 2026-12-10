@@ -96,34 +96,20 @@ impl Auditor {
         }
 
         // 2. SSH allowed_signers
-        let allowed_signers = self.xdg_config.join("git/allowed_signers");
-        let signers_status = if !allowed_signers.exists() {
-            CheckStatus::Critical(format!("Missing {}", allowed_signers.display()))
-        } else {
-            match std::fs::read_to_string(&allowed_signers) {
-                Ok(content) => {
-                    let has_valid_key = content.lines().any(|line| {
-                        let trimmed = line.trim();
-                        !trimmed.starts_with('#')
-                            && !trimmed.is_empty()
-                            && (trimmed.contains("ssh-ed25519")
-                                || trimmed.contains("ssh-rsa")
-                                || trimmed.contains("ecdsa-sha2-"))
-                    });
-                    if has_valid_key {
-                        CheckStatus::Pass
-                    } else {
-                        CheckStatus::Critical(format!(
-                            "Allowed signers file '{}' contains no authorized key fingerprints",
-                            allowed_signers.display()
-                        ))
-                    }
-                }
-                Err(e) => CheckStatus::Critical(format!(
-                    "Failed to read {}: {e}",
-                    allowed_signers.display()
-                )),
+        let selection = configured_signers_file().map(|configured| match configured {
+            Some(path) => (path, "Git-configured"),
+            None => (self.xdg_config.join("git/allowed_signers"), "XDG baseline"),
+        });
+        let signers_status = match selection {
+            Ok((path, source)) => {
+                reports.push(AuditReport {
+                    category: "Git & SSH Security".to_string(),
+                    name: format!("Allowed SSH Signers path ({source}): {}", path.display()),
+                    status: CheckStatus::Pass,
+                });
+                audit_signers_file(&path)
             }
+            Err(error) => CheckStatus::Critical(error),
         };
         reports.push(AuditReport {
             category: "Git & SSH Security".to_string(),
@@ -394,6 +380,80 @@ fn git_exit_flag(repo_path: &Path, args: &[&str], label: &str) -> Result<bool, S
     }
 }
 
+fn configured_signers_file() -> Result<Option<PathBuf>, String> {
+    const KEY: &str = "gpg.ssh.allowedSignersFile";
+    let mut cmd = std::process::Command::new("git");
+    cmd.args([
+        "config",
+        "--global",
+        "--includes",
+        "--null",
+        "--type=path",
+        "--get",
+        KEY,
+    ]);
+    let result = crate::process::run_bounded(
+        cmd,
+        "git config gpg.ssh.allowedSignersFile",
+        crate::process::LOCAL_TIMEOUT,
+    )?;
+    if result.status.code() == Some(1) && result.stdout.is_empty() && result.stderr.is_empty() {
+        return Ok(None);
+    }
+    if !result.status.success() {
+        return Err(format!(
+            "Failed to read Git config {KEY} ({})",
+            result.status
+        ));
+    }
+    let path = result
+        .stdout
+        .strip_suffix(&[0])
+        .filter(|path| !path.is_empty() && !path.contains(&0))
+        .ok_or_else(|| format!("Git config {KEY} did not return a valid path"))?;
+    #[cfg(unix)]
+    let path = {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::OsStr::from_bytes(path)
+    };
+    #[cfg(not(unix))]
+    let path = std::str::from_utf8(path)
+        .map_err(|_| format!("Git config {KEY} did not return a UTF-8 path"))?;
+    Ok(Some(PathBuf::from(path)))
+}
+
+fn audit_signers_file(path: &Path) -> CheckStatus {
+    let content = match std::fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return CheckStatus::Critical(format!("Missing {}", path.display()));
+        }
+        Err(error) => {
+            return CheckStatus::Critical(format!("Failed to read {}: {error}", path.display()));
+        }
+    };
+    let audit = ssh::audit_allowed_signers(&content);
+    if !audit.issues.is_empty() {
+        let issues = audit
+            .issues
+            .iter()
+            .map(|issue| format!("line {}: {}", issue.line, issue.error))
+            .collect::<Vec<_>>()
+            .join("; ");
+        CheckStatus::Critical(format!(
+            "Allowed signers file '{}' has malformed key lines: {issues}",
+            path.display()
+        ))
+    } else if audit.valid_keys == 0 {
+        CheckStatus::Critical(format!(
+            "Allowed signers file '{}' contains no authorized key fingerprints",
+            path.display()
+        ))
+    } else {
+        CheckStatus::Pass
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,20 +474,16 @@ mod tests {
     #[test]
     fn test_audit_host_missing_allowed_signers_is_critical() {
         let temp = tempdir().unwrap();
-        let auditor = Auditor {
-            user_home: temp.path().to_path_buf(),
-            xdg_config: temp.path().join(".config"),
-        };
-        let reports = auditor.audit_host();
-        let signers_report = reports
-            .iter()
-            .find(|r| r.name == "Allowed SSH Signers file")
-            .expect("must check allowed signers");
-
-        assert!(
-            signers_report.is_critical(),
-            "Missing allowed_signers must be classified as Critical (exit code 2)"
+        let path = temp.path().join("allowed_signers");
+        assert_eq!(
+            audit_signers_file(&path),
+            CheckStatus::Critical(format!("Missing {}", path.display()))
         );
+        std::fs::create_dir(&path).unwrap();
+        let CheckStatus::Critical(message) = audit_signers_file(&path) else {
+            panic!("an unreadable signer path must be Critical");
+        };
+        assert!(message.contains("Failed to read"));
     }
 
     #[test]
@@ -435,25 +491,12 @@ mod tests {
         use base64ct::{Base64, Encoding};
 
         let temp = tempdir().unwrap();
-        let auditor = Auditor {
-            user_home: temp.path().to_path_buf(),
-            xdg_config: temp.path().join(".config"),
-        };
-        let path = auditor.xdg_config.join("git/allowed_signers");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let path = temp.path().join("allowed_signers");
         let mut blob = b"\0\0\0\x0bssh-ed25519\0\0\0\x20".to_vec();
         blob.extend_from_slice(&[7; 32]);
         let body = Base64::encode_string(&blob[..blob.len() - 4]);
-        let status = || {
-            auditor
-                .audit_host()
-                .into_iter()
-                .find(|report| report.name == "Allowed SSH Signers file")
-                .unwrap()
-                .status
-        };
         std::fs::write(&path, format!("a@x ssh-ed25519 {body}")).unwrap();
-        let CheckStatus::Critical(message) = status() else {
+        let CheckStatus::Critical(message) = audit_signers_file(&path) else {
             panic!("a truncated signer must be Critical");
         };
         assert!(message.contains(path.to_str().unwrap()));
@@ -465,6 +508,6 @@ mod tests {
             format!("a@x ssh-ed25519 {}", Base64::encode_string(&blob)),
         )
         .unwrap();
-        assert_eq!(status(), CheckStatus::Pass);
+        assert_eq!(audit_signers_file(&path), CheckStatus::Pass);
     }
 }

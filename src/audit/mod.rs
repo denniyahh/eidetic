@@ -189,20 +189,24 @@ impl Auditor {
     pub fn audit_repo(&self, repo_path: &Path) -> Vec<AuditReport> {
         let mut reports = Vec::new();
 
-        if !repo_path.join(".git").exists() {
-            reports.push(AuditReport {
-                category: "Repository Baseline".to_string(),
-                name: "Git Repository".to_string(),
-                status: CheckStatus::Fail(format!(
-                    "{} is not a git repository",
-                    repo_path.display()
-                )),
-            });
-            return reports;
-        }
+        let paths = match RepoPaths::detect(repo_path) {
+            Ok(paths) => paths,
+            Err(error) => {
+                reports.push(AuditReport {
+                    category: "Repository Baseline".to_string(),
+                    name: "Git Repository".to_string(),
+                    status: CheckStatus::Fail(format!(
+                        "{} is not a git repository ({error})",
+                        repo_path.display()
+                    )),
+                });
+                return reports;
+            }
+        };
+        let toplevel = &paths.toplevel;
 
         // 1. Check tracked .gitconfig include
-        let gitconfig = repo_path.join(".gitconfig");
+        let gitconfig = toplevel.join(".gitconfig");
         let gitconfig_status = if !gitconfig.exists() {
             CheckStatus::Warning("Missing root .gitconfig template".to_string())
         } else if std::fs::metadata(&gitconfig).map(|m| m.len()).unwrap_or(0) == 0 {
@@ -210,7 +214,7 @@ impl Auditor {
         } else {
             // Verify repository-local .git/config includes the root .gitconfig
             let mut include_cmd = std::process::Command::new("git");
-            include_cmd.current_dir(repo_path).args([
+            include_cmd.current_dir(toplevel).args([
                 "config",
                 "--local",
                 "--get-all",
@@ -244,7 +248,7 @@ impl Auditor {
         // 2. Check core.hooksPath configuration
         let mut hooks_path_cmd = std::process::Command::new("git");
         hooks_path_cmd
-            .current_dir(repo_path)
+            .current_dir(toplevel)
             .args(["config", "--get", "core.hooksPath"]);
         let hooks_path_out = crate::process::run_bounded(
             hooks_path_cmd,
@@ -269,7 +273,7 @@ impl Auditor {
         });
 
         // 3. Check hooks suite & index execution modes
-        let hooks_dir = repo_path.join("scripts/hooks");
+        let hooks_dir = toplevel.join("scripts/hooks");
         for hook in &["commit-msg", "pre-commit", "pre-push"] {
             let hook_file = hooks_dir.join(hook);
             let status = if !hook_file.exists() {
@@ -279,7 +283,7 @@ impl Auditor {
             } else {
                 // Verify tracked executable mode 100755 in git index
                 let mut ls_stage_cmd = std::process::Command::new("git");
-                ls_stage_cmd.current_dir(repo_path).args([
+                ls_stage_cmd.current_dir(toplevel).args([
                     "ls-files",
                     "--stage",
                     &format!("scripts/hooks/{hook}"),
@@ -333,7 +337,7 @@ impl Auditor {
         reports.push(AuditReport {
             category: "Repository Baseline".to_string(),
             name: format!("Per-machine sync state ({SYNC_STATE_PATH})"),
-            status: sync_state_tracking_status(repo_path),
+            status: sync_state_tracking_status(toplevel),
         });
 
         reports
@@ -343,7 +347,6 @@ impl Auditor {
 /// Project-relative path of UDE's per-machine sync ancestor state.
 const SYNC_STATE_PATH: &str = ".ude/state.json";
 
-#[cfg(test)]
 #[derive(Debug)]
 struct RepoPaths {
     toplevel: PathBuf,
@@ -351,11 +354,66 @@ struct RepoPaths {
     common_dir: PathBuf,
 }
 
-#[cfg(test)]
 impl RepoPaths {
-    fn detect(_path: &Path) -> Result<Self, String> {
-        Err("repository discovery has no result".to_string())
+    /// Discovers the worktree and both Git administration paths in one call.
+    fn detect(path: &Path) -> Result<Self, String> {
+        const LABEL: &str = "git rev-parse";
+        let mut cmd = std::process::Command::new("git");
+        cmd.current_dir(path).args([
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-dir",
+            "--git-common-dir",
+        ]);
+        let out = crate::process::run_bounded(cmd, LABEL, crate::process::LOCAL_TIMEOUT)?;
+        if !out.status.success() {
+            return Err(format!(
+                "{LABEL} exited with {:?}: {}",
+                out.status.code(),
+                crate::process::stderr_excerpt(&out)
+            ));
+        }
+        let mut lines = out
+            .stdout
+            .strip_suffix(b"\n")
+            .unwrap_or(&out.stdout)
+            .split(|byte| *byte == b'\n');
+        let (Some(toplevel), Some(git_dir), Some(common_dir), None) = (
+            lines.next().and_then(path_from_git),
+            lines.next().and_then(path_from_git),
+            lines.next().and_then(path_from_git),
+            lines.next(),
+        ) else {
+            return Err(format!("{LABEL} did not return three repository paths"));
+        };
+        let paths = Self {
+            toplevel,
+            git_dir,
+            common_dir,
+        };
+        if [&paths.toplevel, &paths.git_dir, &paths.common_dir]
+            .iter()
+            .any(|path| !path.is_absolute())
+        {
+            return Err(format!("{LABEL} returned a relative repository path"));
+        }
+        Ok(paths)
     }
+}
+
+/// Converts a path from Git without replacing filename bytes on Unix.
+fn path_from_git(bytes: &[u8]) -> Option<PathBuf> {
+    if bytes.is_empty() || bytes.contains(&0) {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Some(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+    }
+    #[cfg(not(unix))]
+    std::str::from_utf8(bytes).ok().map(PathBuf::from)
 }
 
 /// Warns when [`SYNC_STATE_PATH`] is tracked by git although the project's ignore

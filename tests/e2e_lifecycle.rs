@@ -7328,6 +7328,95 @@ fn test_init_fails_when_state_cannot_be_saved() {
     assert!(text.contains("cannot persist .ude/state.json"), "{text}");
 }
 
+#[cfg(unix)]
+#[test]
+fn test_init_exits_2_when_it_cannot_read_or_compare() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let init = |ude: &dyn Fn(&Path, &[&str]) -> Output, project: &Path| {
+        ude(
+            project,
+            &[
+                "init",
+                "--path",
+                project.to_str().unwrap(),
+                "--type",
+                "rust",
+            ],
+        )
+    };
+    let (read_failed, recorded_state) = {
+        let temp = tempdir().unwrap();
+        let ude = sync_cli(temp.path());
+        let project = project_with_local_templates(temp.path(), "project");
+        let mise = project.join("mise.toml");
+        let fixture = "# Initial write-only fixture\n";
+        fs::write(&mise, fixture).unwrap();
+        let permissions = fs::metadata(&mise).unwrap().permissions();
+        fs::set_permissions(&mise, fs::Permissions::from_mode(0o200)).unwrap();
+        let probe = fs::read(&mise);
+        let failed = init(&ude, &project);
+        fs::set_permissions(&mise, permissions).unwrap();
+
+        assert!(
+            matches!(probe, Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied),
+            "fixture mise.toml is readable; run as non-root"
+        );
+        assert!(
+            !fs::read_to_string(&mise).unwrap().contains(fixture.trim()),
+            "init did not reach the template write"
+        );
+        let recorded_state = project.join(".ude/state.json").exists();
+        let restored = init(&ude, &project);
+        assert_eq!(restored.status.code(), Some(0), "{}", outputs(&restored));
+        assert!(state_json(&project)["files"]["mise.toml"]["ancestor_hash"].is_string());
+        (failed, recorded_state)
+    };
+    let compare_failed = {
+        let temp = tempdir().unwrap();
+        let ude = sync_cli(temp.path());
+        let project = project_with_local_templates(temp.path(), "project");
+        reinit_rust(&ude, &project);
+        let mise = project.join("mise.toml");
+        fs::remove_file(&mise).unwrap();
+        let template = project.join(MISE_TEMPLATE);
+        let permissions = fs::metadata(&template).unwrap().permissions();
+        fs::set_permissions(&template, fs::Permissions::from_mode(0o000)).unwrap();
+        let probe = fs::read(&template);
+        let failed = init(&ude, &project);
+        fs::set_permissions(&template, permissions).unwrap();
+
+        assert!(
+            matches!(probe, Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied),
+            "fixture template is readable; run as non-root"
+        );
+        let restored = init(&ude, &project);
+        assert_eq!(restored.status.code(), Some(0), "{}", outputs(&restored));
+        assert!(!mise.exists(), "init recreated a tracked deletion");
+        failed
+    };
+    assert_eq!(
+        [read_failed.status.code(), compare_failed.status.code()],
+        [Some(2), Some(2)],
+        "record read: {}\nmissing comparison: {}",
+        outputs(&read_failed),
+        outputs(&compare_failed)
+    );
+    let stderr = String::from_utf8_lossy(&read_failed.stderr);
+    assert!(
+        stderr.contains("Initialization failed: cannot read mise.toml"),
+        "{stderr}"
+    );
+    assert!(!recorded_state);
+    let stderr = String::from_utf8_lossy(&compare_failed.stderr);
+    assert!(
+        stderr.contains(
+            "Initialization failed: could not compare missing files with their templates"
+        ),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn test_init_records_the_detected_type_for_generic() {
     let temp = tempdir().unwrap();

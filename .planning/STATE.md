@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 03
 current_phase_name: Doctor & CLI Hardening
 status: executing
-stopped_at: Completed 03-05-PLAN.md
-last_updated: "2026-12-10T22:11:49.213Z"
+stopped_at: Completed 03-06-PLAN.md
+last_updated: "2026-12-10T22:29:48.025Z"
 last_activity: 2026-11-20
 last_activity_desc: Phase 03 planning complete
-state_head: 36ae33dc54b3a6334830316217022b98afe95c65
+state_head: e20740e28529e1734dee676d4f908707fbbb32e8
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 49
-  completed_plans: 44
+  completed_plans: 45
   percent: 50
 milestone: null
 ---
@@ -29,7 +29,7 @@ See: `.planning/PROJECT.md` (updated 2026-10-22)
 ## Current Position
 
 Phase: 03 (Doctor & CLI Hardening) — READY TO EXECUTE
-Plan: 6 of 10
+Plan: 7 of 10
 Status: Ready to execute
 Last activity: 2026-11-20 — Phase 03 planning complete
 
@@ -105,6 +105,7 @@ Progress: [█████░░░░░] 50%
 | Phase 03 P03 | 14 min | 3 tasks | 2 files |
 | Phase 03 P04 | 11 min | 2 tasks | 2 files |
 | Phase 03 P05 | 19 min | 2 tasks | 3 files |
+| Phase 03 P06 | 15 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -221,6 +222,9 @@ Recent decisions affecting current work:
 - [Phase 03]: Apply the confidence threshold to both the reported and derived confidence.
 - [Phase 03]: Carry the HTTP status in curl stderr metadata and disable default curl configuration.
 - [Phase 03]: Exercise real HTTP statuses through a loopback-only test shim while keeping the production endpoint fixed.
+- [Phase 03]: Reuse the push scan and publication path for TypeSafe checks.
+- [Phase 03]: Classify TypeSafe candidates only when configured and report skipped requests with their first reason.
+- [Phase 03]: Report no-key publications and forced deletions only after a successful push outside proposal mode.
 
 ### Pending Todos
 
@@ -265,6 +269,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T22:11:47.726Z
-Stopped at: Completed 03-05-PLAN.md
+Last session: 2026-12-10T22:29:47.299Z
+Stopped at: Completed 03-06-PLAN.md
 Resume file: None

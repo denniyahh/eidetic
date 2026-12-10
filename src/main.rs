@@ -18,9 +18,18 @@ const EXIT_DRIFT: i32 = 1;
 /// Exit code for hard failures (I/O, state, remote).
 const EXIT_HARD_FAILURE: i32 = 2;
 
-#[cfg(test)]
-fn typesafe_not_authorised_line(reason: &str, _force: bool) -> String {
-    reason.to_owned()
+fn typesafe_not_authorised_line(reason: &str, force: bool) -> String {
+    if force {
+        format!(
+            "  {} TypeSafe check did not authorise the agent rules: {reason}; advisory only under --force",
+            "!".yellow()
+        )
+    } else {
+        format!(
+            "  {} TypeSafe check failed closed: {reason}; .agents/AGENTS.md is not published",
+            "✗".red()
+        )
+    }
 }
 
 /// Fail or Critical gives exit 2, Warning gives exit 1, and Info or Pass leaves it unchanged.
@@ -1160,9 +1169,12 @@ fn main() {
                                     }
                                 }
                                 Ok(semantic::SemanticDriftVerdict::ProjectException) => {
-                                    println!(
-                                        "  {} TypeSafe Notice: [project_exception] Local rule additions detected. Ensure repository-specific quirks belong in *.local rather than universal baseline.",
-                                        "ℹ".blue()
+                                    eprintln!(
+                                        "{}",
+                                        typesafe_not_authorised_line(
+                                            "verdict project_exception does not authorise agent rules",
+                                            force,
+                                        )
                                     );
                                 }
                                 Ok(semantic::SemanticDriftVerdict::BenignRephrase) => {
@@ -1172,19 +1184,9 @@ fn main() {
                                     );
                                     allow_agent_rules = true;
                                 }
-                                Ok(semantic::SemanticDriftVerdict::Uncertain(u)) => {
-                                    println!(
-                                        "  {} TypeSafe Notice: Semantic verdict: {}",
-                                        "ℹ".blue(),
-                                        u
-                                    );
-                                }
-                                Err(e) => {
-                                    println!(
-                                        "  {} TypeSafe semantic evaluation bypassed: {}",
-                                        "!".yellow(),
-                                        e
-                                    );
+                                Ok(semantic::SemanticDriftVerdict::Uncertain(reason))
+                                | Err(reason) => {
+                                    eprintln!("{}", typesafe_not_authorised_line(&reason, force));
                                 }
                             }
                         }

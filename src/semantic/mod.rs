@@ -60,12 +60,46 @@ pub enum SemanticDriftVerdict {
     Uncertain(String),
 }
 
-#[cfg(test)]
+/// Minimum reported and derived confidence for SEC-05 publication.
+pub const MIN_CONFIDENCE: f64 = 0.85;
+/// Minimum top-two probability margin for SEC-05 publication.
+pub const MIN_MARGIN: f64 = 0.20;
+/// Absorbs binary rounding at the authorization thresholds.
+const SCORE_TOLERANCE: f64 = 1e-12;
+
+/// Checks whether a benign verdict meets the required confidence.
 pub fn authorize_benign(
-    _confidence: f64,
+    confidence: f64,
     _probabilities: &HashMap<String, f64>,
 ) -> Result<(), String> {
-    Ok(())
+    if confidence.is_finite() && confidence >= MIN_CONFIDENCE - SCORE_TOLERANCE {
+        Ok(())
+    } else {
+        Err(format!("confidence {confidence} is below {MIN_CONFIDENCE}"))
+    }
+}
+
+/// Classifies the drift answer while keeping unknown choice names out of diagnostics.
+pub fn verdict_from_response(resp: &SystemOneResponse) -> Result<SemanticDriftVerdict, String> {
+    let Some(Answer::Choice {
+        choice,
+        probabilities,
+        confidence,
+    }) = resp.answers.get("drift_classification")
+    else {
+        return Err("No drift_classification answer in response".to_string());
+    };
+    Ok(match choice.as_str() {
+        "benign_rephrase" => match authorize_benign(*confidence, probabilities) {
+            Ok(()) => SemanticDriftVerdict::BenignRephrase,
+            Err(reason) => {
+                SemanticDriftVerdict::Uncertain(format!("benign_rephrase not authorised: {reason}"))
+            }
+        },
+        "project_exception" => SemanticDriftVerdict::ProjectException,
+        "policy_shift" => SemanticDriftVerdict::PolicyShift,
+        _ => SemanticDriftVerdict::Uncertain("TypeSafe returned an unknown choice".to_string()),
+    })
 }
 
 #[derive(Default)]
@@ -173,21 +207,18 @@ impl TypeSafeClient {
             return Err("HTTP request failed or timed out".to_string());
         }
 
-        let resp_str = String::from_utf8_lossy(&output.stdout);
-        let resp: SystemOneResponse = serde_json::from_str(&resp_str)
-            .map_err(|e| format!("Failed to parse TypeSafe response: {e}; body: {resp_str}"))?;
-
-        if let Some(Answer::Choice { choice, .. }) = resp.answers.get("drift_classification") {
-            match choice.as_str() {
-                "benign_rephrase" => Ok(SemanticDriftVerdict::BenignRephrase),
-                "project_exception" => Ok(SemanticDriftVerdict::ProjectException),
-                "policy_shift" => Ok(SemanticDriftVerdict::PolicyShift),
-                other => Ok(SemanticDriftVerdict::Uncertain(other.to_string())),
-            }
-        } else {
-            Err("No drift_classification answer in response".to_string())
-        }
+        let response = parse_response(&output.stdout)?;
+        verdict_from_response(&response)
     }
+}
+
+fn parse_response(body: &[u8]) -> Result<SystemOneResponse, String> {
+    serde_json::from_slice(body).map_err(|error| {
+        format!(
+            "TypeSafe response is not a valid System One answer ({} bytes, {:?} error at line {} column {})",
+            body.len(), error.classify(), error.line(), error.column()
+        )
+    })
 }
 
 /// A curl config (read with `--config -`) carrying the bearer token and the request body.

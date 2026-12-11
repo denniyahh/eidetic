@@ -2439,6 +2439,85 @@ fn test_sync_push_pr_does_not_advance_ancestor_state() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn test_sync_local_push_coordinates_on_template_root() {
+    let temp = tempdir().unwrap();
+    let (env, requests) =
+        typesafe_stub_environment(temp.path(), StubReply::Exit(1), true, Vec::new());
+    let with_stub = sync_cli_command(temp.path(), env);
+    let keyless = sync_cli_command(temp.path(), Vec::new());
+    let project = project_with_local_templates(temp.path(), "project");
+    reinit_rust(&sync_cli(temp.path()), &project);
+    let paths = [
+        project.join(GITIGNORE_TEMPLATE),
+        project.join(AGENTS_TEMPLATE),
+        project.join(".ude/state.json"),
+    ];
+    let before = paths.each_ref().map(|path| fs::read(path).unwrap());
+    let path = project.join("templates/.ude/cache/local-push/push.lock");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let held = fs::File::create(&path).unwrap();
+    held.try_lock()
+        .expect("hold fixture lock before spawning a push");
+
+    let contention = [
+        bounded_fixture_output(with_stub(&project, &["sync", "push"])),
+        bounded_fixture_output(keyless(&project, &["sync", "push", "--force"])),
+    ];
+    assert_eq!(paths.each_ref().map(|path| fs::read(path).unwrap()), before);
+    assert!(!requests.exists());
+    drop(held);
+    let released = bounded_fixture_output(with_stub(&project, &["sync", "push"]));
+    assert_eq!(released.status.code(), Some(0), "{}", outputs(&released));
+    assert_eq!(paths.each_ref().map(|path| fs::read(path).unwrap()), before);
+    assert!(!requests.exists());
+
+    assert_eq!(
+        contention.each_ref().map(|result| result.status.code()),
+        [Some(2), Some(2)],
+        "local writers must honor the independently held lock"
+    );
+    for out in contention {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("Timed out after 10s waiting for local template push lock"),
+            "{stderr}"
+        );
+        assert!(stderr.contains("local-push/push.lock"), "{stderr}");
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("Running Sanitization Gate"));
+    }
+}
+
+#[cfg(unix)]
+fn bounded_fixture_output(mut command: Command) -> Output {
+    use std::time::{Duration, Instant};
+    let stdout = tempfile::NamedTempFile::new().unwrap();
+    let stderr = tempfile::NamedTempFile::new().unwrap();
+    let mut child = command
+        .stdout(stdout.reopen().unwrap())
+        .stderr(stderr.reopen().unwrap())
+        .spawn()
+        .expect("spawn fixture CLI");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll fixture CLI") {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            child.wait().expect("reap timed-out fixture CLI");
+            panic!("fixture CLI exceeded its 30 second bound");
+        }
+        std::thread::yield_now();
+    };
+    Output {
+        status,
+        stdout: fs::read(stdout.path()).unwrap(),
+        stderr: fs::read(stderr.path()).unwrap(),
+    }
+}
+
 #[test]
 fn test_sync_push_pr_requires_remote() {
     let temp = tempdir().unwrap();
@@ -3498,6 +3577,14 @@ fn sync_cli_with_env(
     root: &Path,
     extra: Vec<(String, String)>,
 ) -> impl Fn(&Path, &[&str]) -> Output {
+    let command = sync_cli_command(root, extra);
+    move |project, args| command(project, args).output().expect("ude execution")
+}
+
+fn sync_cli_command(
+    root: &Path,
+    extra: Vec<(String, String)>,
+) -> impl Fn(&Path, &[&str]) -> Command {
     let bin = env!("CARGO_BIN_EXE_ude");
     let fake_home = root.join("fake_home");
     let fake_config = fake_home.join(".config");
@@ -3518,9 +3605,8 @@ fn sync_cli_with_env(
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("XDG_CACHE_HOME", &cache_dir)
             .envs(extra.iter().map(|(name, value)| (name, value)))
-            .stdin(Stdio::null())
-            .output()
-            .expect("ude execution")
+            .stdin(Stdio::null());
+        cmd
     }
 }
 
@@ -6800,6 +6886,17 @@ fn configure_typesafe_stub_reply(
     key_set: bool,
     extra: Vec<(String, String)>,
 ) -> (impl Fn(&Path, &[&str]) -> Output, PathBuf) {
+    let (env, count) = typesafe_stub_environment(root, reply, key_set, extra);
+    (sync_cli_with_env(root, env), count)
+}
+
+#[cfg(unix)]
+fn typesafe_stub_environment(
+    root: &Path,
+    reply: StubReply,
+    key_set: bool,
+    extra: Vec<(String, String)>,
+) -> (Vec<(String, String)>, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     let stub_dir = root.join("stub_bin");
     fs::create_dir_all(&stub_dir).unwrap();
@@ -6841,8 +6938,7 @@ cat > "$root/curl_request.json""#
         env.push(("TYPESAFE_API_KEY".to_string(), "stub-key".to_string()));
     }
     env.extend(extra);
-    let ude = sync_cli_with_env(root, env);
-    (ude, root.join("curl_count.txt"))
+    (env, root.join("curl_count.txt"))
 }
 
 #[cfg(unix)]

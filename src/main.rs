@@ -56,6 +56,10 @@ fn status_needs_attention(status: &sync::SyncStatus) -> bool {
     }
 }
 
+fn missing_proposal_remote(pr: bool, remote: Option<&str>) -> bool {
+    pr && remote.is_none_or(str::is_empty)
+}
+
 fn main() {
     let args = cli::Cli::parse();
 
@@ -1062,6 +1066,13 @@ fn main() {
                     }
                 }
                 cli::SyncAction::Push { force, pr } => {
+                    if missing_proposal_remote(pr, remote_url.as_deref()) {
+                        eprintln!(
+                            "  {} sync push --pr requires a remote. Pass --remote or set sync.central_repo in .ude.toml.",
+                            "✗".red()
+                        );
+                        std::process::exit(EXIT_HARD_FAILURE);
+                    }
                     let (root_template_dir, _remote_checkout_root, remote_cache) =
                         open_push_templates(&engine, remote_url.as_deref(), &branch, &cache_dir);
                     // The same deletion check as status and pull, so push agrees with them.
@@ -2552,6 +2563,19 @@ mod tests {
         assert!(advisory.contains(reason), "{advisory}");
         assert!(!advisory.contains("failed closed"), "{advisory}");
         assert!(!advisory.contains("is published"), "{advisory}");
+    }
+
+    #[test]
+    fn test_missing_proposal_remote_rows() {
+        for (remote, expected) in [
+            (None, true),
+            (Some(""), true),
+            (Some("fixture.git"), false),
+            (Some(" fixture.git "), false),
+        ] {
+            assert_eq!(missing_proposal_remote(true, remote), expected);
+            assert!(!missing_proposal_remote(false, remote));
+        }
     }
 
     #[test]

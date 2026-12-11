@@ -2449,13 +2449,14 @@ fn test_sync_push_pr_requires_remote() {
     let proposals = [
         ude(&project, &["sync", "push", "--pr"]),
         ude(&project, &["sync", "push", "--pr", "--force"]),
+        ude(&project, &["sync", "push", "--pr", "--remote", ""]),
     ];
     assert_eq!(fs::read(&state).unwrap(), before);
     assert_eq!(fs::read(&template).unwrap(), template_before);
     assert_eq!(
         proposals.each_ref().map(|out| out.status.code()),
-        [Some(2), Some(2)],
-        "local-only proposal exits with and without force"
+        [Some(2), Some(2), Some(2)],
+        "local-only proposal exits with and without force or an empty explicit remote"
     );
     for proposal in proposals {
         let stderr = String::from_utf8_lossy(&proposal.stderr);
@@ -2468,6 +2469,73 @@ fn test_sync_push_pr_requires_remote() {
             "{stderr}"
         );
     }
+}
+
+#[cfg(unix)]
+fn write_push_fixture_manifest(project: &Path, remote: &str) {
+    let value = toml::Value::String(remote.into());
+    fs::write(
+        project.join(".ude.toml"),
+        format!(
+            "[environment]\nversion = \"1.0.0\"\nprofile = \"fixture\"\n\
+             [matrix.universal]\ngeneric = true\n\
+             [matrix.project]\ntype = \"rust\"\n\
+             [sync]\ncentral_repo = {value}\n"
+        ),
+    )
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn test_sync_push_pr_requires_remote_before_side_effects() {
+    let temp = tempdir().unwrap();
+    let (ude, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
+    let project = typesafe_edited_project(temp.path(), &ude);
+    let ordinary_edit = "Fixture ordinary edit";
+    append_to(
+        &project.join(".gitignore"),
+        &format!("\n# {ordinary_edit}\n"),
+    );
+    let tracked = [
+        project.join(GITIGNORE_TEMPLATE),
+        project.join(AGENTS_TEMPLATE),
+        project.join(".ude/state.json"),
+    ];
+    let before = tracked.each_ref().map(|path| fs::read(path).unwrap());
+    let assert_refusal = |args: &[&str]| {
+        let out = ude(&project, args);
+        let text = outputs(&out);
+        assert_eq!(out.status.code(), Some(2), "{text}");
+        assert!(text.contains("sync push --pr requires a remote"), "{text}");
+        for notice in [
+            "Running Sanitization Gate",
+            "Successfully synchronized",
+            "Proposed changes pushed",
+        ] {
+            assert!(!text.contains(notice), "{text}");
+        }
+        assert!(!count.exists(), "a refused proposal sent a fixture request");
+        assert_eq!(
+            tracked.each_ref().map(|path| fs::read(path).unwrap()),
+            before
+        );
+    };
+
+    assert_refusal(&["sync", "push", "--pr"]);
+    assert_refusal(&["sync", "push", "--pr", "--force"]);
+    write_push_fixture_manifest(&project, "");
+    assert_refusal(&["sync", "push", "--pr"]);
+    fs::remove_file(project.join(".ude.toml")).unwrap();
+
+    let direct = ude(&project, &["sync", "push"]);
+    assert_eq!(direct.status.code(), Some(0), "{}", outputs(&direct));
+    assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), 1);
+    assert!(
+        fs::read_to_string(&tracked[0])
+            .unwrap()
+            .contains(ordinary_edit)
+    );
 }
 
 #[test]

@@ -638,28 +638,21 @@ pub(crate) fn with_local_template_push<T>(
 }
 
 fn local_push_lock_directory(root: &Path, create: bool) -> Result<PathBuf, String> {
-    use std::io::ErrorKind;
     let mut path = root.to_path_buf();
     for component in [".ude", "cache", "local-push"] {
         path.push(component);
-        let metadata = fs::symlink_metadata(&path)
-            .or_else(|error| {
-                if !create || error.kind() != ErrorKind::NotFound {
-                    return Err(error);
-                }
-                match fs::create_dir(&path) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-                    Err(error) => return Err(error),
-                }
-                fs::symlink_metadata(&path)
-            })
-            .map_err(|error| {
-                format!(
-                    "Could not inspect local push lock directory {}: {error}",
-                    path.display()
-                )
-            })?;
+        let metadata = local_push_lock_directory_component(
+            &path,
+            create,
+            Path::symlink_metadata,
+            |directory| fs::create_dir(directory),
+        )
+        .map_err(|error| {
+            format!(
+                "Could not inspect local push lock directory {}: {error}",
+                path.display()
+            )
+        })?;
         if !metadata.file_type().is_dir() {
             return Err(format!(
                 "Local push lock directory {} is not a real directory",
@@ -682,8 +675,35 @@ fn local_push_lock_directory(root: &Path, create: bool) -> Result<PathBuf, Strin
     Ok(path)
 }
 
+fn local_push_lock_directory_component(
+    path: &Path,
+    create: bool,
+    mut metadata: impl FnMut(&Path) -> std::io::Result<fs::Metadata>,
+    initialize: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<fs::Metadata> {
+    use std::io::ErrorKind;
+    metadata(path).or_else(|error| {
+        if !create || error.kind() != ErrorKind::NotFound {
+            return Err(error);
+        }
+        match initialize(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        metadata(path)
+    })
+}
+
 fn local_push_regular_file(path: &Path) -> Result<bool, String> {
-    match fs::symlink_metadata(path) {
+    local_push_regular_file_observed(path, fs::symlink_metadata(path))
+}
+
+fn local_push_regular_file_observed(
+    path: &Path,
+    observed: std::io::Result<fs::Metadata>,
+) -> Result<bool, String> {
+    match observed {
         Ok(metadata) if metadata.file_type().is_file() => Ok(true),
         Ok(_) => Err(format!(
             "Local push lock metadata {} is not a regular file",
@@ -4822,6 +4842,14 @@ fn checked_agent_override(local_root: &Path) -> Result<bool, String> {
 }
 
 fn inspect_agent_override(local_root: &Path, relative: &Path) -> Result<bool, String> {
+    inspect_agent_override_with(local_root, relative, Path::symlink_metadata)
+}
+
+fn inspect_agent_override_with(
+    local_root: &Path,
+    relative: &Path,
+    mut inspect: impl FnMut(&Path) -> std::io::Result<fs::Metadata>,
+) -> Result<bool, String> {
     let mut path = local_root.to_path_buf();
     let mut parts = relative.components().peekable();
     while let Some(part) = parts.next() {
@@ -4832,7 +4860,7 @@ fn inspect_agent_override(local_root: &Path, relative: &Path) -> Result<bool, St
             ));
         };
         path.push(component);
-        let metadata = match fs::symlink_metadata(&path) {
+        let metadata = match inspect(&path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(error) => {
@@ -4903,8 +4931,47 @@ mod tests {
         assert_eq!(scan().unwrap().status, SyncStatus::LocallyModified);
 
         let present = local.path().join(local_override_path(rel));
-        fs::write(present, b"Inert known override.\n").unwrap();
+        fs::write(&present, b"Inert known override.\n").unwrap();
         assert_eq!(scan().unwrap().status, SyncStatus::Overridden);
+        // One known override does not hide uncertainty about the other locator.
+        let parent = local.path().join(".ude/overrides");
+        fs::write(&parent, b"Inert non-directory component.\n").unwrap();
+        assert!(matches!(scan(), Err(error) if error.contains("parent is not a directory")));
+        fs::remove_file(&parent).unwrap();
+        fs::remove_file(present).unwrap();
+        let dedicated = parent.join(rel);
+        fs::create_dir_all(dedicated.parent().unwrap()).unwrap();
+        fs::write(dedicated, b"Inert known dedicated override.\n").unwrap();
+        assert_eq!(scan().unwrap().status, SyncStatus::Overridden);
+    }
+
+    #[test]
+    fn test_agent_override_probe_distinguishes_missing_and_failed_io() {
+        use std::io::ErrorKind;
+        let local = tempdir().unwrap();
+        let relative = Path::new(".agents/AGENTS.local.md");
+        for (kind, absent) in [
+            (ErrorKind::NotFound, true),
+            (ErrorKind::PermissionDenied, false),
+            (ErrorKind::NotADirectory, false),
+        ] {
+            let found = inspect_agent_override_with(local.path(), relative, |_| {
+                Err(std::io::Error::from(kind))
+            });
+            if absent {
+                assert_eq!(found, Ok(false));
+            } else {
+                assert!(
+                    matches!(found, Err(error) if error.contains("Could not inspect agent override"))
+                );
+            }
+        }
+        assert!(
+            inspect_agent_override_with(local.path(), Path::new("../fixture"), |_| {
+                panic!("invalid components must fail before metadata")
+            })
+            .is_err()
+        );
     }
 
     #[test]
@@ -9678,6 +9745,81 @@ mod tests {
             .expect("remote cache resolution on main branch");
         assert!(resolved_main.exists());
         assert!(resolved_main.join("test.txt").exists());
+    }
+
+    #[test]
+    fn test_local_template_push_lock_metadata_errors() {
+        use std::cell::Cell;
+        use std::io::{Error, ErrorKind};
+        let tree = tempdir().unwrap();
+        for (create, first, initialize, expected, inspected, created) in [
+            (
+                false,
+                ErrorKind::NotFound,
+                None,
+                Some(ErrorKind::NotFound),
+                1,
+                false,
+            ),
+            (
+                true,
+                ErrorKind::PermissionDenied,
+                None,
+                Some(ErrorKind::PermissionDenied),
+                1,
+                false,
+            ),
+            (true, ErrorKind::NotFound, None, None, 2, true),
+            (
+                true,
+                ErrorKind::NotFound,
+                Some(ErrorKind::AlreadyExists),
+                None,
+                2,
+                true,
+            ),
+            (
+                true,
+                ErrorKind::NotFound,
+                Some(ErrorKind::PermissionDenied),
+                Some(ErrorKind::PermissionDenied),
+                1,
+                true,
+            ),
+        ] {
+            let observations = Cell::new(0);
+            let attempted = Cell::new(false);
+            let outcome = local_push_lock_directory_component(
+                tree.path(),
+                create,
+                |path| {
+                    let previous = observations.replace(observations.get() + 1);
+                    if previous == 0 {
+                        Err(Error::from(first))
+                    } else {
+                        fs::symlink_metadata(path)
+                    }
+                },
+                |_| {
+                    attempted.set(true);
+                    initialize.map_or(Ok(()), |kind| Err(Error::from(kind)))
+                },
+            );
+            assert_eq!(outcome.err().map(|error| error.kind()), expected);
+            assert_eq!(observations.get(), inspected);
+            assert_eq!(attempted.get(), created);
+        }
+        assert_eq!(
+            local_push_regular_file_observed(tree.path(), Err(Error::from(ErrorKind::NotFound))),
+            Ok(false)
+        );
+        assert!(
+            local_push_regular_file_observed(
+                tree.path(),
+                Err(Error::from(ErrorKind::PermissionDenied))
+            )
+            .is_err()
+        );
     }
 
     #[test]

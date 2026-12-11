@@ -802,7 +802,7 @@ fn test_exit_contract_table() {
         actual, expected,
         "exit contract table lacks reachable outcomes"
     );
-    assert_eq!(row_count, if cfg!(unix) { 20 } else { 16 });
+    assert_eq!(row_count, if cfg!(unix) { 21 } else { 17 });
 }
 
 #[cfg(unix)]
@@ -7494,12 +7494,21 @@ fn test_typesafe_states_every_unevaluated_outcome() {
 fn test_typesafe_after_push_line_is_absent_under_pr() {
     use std::os::unix::fs::PermissionsExt;
 
-    for pr in [true, false] {
+    for (label, pr, cli_remote) in [
+        ("proposal from CLI remote", true, true),
+        ("proposal from manifest remote", true, false),
+        ("direct push from CLI remote", false, true),
+    ] {
         let temp = tempdir().unwrap();
         let (ude, count) =
             typesafe_stub_reply_with_key(temp.path(), benign_typesafe_reply(), false);
         let gh = temp.path().join("stub_bin/gh");
-        fs::write(&gh, "#!/bin/sh\nexit 1\n").unwrap();
+        let gh_calls = temp.path().join("gh_calls.txt");
+        fs::write(
+            &gh,
+            "#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"$2\" >> \"$UDE_TEST_TYPESAFE_STUB_ROOT/gh_calls.txt\"\nexit 1\n",
+        )
+        .unwrap();
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
         let project = project_with_local_templates(temp.path(), "project");
         reinit_rust(&ude, &project);
@@ -7512,24 +7521,38 @@ fn test_typesafe_after_push_line_is_absent_under_pr() {
             AGENTS_TEMPLATE,
             &original,
         );
+        let bare_path = bare.to_str().unwrap();
+        let unused = temp.path().join("unused-manifest-remote.git");
+        if cli_remote {
+            write_push_fixture_manifest(&project, unused.to_str().unwrap());
+        } else {
+            write_push_fixture_manifest(&project, bare_path);
+        }
+        let state = project.join(".ude/state.json");
+        let state_before = fs::read(&state).unwrap();
+        let canonical_ref = "refs/heads/main";
+        let canonical_before = git.output(&bare, &["rev-parse", canonical_ref]);
         append_to(
             &project.join(".agents/AGENTS.md"),
             &format!("\n{TYPESAFE_OUTBOUND_EDIT}\n"),
         );
-        let mut args = vec![
-            "sync",
-            "push",
-            "--remote",
-            bare.to_str().unwrap(),
-            "--force",
-        ];
+        let mut args = vec!["sync", "push", "--force"];
+        if cli_remote {
+            args.extend(["--remote", bare_path]);
+        }
         if pr {
             args.push("--pr");
         }
         let push = ude(&project, &args);
-        assert_eq!(push.status.code(), Some(0), "pr={pr}: {}", outputs(&push));
+        assert_eq!(push.status.code(), Some(0), "{label}: {}", outputs(&push));
         assert!(!count.exists(), "missing key reached a TypeSafe stub");
+        assert!(!unused.exists(), "created the unused manifest remote");
         let canonical = remote_file(&git, &bare, AGENTS_TEMPLATE);
+        let canonical_after = git.output(&bare, &["rev-parse", canonical_ref]);
+        let heads = git.output(
+            &bare,
+            &["for-each-ref", "--format=%(refname)", "refs/heads"],
+        );
         let stdout = String::from_utf8_lossy(&push.stdout);
         let stderr = String::from_utf8_lossy(&push.stderr);
         if pr {
@@ -7539,8 +7562,30 @@ fn test_typesafe_after_push_line_is_absent_under_pr() {
             );
             assert!(!outputs(&push).contains("published under --force"));
             assert_eq!(canonical.trim_end(), original.trim_end());
+            assert_eq!(canonical_after, canonical_before, "{label}");
+            assert_eq!(fs::read(&state).unwrap(), state_before, "{label}");
+            assert_eq!(fs::read_to_string(&gh_calls).unwrap(), "pr create\n");
+            let proposals: Vec<_> = heads
+                .lines()
+                .filter(|head| *head != canonical_ref)
+                .collect();
+            let [proposal] = proposals.as_slice() else {
+                panic!("{label}: expected one proposal ref, got {heads}");
+            };
+            assert!(proposal.starts_with("refs/heads/ude-sync-"), "{proposal}");
+            assert_eq!(
+                git.output(&bare, &["rev-parse", &format!("{proposal}^")]),
+                canonical_before,
+                "{label}"
+            );
+            let proposed = git.output(&bare, &["show", &format!("{proposal}:{AGENTS_TEMPLATE}")]);
+            assert!(proposed.contains(TYPESAFE_OUTBOUND_EDIT), "{label}");
         } else {
             assert!(canonical.contains(TYPESAFE_OUTBOUND_EDIT));
+            assert_ne!(canonical_after, canonical_before);
+            assert_eq!(heads, canonical_ref);
+            assert!(!gh_calls.exists(), "direct push reached the proposal stub");
+            assert_ne!(fs::read(&state).unwrap(), state_before);
             assert!(
                 stderr.contains("published under --force without one"),
                 "{stderr}"

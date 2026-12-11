@@ -339,25 +339,10 @@ impl AgentWriteGuard {
     }
 
     fn still_applies(&self, upstream_root: &Path, target: &Path) -> Result<bool, String> {
-        use std::io::ErrorKind;
         let rel = Path::new(AGENT_RULE_PATH);
         let local = validate_safe_write_target(&self.local_root, rel)?;
-        for override_rel in [
-            local_override_path(rel),
-            Path::new(".ude/overrides").join(rel),
-        ] {
-            let path = validate_safe_write_target(&self.local_root, &override_rel)?;
-            match fs::symlink_metadata(&path) {
-                Ok(_) => return Ok(false),
-                Err(error)
-                    if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
-                Err(error) => {
-                    return Err(format!(
-                        "Could not inspect override {}: {error}",
-                        path.display()
-                    ));
-                }
-            }
+        if checked_agent_override(&self.local_root)? {
+            return Ok(false);
         }
         let candidate = read_if_present(&self.local_root, &local)?;
         let original = read_if_present(upstream_root, target)?;
@@ -1364,7 +1349,11 @@ impl SyncEngine {
                 .or(original.as_deref())
                 .map(Self::fingerprint);
 
-            let has_local_override = check_for_override(local_root, &rel);
+            let has_local_override = if rel == Path::new(AGENT_RULE_PATH) {
+                checked_agent_override(local_root)?
+            } else {
+                check_for_override(local_root, &rel)
+            };
             let ancestor_hash = project_state.get_ancestor_hash(&rel).map(String::from);
             let ancestor_content = project_state.get_ancestor_content(&rel);
 
@@ -4822,6 +4811,51 @@ fn check_for_override(local_root: &Path, rel: &Path) -> bool {
     // Check .ude/overrides/ folder
     let override_dir_variant = local_root.join(".ude/overrides").join(rel);
     override_dir_variant.exists()
+}
+
+/// An uncertain agent-rule override must prevent evaluation and replacement.
+fn checked_agent_override(local_root: &Path) -> Result<bool, String> {
+    let rel = Path::new(AGENT_RULE_PATH);
+    let adjacent = inspect_agent_override(local_root, &local_override_path(rel))?;
+    let managed = inspect_agent_override(local_root, &Path::new(".ude/overrides").join(rel))?;
+    Ok(adjacent || managed)
+}
+
+fn inspect_agent_override(local_root: &Path, relative: &Path) -> Result<bool, String> {
+    let mut path = local_root.to_path_buf();
+    let mut parts = relative.components().peekable();
+    while let Some(part) = parts.next() {
+        let std::path::Component::Normal(component) = part else {
+            return Err(format!(
+                "Invalid agent override path {}",
+                relative.display()
+            ));
+        };
+        path.push(component);
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => {
+                return Err(format!(
+                    "Could not inspect agent override {}: {error}",
+                    path.display()
+                ));
+            }
+        };
+        if metadata.file_type().is_symlink() {
+            return Err(format!(
+                "Could not inspect agent override {}: symbolic link",
+                path.display()
+            ));
+        }
+        if parts.peek().is_some() && !metadata.is_dir() {
+            return Err(format!(
+                "Could not inspect agent override {}: parent is not a directory",
+                path.display()
+            ));
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(test)]

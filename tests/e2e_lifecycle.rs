@@ -7369,6 +7369,60 @@ fn test_typesafe_policy_shift_and_force() {
 
 #[cfg(unix)]
 #[test]
+fn test_typesafe_override_metadata_failure_never_reaches_transport() {
+    use std::os::unix::fs::symlink;
+
+    for invalid in [".agents/AGENTS.local.md", ".ude/overrides"] {
+        let temp = tempdir().unwrap();
+        let (ude, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
+        let keyless = sync_cli(temp.path());
+        let project = typesafe_edited_project(temp.path(), &ude);
+        let fault = project.join(invalid);
+        let template = project.join(AGENTS_TEMPLATE);
+        let ledger = project.join(".ude/state.json");
+        let template_before = fs::read(&template).unwrap();
+        let ledger_before = fs::read(&ledger).unwrap();
+        symlink(fault.file_name().unwrap(), &fault).unwrap();
+
+        for output in [
+            ude(&project, &["sync", "push"]),
+            ude(&project, &["sync", "push", "--force"]),
+            keyless(&project, &["sync", "push"]),
+        ] {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(
+                output.status.code(),
+                Some(2),
+                "{invalid}: {}",
+                outputs(&output)
+            );
+            assert!(
+                stderr.contains("Could not inspect agent override"),
+                "{stderr}"
+            );
+            assert!(stderr.contains("symbolic link"), "{stderr}");
+            assert!(
+                !count.exists(),
+                "the ambiguous override reached the inert transport"
+            );
+            assert_eq!(fs::read(&template).unwrap(), template_before);
+            assert_eq!(fs::read(&ledger).unwrap(), ledger_before);
+        }
+
+        fs::remove_file(fault).unwrap();
+        let healthy = ude(&project, &["sync", "push"]);
+        assert_eq!(healthy.status.code(), Some(0), "{}", outputs(&healthy));
+        assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), 1);
+        assert!(
+            fs::read_to_string(template)
+                .unwrap()
+                .contains(TYPESAFE_FIXTURE_EDIT)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn test_typesafe_states_every_unevaluated_outcome() {
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::{PermissionsExt, symlink};

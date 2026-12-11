@@ -1985,6 +1985,161 @@ fn test_doctor_hook_requires_stage_zero() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn test_doctor_uses_git_effective_hooks_path() {
+    use std::os::unix::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::symlink,
+    };
+
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let (home, project) = doctor_hook_fixture(temp.path(), &git);
+    let subdir = project.join("sub");
+    let intended = project.join("scripts/hooks");
+    let relative_alias = project.join("scripts/alias");
+    let elsewhere = project.join("alternate");
+    let other_hooks = elsewhere.join("hooks");
+    let trailing = project.join("scripts/hooks ");
+    let leading = project.join(" scripts/hooks");
+    let raw = PathBuf::from(std::ffi::OsString::from_vec(b"fixture-hooks-\xff".to_vec()));
+    for directory in [
+        &subdir,
+        &other_hooks,
+        &trailing,
+        &leading,
+        &project.join(&raw),
+    ] {
+        fs::create_dir_all(directory).unwrap();
+    }
+    fs::create_dir(elsewhere.join("stage")).unwrap();
+    symlink(elsewhere.join("stage"), project.join("scripts/detour")).unwrap();
+    symlink(&intended, relative_alias).unwrap();
+
+    let key = "core.hooksPath";
+    let config = project.join(".git/config");
+    let index = project.join(".git/index");
+    let query = || {
+        git.cmd(&project)
+            .args([
+                "config",
+                "--includes",
+                "--null",
+                "--type=path",
+                "--get",
+                key,
+            ])
+            .output()
+            .unwrap()
+    };
+    let set = |value: &Path| {
+        let out = git
+            .cmd(&project)
+            .args(["config", "--local", key])
+            .arg(value)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", outputs(&out));
+    };
+    let inspect = |label: &Path, expected_status, code| {
+        let config_before = fs::read(&config).unwrap();
+        let index_before = fs::read(&index).unwrap();
+        let (out, report) = doctor_hook_report(&home, &subdir);
+        let status = repo_report_status(&report, "Repository core.hooksPath");
+        assert_eq!(
+            status["status"], expected_status,
+            "effective path {label:?}: {status}"
+        );
+        assert_eq!(out.status.code(), Some(code), "{}", outputs(&out));
+        for hook in DOCTOR_HOOKS {
+            assert_eq!(
+                repo_report_status(&report, &format!("Hook: {hook}"))["status"],
+                "Pass",
+                "doctor should still inspect the managed hooks"
+            );
+        }
+        assert_eq!(fs::read(&config).unwrap(), config_before);
+        assert_eq!(fs::read(&index).unwrap(), index_before);
+        status.clone()
+    };
+
+    for (value, effective, code) in [
+        (PathBuf::from("scripts/hooks"), intended.clone(), 0),
+        (PathBuf::from("scripts/hooks "), trailing, 1),
+        (PathBuf::from(" scripts/hooks"), leading, 1),
+        (PathBuf::from("./scripts/./hooks"), intended.clone(), 0),
+        (intended.clone(), intended.clone(), 0),
+        (PathBuf::from("scripts/alias"), intended.clone(), 0),
+        (
+            PathBuf::from("scripts/detour/../hooks"),
+            other_hooks.clone(),
+            1,
+        ),
+        (PathBuf::from("alternate/hooks"), other_hooks, 1),
+        (raw.clone(), project.join(raw), 1),
+    ] {
+        set(&value);
+        let result = query();
+        assert!(result.status.success(), "{}", outputs(&result));
+        assert_eq!(
+            result.stdout.strip_suffix(&[0]),
+            Some(value.as_os_str().as_bytes()),
+            "Git config must preserve the exact value"
+        );
+        let target = git
+            .cmd(&project)
+            .args(["rev-parse", "--path-format=absolute", "--git-path", "hooks"])
+            .output()
+            .unwrap();
+        assert!(target.status.success(), "{}", outputs(&target));
+        let observed = Path::new(std::ffi::OsStr::from_bytes(
+            target.stdout.strip_suffix(b"\n").unwrap(),
+        ));
+        assert_eq!(
+            fs::canonicalize(observed).unwrap(),
+            fs::canonicalize(effective).unwrap()
+        );
+
+        let status = inspect(&value, if code == 0 { "Pass" } else { "Warning" }, code);
+        if code == 1 {
+            assert!(
+                status["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("expected 'scripts/hooks'")
+            );
+        }
+    }
+
+    set(Path::new(""));
+    let empty = query();
+    assert!(empty.status.success());
+    assert_eq!(empty.stdout, b"\0");
+    let status = inspect(Path::new(""), "Warning", 1);
+    assert!(status["message"].as_str().unwrap().contains("is empty"));
+
+    git.run(&project, &["config", "--local", "--unset-all", key]);
+    let unset = query();
+    assert_eq!(unset.status.code(), Some(1));
+    assert!(unset.stdout.is_empty() && unset.stderr.is_empty());
+    let status = inspect(Path::new("(unset)"), "Warning", 1);
+    assert!(status["message"].as_str().unwrap().contains("is unset"));
+
+    let mut broken = fs::read(&config).unwrap();
+    broken.extend_from_slice(b"\n[core]\n\thooksPath\n");
+    fs::write(&config, broken).unwrap();
+    let failure = query();
+    assert!(!failure.status.success() && !failure.stderr.is_empty());
+    let status = inspect(Path::new("(failed query)"), "Fail", 2);
+    assert!(
+        status["message"]
+            .as_str()
+            .unwrap()
+            .contains("Could not read core.hooksPath")
+    );
+}
+
 fn linked_doctor_repo(
     root: &Path,
     git: &GitFixture,

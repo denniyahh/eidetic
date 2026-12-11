@@ -1819,6 +1819,104 @@ fn test_doctor_hook_index_failure_is_fail() {
     assert_eq!(restored.status.code(), Some(0), "{}", outputs(&restored));
 }
 
+#[cfg(unix)]
+#[test]
+fn test_doctor_hook_reports_both_disk_and_index() {
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let (home, project) = doctor_hook_fixture(temp.path(), &git);
+    let relative = "scripts/hooks/pre-commit";
+    let hook = project.join(relative);
+    let index = project.join(".git/index");
+    let executable = fs::read(&index).unwrap();
+    git.run(&project, &["update-index", "--chmod=-x", "--", relative]);
+    let non_executable = fs::read(&index).unwrap();
+    assert_ne!(non_executable, executable);
+    fs::write(&index, &executable).unwrap();
+    let (clean, clean_report) = doctor_hook_report(&home, &project);
+    assert_eq!(clean.status.code(), Some(0), "{}", outputs(&clean));
+    assert_eq!(
+        repo_report_status(&clean_report, "Hook: pre-commit")["status"],
+        "Pass"
+    );
+
+    for (empty, disk_message) in [(true, "is empty (0 bytes)"), (false, "Missing hook:")] {
+        if empty {
+            fs::write(&hook, []).unwrap();
+        } else {
+            fs::remove_file(&hook).unwrap();
+        }
+        let corrupt = b"invalid fixture index";
+        fs::write(&index, corrupt).unwrap();
+        let probe = git
+            .cmd(&project)
+            .args(["ls-files", "--stage", "--", relative])
+            .output()
+            .unwrap();
+        assert!(
+            !probe.status.success(),
+            "Git accepted the corrupt fixture index"
+        );
+        let (with_error, error_report) = doctor_hook_report(&home, &project);
+        assert_eq!(fs::read(&index).unwrap(), corrupt);
+
+        fs::write(&index, &executable).unwrap();
+        let (restored, restored_report) = doctor_hook_report(&home, &project);
+        let restored_hook = repo_report_status(&restored_report, "Hook: pre-commit");
+        assert_eq!(restored_hook["status"], "Warning", "{restored_hook}");
+        assert!(
+            restored_hook["message"]
+                .as_str()
+                .unwrap()
+                .contains(disk_message)
+        );
+        assert_eq!(restored.status.code(), Some(1), "{}", outputs(&restored));
+        assert_eq!(fs::read(&index).unwrap(), executable);
+
+        let failing_hook = repo_report_status(&error_report, "Hook: pre-commit");
+        assert_eq!(
+            failing_hook["status"], "Fail",
+            "disk finding hid index error: {failing_hook}"
+        );
+        let message = failing_hook["message"].as_str().unwrap();
+        assert!(message.contains(disk_message), "{message}");
+        assert!(
+            message.contains("Could not read the git index mode of scripts/hooks/pre-commit"),
+            "{message}"
+        );
+        assert_eq!(
+            with_error.status.code(),
+            Some(2),
+            "{}",
+            outputs(&with_error)
+        );
+
+        fs::write(&index, &non_executable).unwrap();
+        let (both_warn, warn_report) = doctor_hook_report(&home, &project);
+        let hook_status = repo_report_status(&warn_report, "Hook: pre-commit");
+        assert_eq!(hook_status["status"], "Warning", "{hook_status}");
+        let message = hook_status["message"].as_str().unwrap();
+        assert!(message.contains(disk_message), "{message}");
+        assert!(
+            message.contains("git update-index --chmod=+x scripts/hooks/pre-commit"),
+            "{message}"
+        );
+        assert_eq!(both_warn.status.code(), Some(1), "{}", outputs(&both_warn));
+        assert_eq!(fs::read(&index).unwrap(), non_executable);
+        for report in [&error_report, &warn_report] {
+            assert_eq!(
+                report["repo"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|check| check["name"] == "Hook: pre-commit")
+                    .count(),
+                1
+            );
+        }
+    }
+}
+
 fn linked_doctor_repo(
     root: &Path,
     git: &GitFixture,

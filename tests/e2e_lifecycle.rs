@@ -1917,6 +1917,74 @@ fn test_doctor_hook_reports_both_disk_and_index() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn test_doctor_hook_requires_stage_zero() {
+    use std::io::Write as _;
+
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let (home, project) = doctor_hook_fixture(temp.path(), &git);
+    let relative = "scripts/hooks/pre-commit";
+    let disk = project.join(relative);
+    let data = fs::read(&disk).unwrap();
+    let index = project.join(".git/index");
+    let list = || git.output(&project, &["ls-files", "--stage", "--", relative]);
+    let original = list();
+    let mut fields = original.split_ascii_whitespace();
+    assert_eq!(fields.next(), Some("100755"));
+    let oid = fields.next().unwrap();
+    assert_eq!(fields.next(), Some("0"));
+    assert_eq!(fields.next(), Some(relative));
+
+    for (stages, expected, code) in [
+        (&[0][..], "Pass", 0),
+        (&[2][..], "Warning", 1),
+        (&[1, 2, 3][..], "Warning", 1),
+    ] {
+        let mut child = git
+            .cmd(&project)
+            .args(["update-index", "--index-info"])
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        writeln!(input, "0 {}\t{relative}", "0".repeat(oid.len())).unwrap();
+        for stage in stages {
+            writeln!(input, "100755 {oid} {stage}\t{relative}").unwrap();
+        }
+        drop(input);
+        let updated = child.wait_with_output().unwrap();
+        assert!(updated.status.success(), "{}", outputs(&updated));
+        let expected_index = stages
+            .iter()
+            .map(|stage| format!("100755 {oid} {stage}\t{relative}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(list(), expected_index, "independent Git index query");
+        let before = fs::read(&index).unwrap();
+
+        let (out, report) = doctor_hook_report(&home, &project);
+        let status = repo_report_status(&report, "Hook: pre-commit");
+        assert_eq!(
+            status["status"], expected,
+            "index stages {stages:?}: {status}"
+        );
+        assert_eq!(out.status.code(), Some(code), "{}", outputs(&out));
+        if code == 1 {
+            assert!(
+                status["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("unresolved merge")
+            );
+        }
+        assert_eq!(fs::read(&index).unwrap(), before);
+        assert_eq!(fs::read(&disk).unwrap(), data);
+    }
+}
+
 fn linked_doctor_repo(
     root: &Path,
     git: &GitFixture,

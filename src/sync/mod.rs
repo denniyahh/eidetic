@@ -4828,6 +4828,51 @@ fn check_for_override(local_root: &Path, rel: &Path) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn test_agent_override_probe_reports_metadata_failure() {
+        use std::os::unix::fs::symlink;
+        let engine = SyncEngine::new();
+        let local = tempdir().unwrap();
+        let upstream = tempdir().unwrap();
+        let rel = Path::new(AGENT_RULE_PATH);
+        let original = b"Original fixture rule.\n";
+        let template = map_to_upstream(upstream.path(), rel).unwrap();
+        fs::create_dir_all(template.parent().unwrap()).unwrap();
+        fs::write(template, original).unwrap();
+        let agent = local.path().join(rel);
+        fs::create_dir_all(agent.parent().unwrap()).unwrap();
+        fs::write(agent, b"Edited fixture rule.\n").unwrap();
+        let mut state = ProjectState::default();
+        state.record_file(rel, SyncEngine::fingerprint(original), None);
+        state.save_to_dir(local.path()).unwrap();
+        let context = crate::template::TemplateContext::detect_for_project(
+            local.path(),
+            "project",
+            "generic",
+        );
+        let scan = || engine.scan_agent_rule_snapshot(local.path(), upstream.path(), &context);
+
+        // Ordinary override detection continues to treat an unreadable target as absent.
+        symlink(".gitignore.local", local.path().join(".gitignore.local")).unwrap();
+        assert!(!check_for_override(local.path(), Path::new(".gitignore")));
+        assert_eq!(scan().unwrap().status, SyncStatus::LocallyModified);
+
+        let fault = local.path().join(".ude/overrides");
+        symlink("overrides", &fault).unwrap();
+        let outcome = scan();
+        assert!(
+            matches!(&outcome, Err(error) if error.contains("agent override")),
+            "an ambiguous agent override must fail classification"
+        );
+        fs::remove_file(fault).unwrap();
+        assert_eq!(scan().unwrap().status, SyncStatus::LocallyModified);
+
+        let present = local.path().join(local_override_path(rel));
+        fs::write(present, b"Inert known override.\n").unwrap();
+        assert_eq!(scan().unwrap().status, SyncStatus::Overridden);
+    }
+
     #[test]
     fn test_push_updates_records_only_applied_agent_write() {
         let original = b"Approved fixture original.\r\n";

@@ -293,6 +293,7 @@ fn parse_hook_index_records(out: &[u8], path: &str) -> Result<Vec<HookIndexEntry
     }
 
     let malformed = || format!("git ls-files --stage returned malformed index records for {path}");
+    let expected = path.as_bytes();
     let records = out.strip_suffix(&[0]).ok_or_else(malformed)?;
     let mut seen = [false; 4];
     let mut entries = Vec::new();
@@ -301,9 +302,6 @@ fn parse_hook_index_records(out: &[u8], path: &str) -> Result<Vec<HookIndexEntry
             .iter()
             .position(|&byte| byte == b'\t')
             .ok_or_else(malformed)?;
-        if &record[tab + 1..] != path.as_bytes() {
-            return Err(malformed());
-        }
         let header = std::str::from_utf8(&record[..tab]).map_err(|_| malformed())?;
         let mut fields = header.split(' ');
         let (Some(mode), Some(oid), Some([stage @ b'0'..=b'3']), None) = (
@@ -319,6 +317,23 @@ fn parse_hook_index_records(out: &[u8], path: &str) -> Result<Vec<HookIndexEntry
             || !matches!(oid.len(), 40 | 64)
             || !oid.bytes().all(|byte| byte.is_ascii_hexdigit())
         {
+            return Err(malformed());
+        }
+
+        let indexed_path = &record[tab + 1..];
+        if indexed_path != expected {
+            // The literal pathspec also selects files below a hook-named directory.
+            // Their headers still have to be valid, but their stages do not belong to the hook.
+            let descendant = indexed_path
+                .strip_prefix(expected)
+                .and_then(|suffix| suffix.strip_prefix(b"/"));
+            if descendant.is_some_and(|suffix| {
+                suffix
+                    .split(|&byte| byte == b'/')
+                    .all(|part| !matches!(part, b"" | b"." | b".."))
+            }) {
+                continue;
+            }
             return Err(malformed());
         }
 
@@ -970,6 +985,23 @@ mod tests {
         }
         let resolved = row("100755", &sha1, "0");
         let unresolved = row("100755", &sha1, "2");
+        let descendant = |row: &str, suffix: &str| row.replace(path, &format!("{path}/{suffix}"));
+        let nested = descendant(&unresolved, "fixtures/readme.txt");
+        let leaf = descendant(&resolved, "readme.txt");
+        assert_eq!(
+            parse_hook_index_records(format!("{nested}{leaf}").as_bytes(), path),
+            Ok(Vec::new())
+        );
+        assert_eq!(
+            parse_hook_index_records(format!("{nested}{resolved}{leaf}").as_bytes(), path),
+            Ok(vec![HookIndexEntry {
+                mode: "100755".into(),
+                stage: 0
+            }])
+        );
+        let mut non_utf8 = resolved.trim_end_matches('\0').as_bytes().to_vec();
+        non_utf8.extend_from_slice(b"/fixture-\xff\0");
+        assert_eq!(parse_hook_index_records(&non_utf8, path), Ok(Vec::new()));
         let partial = resolved.trim_end_matches('\0').to_owned();
         let malformed = [
             partial,
@@ -985,6 +1017,14 @@ mod tests {
             row("100755", &sha1, "4"),
             row("100755", &sha1, "02"),
             row("100755", &sha1, "0 extra"),
+            descendant(&row("100755", &sha1, "4"), "fixture"),
+            descendant(&row("10075a", &sha1, "0"), "fixture"),
+            nested.trim_end_matches('\0').to_owned(),
+            descendant(&resolved, ""),
+            descendant(&resolved, "nested//fixture"),
+            descendant(&resolved, "./fixture"),
+            descendant(&resolved, "../fixture"),
+            resolved.replace(path, &format!("{path}-other/fixture")),
         ];
         for record in malformed {
             assert_eq!(

@@ -114,7 +114,7 @@ All 13 captured nextest failures returned `RED_EVIDENCE_OK` before implementing 
 - Task 1's five unit and three integration checks passed twice. The final semantic filter passed 14 tests. The real curl loopback test and all four TypeSafe stub integration checks passed.
 - The real curl test used identical valid JSON for HTTP 200 and HTTP 503. It counted one request in each case and checked the resulting template bytes. HTTP 200 published the edit and HTTP 503 withheld it with exit 1. Neither response text nor the synthetic credential reached output.
 - The stub controls covered thresholds and normalization, timeout, malformed JSON, an unknown choice and an unexpected key. Curl's child environment recorded the key as absent and PATH as present. The first curl argument disables default config. The production endpoint remains fixed.
-- Formatting, Clippy with warnings denied, cargo test, cargo-deny and cargo-machete exited zero. The full suite passed 528 unit tests and @E2E@ integration tests with one existing corpus generator ignored. Dependency files match the starting revision and Graphify was refreshed.
+- Formatting, Clippy with warnings denied, cargo test, cargo-deny and cargo-machete exited zero. The full suite passed 528 unit tests and 130 integration tests with one existing corpus generator ignored. Dependency files match the starting revision and Graphify was refreshed.
 
 ## Deviations from Plan
 

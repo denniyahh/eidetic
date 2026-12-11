@@ -112,7 +112,7 @@ All six recorded nextest failures returned `RED_EVIDENCE_OK` before implementati
 - The three Task 1 checks passed twice. The five Task 2 checks and six Task 3 checks passed. The 16 outcome rows produced zero TypeSafe requests, including non-UTF-8 local and upstream text, missing templates, symlinks and read failures.
 - The unreadable fixtures verified that each read failed with the test user's permissions. Both CLI runs reported classification failure and exited 2.
 - The bare-repo fixture used a local `gh` stub. Its proposal left the canonical branch untouched and omitted the publication line. The direct-push control advanced the canonical branch and reported publication.
-- The CLI has no remaining bare exit-1 or exit-2 literals. Formatting, Clippy, cargo test, cargo-deny and cargo-machete exited zero. The full suite passed 530 unit tests and @E2E@ integration tests, with one existing corpus generator ignored.
+- The CLI has no remaining bare exit-1 or exit-2 literals. Formatting, Clippy, cargo test, cargo-deny and cargo-machete exited zero. The full suite passed 530 unit tests and 135 integration tests, with one existing corpus generator ignored.
 - Graphify refreshed the final code and found one production semantic-evaluation call site. The dependency files match the starting revision. TypeSafe tests used only local stubs or the existing loopback fixture with synthetic credentials.
 
 ## Deviations from Plan

@@ -95,7 +95,7 @@ All three recorded nextest failures returned `RED_EVIDENCE_OK` before implementi
 - All three focused push checks passed twice, including the tracer rerun. All three focused init checks passed.
 - The changed-push fixture observed exit 2 after its remote received the edit and confirmed that local state stayed unchanged. Its writable control exited 0 and recorded the new ancestor. The no-op fixture returned 0 and left the read-only state and remote ref unchanged; its edited control returned 2.
 - The write-only file fixture proved init wrote the template before the subsequent baseline read failed. The unreadable-template fixture reached the missing-file comparison. Both produced their specific hard-failure messages and both succeeded after permissions were restored.
-- Formatting, Clippy, cargo test, cargo-deny and cargo-machete exited zero. The full suite passed 539 unit tests and @E2E@ integration tests with one existing test ignored. Cargo-deny reported three yank warnings and one duplicate-dependency warning. The refreshed graph has 4,293 nodes and 8,730 edges. The dependency files match the starting revision.
+- Formatting, Clippy, cargo test, cargo-deny and cargo-machete exited zero. The full suite passed 539 unit tests and 144 integration tests with one existing test ignored. Cargo-deny reported three yank warnings and one duplicate-dependency warning. The refreshed graph has 4,293 nodes and 8,730 edges. The dependency files match the starting revision.
 
 ## Deviations from Plan
 

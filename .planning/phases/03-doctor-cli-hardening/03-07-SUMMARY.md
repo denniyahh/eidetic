@@ -99,7 +99,7 @@ The first pass missed five audit mutants and two CLI mutants. Added failure cont
 | --- | --- | --- |
 | `cargo fmt --check` | 0 | Passed |
 | `cargo clippy --workspace --all-targets -- -D warnings` | 0 | Passed |
-| Full `cargo test`, x86_64 Linux | 0 | 542 unit tests and @E2E@ integration tests passed. One existing corpus generator stayed ignored. |
+| Full `cargo test`, x86_64 Linux | 0 | 542 unit tests and 146 integration tests passed. One existing corpus generator stayed ignored. |
 | Targeted exit table and README tests, x86_64 macOS | 0 | Both passed |
 | `cargo check --locked --tests --target x86_64-pc-windows-msvc` | 0 | Compiled, with five existing warnings |
 | `cargo deny --format json check` | 0 | No advisory errors |

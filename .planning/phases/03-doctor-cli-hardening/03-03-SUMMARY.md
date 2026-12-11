@@ -111,7 +111,7 @@ All eleven recorded failing nextest cases returned `RED_EVIDENCE_OK` before the 
 - All six focused discovery checks passed twice, including the tracer rerun. The eight focused include and worktree checks passed. The final audit test filter passed 22 cases, including all four Task 3 controls.
 - Integration controls verified relative, absolute and home-relative include values, another existing file, a missing file and both shared and worktree-only config. Config bytes matched before and after each checked doctor run.
 - Fixture worktrees and their registration files were confined to temporary repositories. The Phase 03 repository's registered worktree paths matched before and after the test suite.
-- Formatting, Clippy with warnings denied, cargo test, cargo-deny and cargo-machete exited zero. The full suite passed 511 unit and @E2E@ e2e tests with one existing corpus generator ignored. Graphify was refreshed and the dependency files match the starting revision.
+- Formatting, Clippy with warnings denied, cargo test, cargo-deny and cargo-machete exited zero. The full suite passed 511 unit and 125 e2e tests with one existing corpus generator ignored. Graphify was refreshed and the dependency files match the starting revision.
 
 ## Deviations from Plan
 

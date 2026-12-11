@@ -121,7 +121,7 @@ Concurrent end-to-end behavior remains unverified. This includes the expected ex
 - All 407 sync unit tests and the four focused CLI controls passed in both Task 1 runs. The final Task 2 run passed five focused unit tests and six focused CLI tests.
 - The local-stub request contained the home and XDG placeholders in the applicable fields, and the recorded candidate bytes matched the staged bytes. The local bare remote preserved CRLF and its committed template bytes matched the evaluated candidate.
 - The bad-root rows sent zero requests with and without force. The unforced case returned 1, and the forced case published the fixture edit and reported the advisory.
-- Formatting, Clippy, cargo test, cargo-deny and cargo-machete exited zero. The suite passed 535 unit and @E2E@ integration tests. One existing corpus-generator test stayed ignored. Graphify refreshed the Phase 03 worktree and the dependency files match the starting revision.
+- Formatting, Clippy, cargo test, cargo-deny and cargo-machete exited zero. The suite passed 535 unit and 139 integration tests. One existing corpus-generator test stayed ignored. Graphify refreshed the Phase 03 worktree and the dependency files match the starting revision.
 
 ## Next Plan
 

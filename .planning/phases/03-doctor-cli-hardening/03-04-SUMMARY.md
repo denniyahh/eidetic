@@ -105,7 +105,7 @@ All four recorded failures returned `RED_EVIDENCE_OK` before their corresponding
 - All three Task 1 focused checks passed twice, including the tracer rerun. All seven Task 2 tests passed, including disk metadata error handling, order, actual staged modes, the corrupt index and the restored index.
 - The corrupt fixture and restored index stayed byte-for-byte unchanged across doctor calls. The hook reports went from Fail with exit 2 to Pass with exit 0 after restoring the fixture bytes.
 - The source checks detected the previous existence test, zero-length fallback and index-output fallback on the starting revision. The final source passed the same checks and retained two defaults for the host signing reads.
-- The full suite passed 516 unit tests and @E2E@ integration tests, with one existing corpus generator ignored. Formatting, Clippy, cargo-deny and cargo-machete exited zero. Graphify was refreshed and the dependency files match the starting revision.
+- The full suite passed 516 unit tests and 127 integration tests, with one existing corpus generator ignored. Formatting, Clippy, cargo-deny and cargo-machete exited zero. Graphify was refreshed and the dependency files match the starting revision.
 
 ## Deviations from Plan
 

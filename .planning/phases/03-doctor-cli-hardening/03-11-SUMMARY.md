@@ -72,7 +72,7 @@ Both failures returned `RED_EVIDENCE_OK` with fresh JUnit evidence. The signer t
 
 ## Verification
 
-- The full Linux suite passed 543 unit tests and @E2E@ integration tests. One existing test stayed ignored.
+- The full Linux suite passed 543 unit tests and 149 integration tests. One existing test stayed ignored.
 - Formatting, Clippy, cargo-deny and cargo-machete exited 0. Cargo-deny still reported three yank warnings and one duplicate-dependency warning.
 - Windows test compilation exited 0. Only Linux runtime behavior was exercised in this plan.
 - Scoped nightly line and branch coverage exited 0 after 12 unit tests and 19 doctor integration tests. The report is `target/phase03-gap-11/coverage.txt`.

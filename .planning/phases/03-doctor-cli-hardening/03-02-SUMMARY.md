@@ -136,7 +136,7 @@ The remote-read helper covered `test_cli_direct_push_reads_the_remote_twice_from
 - The five text doctor checks passed twice, including the tracer rerun. The six JSON and repository checks and the four sync-status checks passed.
 - The diff guard exited 1 with an injected direct `Some(1)` assertion and exited 0 after its removal. Exactly two bare TypeSafe exits remain in main, with seven uses of `EXIT_DRIFT`.
 - The `ude-sync-status-example` block passed POSIX syntax checking and ran unchanged against the built CLI in clean, locally modified and corrupt-state fixtures. The corrupt-state run preserved exit 2.
-- `cargo fmt --check`, Clippy with warnings denied, `cargo test`, cargo-deny and cargo-machete exited zero. The suite passed 502 unit and @E2E@ e2e tests. One existing corpus generator stayed ignored.
+- `cargo fmt --check`, Clippy with warnings denied, `cargo test`, cargo-deny and cargo-machete exited zero. The suite passed 502 unit and 121 e2e tests. One existing corpus generator stayed ignored.
 - Graphify refreshed the Phase 03 worktree. The dependency declarations and lockfile match the plan's starting revision.
 
 ## Deviations from Plan

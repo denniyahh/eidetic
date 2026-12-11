@@ -109,7 +109,7 @@ All six recorded nextest failures returned `RED_EVIDENCE_OK` before their corres
 - Separate config-lock and index-lock fixtures verified exit 2 for include.path, core.hooksPath and update-index. Removing each lock let the same project initialize with exit 0 and produced the expected config values and 100755 hook index entry.
 - The config-value unit test verified an unset key, separate ordered values with an embedded newline, and an invalid Git repository. Init preserved two existing includes, added the root include once, kept a removed tracked hook absent, and succeeded on a partial template tree.
 - The permission unit test verified a missing-script metadata failure, a skipped optional script and successful execute-bit application. The production helper propagates errors from the permission change itself.
-- Formatting, Clippy, cargo test, cargo-deny and cargo-machete exited zero. The full suite passed 539 unit and @E2E@ integration tests. One existing corpus generator stayed ignored. Graphify was refreshed and the dependency files match the starting revision.
+- Formatting, Clippy, cargo test, cargo-deny and cargo-machete exited zero. The full suite passed 539 unit and 141 integration tests. One existing corpus generator stayed ignored. Graphify was refreshed and the dependency files match the starting revision.
 
 ## Deviations from Plan
 

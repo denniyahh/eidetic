@@ -1071,6 +1071,93 @@ fn doctor_signers_report(output: &Output) -> serde_json::Value {
 
 #[cfg(unix)]
 #[test]
+fn test_doctor_accepts_opaque_signer_comments() {
+    use std::time::{Duration, Instant};
+
+    let home = DoctorHome::new();
+    let path = home.config.join("git/allowed_signers");
+    let signer = ed25519_signer_line("alice@example.com");
+    let key = signer.trim_end().split_ascii_whitespace().last().unwrap();
+    let ssh_keygen = which::which("ssh-keygen").ok();
+    if ssh_keygen.is_none() {
+        eprintln!("OpenSSH comparison unavailable: ssh-keygen is missing");
+    }
+
+    let prefix = format!("# fixture header\r\n{} fixture comment ", signer.trim_end());
+    let mut outcomes = Vec::new();
+    for (label, comment_byte) in [("ASCII comment", b'A'), ("opaque comment", 0xff)] {
+        let mut bytes = prefix.as_bytes().to_vec();
+        bytes.extend_from_slice(&[comment_byte, b'\r', b'\n']);
+        fs::write(&path, bytes).unwrap();
+        if let Some(program) = &ssh_keygen {
+            let mut child = Command::new(program)
+                .args(["-Y", "match-principals", "-I", "alice@example.com", "-f"])
+                .arg(&path)
+                .current_dir(&home.home)
+                .env_clear()
+                .env("HOME", &home.home)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("run ssh-keygen match-principals");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let status = loop {
+                if let Some(status) = child.try_wait().expect("wait for ssh-keygen") {
+                    break status;
+                }
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    child.wait().expect("reap timed-out ssh-keygen");
+                    panic!("ssh-keygen control timed out");
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            assert!(status.success(), "OpenSSH rejected {label}: {status}");
+        }
+        outcomes.push((
+            label,
+            home.doctor(&["doctor", "--host"]),
+            home.doctor(&["doctor", "--host", "--format", "json"]),
+        ));
+    }
+
+    for (label, text, json) in outcomes {
+        assert_eq!(text.status.code(), Some(0), "{label}: {}", outputs(&text));
+        assert_eq!(json.status.code(), Some(0), "{label}: {}", outputs(&json));
+        assert_eq!(doctor_signers_report(&json)["status"]["status"], "Pass");
+        for out in [text, json] {
+            let rendered = outputs(&out);
+            assert!(!rendered.contains("fixture comment"));
+            assert!(!rendered.contains(key));
+        }
+    }
+
+    let mut malformed = prefix.into_bytes();
+    let body_position = malformed.len() - " fixture comment ".len() - 1;
+    malformed[body_position] = 0xff;
+    malformed.extend_from_slice(b"A\r\n");
+    fs::write(&path, malformed).unwrap();
+    for args in [
+        &["doctor", "--host"][..],
+        &["doctor", "--host", "--format", "json"][..],
+    ] {
+        let out = home.doctor(args);
+        assert_eq!(out.status.code(), Some(2), "{}", outputs(&out));
+        let rendered = outputs(&out);
+        for fragment in [path.to_str().unwrap(), "line 2", "not valid Base64"] {
+            assert!(
+                rendered.contains(fragment),
+                "missing {fragment}: {rendered}"
+            );
+        }
+        assert!(!rendered.contains("fixture comment"));
+        assert!(!rendered.contains(key));
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn test_doctor_reports_truncated_ed25519_signer_as_critical() {
     let home = DoctorHome::new();
     let path = home.config.join("git/allowed_signers");

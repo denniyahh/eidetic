@@ -1231,7 +1231,9 @@ fn main() {
                                 );
                             }
 
-                            if let Some(ref cache) = remote_cache {
+                            if completion.synchronized_files.is_some()
+                                && let Some(ref cache) = remote_cache
+                            {
                                 println!(
                                     "  {} Pushing synchronized templates to remote repository...",
                                     "==>".cyan()
@@ -1371,7 +1373,8 @@ fn describe_push_completion(
     other_skips: bool,
 ) -> PushCompletion {
     PushCompletion {
-        synchronized_files: Some(synced_files),
+        synchronized_files: (synced_files != 0 || skipped_changed.is_empty())
+            .then_some(synced_files),
         stale_lines: skipped_changed
             .iter()
             .map(|file| {
@@ -2468,6 +2471,14 @@ mod tests {
         assert_eq!(
             only_skipped.synchronized_files, None,
             "only a stale skip cannot report publication"
+        );
+        let clean_noop = describe_push_completion(0, &[], false);
+        assert_eq!(clean_noop.synchronized_files, Some(0));
+        assert_eq!(clean_noop.exit_code, None);
+        assert!(clean_noop.stale_lines.is_empty());
+        assert_eq!(
+            describe_push_completion(0, &[], true).exit_code,
+            Some(EXIT_DRIFT)
         );
     }
 

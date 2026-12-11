@@ -1564,6 +1564,37 @@ fn typesafe_after_push_line(
     }
 }
 
+enum ScannedRuleRequest<F> {
+    LocalFinding(F),
+    OriginalFinding(F),
+    Evaluated(Result<semantic::SemanticDriftVerdict, String>),
+}
+
+fn scan_and_evaluate_rule_versions<F>(
+    publish_path: &Path,
+    (local_text, local_sent): (&str, &str),
+    (original_text, original_sent): (&str, &str),
+    mut scan_bytes: impl FnMut(&[u8], &Path) -> Option<F>,
+    evaluate: impl FnOnce(&str, &str) -> Result<semantic::SemanticDriftVerdict, String>,
+) -> ScannedRuleRequest<F> {
+    let mut scan = |original: &str, sent: &str| {
+        scan_bytes(original.as_bytes(), publish_path).or_else(|| {
+            if original == sent {
+                None
+            } else {
+                scan_bytes(sent.as_bytes(), publish_path)
+            }
+        })
+    };
+    if let Some(finding) = scan(local_text, local_sent) {
+        return ScannedRuleRequest::LocalFinding(finding);
+    }
+    if let Some(finding) = scan(original_text, original_sent) {
+        return ScannedRuleRequest::OriginalFinding(finding);
+    }
+    ScannedRuleRequest::Evaluated(evaluate(original_sent, local_sent))
+}
+
 fn approve_typesafe_rules(
     typesafe: &semantic::TypeSafeClient,
     candidate_rules: &Path,
@@ -1575,37 +1606,35 @@ fn approve_typesafe_rules(
     let force = matches!(fallback, sync::AgentRules::Forced);
     let sanitizer = sanitizer::Sanitizer::new();
     let publish_path = Path::new(TYPESAFE_AGENTS_TEMPLATE);
-    let scan = |original: &str, sent: &str| {
-        sanitizer
-            .scan_bytes(original.as_bytes(), publish_path)
-            .or_else(|| {
-                if original == sent {
-                    None
-                } else {
-                    sanitizer.scan_bytes(sent.as_bytes(), publish_path)
-                }
-            })
+    let verdict = match scan_and_evaluate_rule_versions(
+        publish_path,
+        (local_text, local_sent),
+        (upstream_text, upstream_sent),
+        |bytes, path| sanitizer.scan_bytes(bytes, path),
+        |original, candidate| typesafe.evaluate_drift("AGENTS.md", original, candidate),
+    ) {
+        ScannedRuleRequest::LocalFinding(finding) => {
+            eprintln!(
+                "  {} Security Gate: Secret detected in {} before API transmission: {}",
+                "✗".red(),
+                candidate_rules.display(),
+                finding.reason()
+            );
+            std::process::exit(EXIT_DRIFT);
+        }
+        ScannedRuleRequest::OriginalFinding(finding) => {
+            let reason = format!(
+                "the upstream template {} holds a secret ({}); nothing was sent",
+                upstream_rules.display(),
+                finding.reason()
+            );
+            eprintln!("{}", typesafe_not_authorised_line(&reason, force));
+            return fallback;
+        }
+        ScannedRuleRequest::Evaluated(verdict) => verdict,
     };
-    if let Some(finding) = scan(local_text, local_sent) {
-        eprintln!(
-            "  {} Security Gate: Secret detected in {} before API transmission: {}",
-            "✗".red(),
-            candidate_rules.display(),
-            finding.reason()
-        );
-        std::process::exit(EXIT_DRIFT);
-    }
-    if let Some(finding) = scan(upstream_text, upstream_sent) {
-        let reason = format!(
-            "the upstream template {} holds a secret ({}); nothing was sent",
-            upstream_rules.display(),
-            finding.reason()
-        );
-        eprintln!("{}", typesafe_not_authorised_line(&reason, force));
-        return fallback;
-    }
 
-    match typesafe.evaluate_drift("AGENTS.md", upstream_sent, local_sent) {
+    match verdict {
         Ok(semantic::SemanticDriftVerdict::PolicyShift) if !force => {
             eprintln!(
                 "  {} TypeSafe Verdict: [policy_shift] Staged rule modification alters or weakens core governance policies.",
@@ -2482,6 +2511,34 @@ mod tests {
                 assert_eq!(line, None, "{outcome:?}");
             }
         }
+    }
+
+    #[test]
+    fn test_typesafe_request_preparation_uses_classified_snapshot() {
+        let path = Path::new(TYPESAFE_AGENTS_TEMPLATE);
+        let raw_original = "Read /home/fixture/reference.\r\n";
+        let raw_local = "Read /home/fixture/notes.\n";
+        let expected_original = "Read {{ user.home }}/reference.\r\n";
+        let expected_local = "Read {{ user.home }}/notes.\r\n";
+        // The legacy request accepts independently prepared inputs.
+        let independent_candidate = "Read {{ user.home }}/other notes.\r\n";
+        let mut request = None;
+        let result = scan_and_evaluate_rule_versions(
+            path,
+            (raw_local, independent_candidate),
+            (raw_original, expected_original),
+            |_, _| None::<()>,
+            |original, local| {
+                request = Some((original.to_owned(), local.to_owned()));
+                Ok(semantic::SemanticDriftVerdict::BenignRephrase)
+            },
+        );
+        assert!(matches!(result, ScannedRuleRequest::Evaluated(Ok(_))));
+        assert_eq!(
+            request,
+            Some((expected_original.to_owned(), expected_local.to_owned())),
+            "request must be derived from the classified snapshot"
+        );
     }
 
     #[test]

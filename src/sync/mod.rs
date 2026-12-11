@@ -4350,6 +4350,28 @@ mod tests {
     }
 
     #[test]
+    fn test_agent_rules_approval_requires_matching_snapshots() {
+        let original = b"Original fixture rule.\r\n";
+        let local = b"Candidate fixture rule.\n";
+        let published = b"Candidate fixture rule.\r\n";
+        let policy = AgentRules::authorise(published);
+        // Adapt the candidate-only predicate to the new comparison inputs.
+        let permits =
+            |_original: &[u8], _local: &[u8], candidate: &[u8]| policy.permits_bytes(candidate);
+        assert!(permits(original, local, published));
+        assert!(
+            !permits(b"Different fixture rule.\r\n", local, published),
+            "an original-only change must invalidate approval"
+        );
+        assert!(!permits(
+            original,
+            b"Candidate fixture rule.\r\n",
+            published
+        ));
+        assert!(!permits(original, local, b"Different fixture rule.\r\n"));
+    }
+
+    #[test]
     fn test_agent_rules_rows() {
         for (rules, edit, deletion, matches, mismatch) in [
             (AgentRules::Withheld, false, false, false, false),

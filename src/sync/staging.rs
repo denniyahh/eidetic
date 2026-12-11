@@ -186,7 +186,7 @@ impl StagedTransaction {
         let mut applied = Vec::with_capacity(total);
         for StagedWrite { rel, target, temp } in writes {
             let replaced = applied.len();
-            super::validate_safe_write_target(&self.root, &rel).map_err(|reason| {
+            checked_replacement_target(&self.root, &rel).map_err(|reason| {
                 format!(
                     "Refusing to replace {}: {reason} ({replaced} of {total} files were already replaced)",
                     rel.display()
@@ -222,6 +222,33 @@ impl StagedTransaction {
         self.created_dirs.clear();
         Ok(applied)
     }
+}
+
+fn checked_replacement_target(root: &Path, rel: &Path) -> Result<PathBuf, String> {
+    super::validate_safe_write_target(root, rel)
+}
+
+#[cfg(test)]
+#[test]
+fn test_checked_agent_write_keeps_stale_target() {
+    let root = tempfile::tempdir().unwrap();
+    let rel = Path::new("fixture-rule.txt");
+    let target = root.path().join(rel);
+    let approved = b"Approved fixture original.\n";
+    fs::write(&target, approved).unwrap();
+    assert_eq!(
+        checked_replacement_target(root.path(), rel),
+        Ok(target.clone())
+    );
+
+    let changed = b"Different fixture original.\n";
+    fs::write(&target, changed).unwrap();
+    let decision = checked_replacement_target(root.path(), rel);
+    assert_eq!(fs::read(&target).unwrap(), changed);
+    assert!(
+        decision.is_err(),
+        "the replacement check must withhold a stale fixture target"
+    );
 }
 
 impl Drop for StagedTransaction {

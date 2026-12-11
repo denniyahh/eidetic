@@ -130,6 +130,8 @@ fn existing_text_eol_style(path: &Path) -> Option<EolStyle> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ValidatedBlobs {
     digests: std::collections::BTreeMap<PathBuf, String>,
+    #[cfg(test)]
+    guarded_originals: std::collections::BTreeMap<PathBuf, String>,
 }
 
 impl ValidatedBlobs {
@@ -4455,6 +4457,106 @@ fn check_for_override(local_root: &Path, rel: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_push_updates_all_skipped_keeps_existing_ledger() {
+        let engine = SyncEngine::new();
+        let local = tempdir().unwrap();
+        let upstream = tempdir().unwrap();
+        let rel = Path::new(AGENT_RULE_PATH);
+        let target = map_to_upstream(upstream.path(), rel).unwrap();
+        fs::create_dir_all(local.path().join(".agents")).unwrap();
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let original = b"First fixture original.\n";
+        let changed = b"Different fixture original.\n";
+        let candidate = b"Fixture candidate.\n";
+        fs::write(local.path().join(rel), candidate).unwrap();
+        fs::write(&target, changed).unwrap();
+        let mut state = ProjectState::default();
+        state.record_file(
+            rel,
+            SyncEngine::fingerprint(changed),
+            Some(String::from_utf8(changed.to_vec()).unwrap()),
+        );
+        state.save_to_dir(local.path()).unwrap();
+        let ledger = local.path().join(".ude/state.json");
+        let mut before = fs::read(&ledger).unwrap();
+        before.extend_from_slice(b"\n\n  \n");
+        fs::write(&ledger, &before).unwrap();
+        let approval = AgentRules::authorise(original, candidate, candidate);
+
+        let result = engine.push_updates(
+            local.path(),
+            upstream.path(),
+            "/home/fixture",
+            "/home/fixture/.config",
+            approval,
+            true,
+        );
+        let PushResult::Success {
+            synced_files,
+            staged_files,
+            updated_records,
+            skipped_changed,
+            validated_blobs,
+            ..
+        } = result
+        else {
+            panic!("the inert stale edit should be an observed skip: {result:?}");
+        };
+        assert_eq!(synced_files, 0);
+        assert!(staged_files.is_empty() && updated_records.is_empty());
+        assert_eq!(skipped_changed, [rel.to_path_buf()]);
+        assert!(validated_blobs.digests.is_empty());
+        assert_eq!(fs::read(target).unwrap(), changed);
+        assert_eq!(ProjectState::load_from_dir(local.path()).unwrap(), state);
+        assert_eq!(
+            fs::read(ledger).unwrap(),
+            before,
+            "an all-skipped push must not rewrite the ledger"
+        );
+    }
+
+    #[test]
+    fn test_remote_agent_approval_requires_fetched_original() {
+        let git = GitFixture::new();
+        let engine = SyncEngine::new().with_extra_env(git.gitconfig_env());
+        let repo = tempdir().unwrap();
+        git.run(repo.path(), &["init", "-b", "main"]);
+        let file = repo.path().join("fixture-rule.txt");
+        let base = b"Fixture original.\n";
+        fs::write(&file, base).unwrap();
+        git.run(repo.path(), &["add", "fixture-rule.txt"]);
+        git.run(repo.path(), &["commit", "-m", "fixture base"]);
+        let fetched = git.output(repo.path(), &["rev-parse", "HEAD"]);
+        let target = PublishTarget {
+            checkout: repo.path(),
+            remote_url: "",
+            branch: "main",
+            fetched_sha: &fetched,
+        };
+        let staged = std::slice::from_ref(&file);
+        let mut record = ValidatedBlobs::from_files(staged);
+        record.guarded_originals.insert(
+            file.clone(),
+            SyncEngine::fingerprint(b"Fixture original.\r\n"),
+        );
+        assert!(
+            engine
+                .require_fetched_head_holds(&target, staged, &record)
+                .is_ok()
+        );
+        record.guarded_originals.insert(
+            file.clone(),
+            SyncEngine::fingerprint(b"Different fixture original.\n"),
+        );
+        assert!(
+            engine
+                .require_fetched_head_holds(&target, staged, &record)
+                .is_err(),
+            "a different approved original must fail fetched-base validation"
+        );
+    }
 
     #[test]
     fn test_publish_bytes_matches_push_staging() {

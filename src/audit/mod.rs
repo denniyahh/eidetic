@@ -207,12 +207,9 @@ impl Auditor {
         let hooks_dir = toplevel.join("scripts/hooks");
         for hook in &["commit-msg", "pre-commit", "pre-push"] {
             let hook_file = hooks_dir.join(hook);
-            let status = match hook_disk_status(hook, &hook_file) {
-                Err(status) => status,
-                Ok(disk_exec) => {
-                    hook_mode_status(hook, disk_exec, &hook_index_modes(toplevel, hook))
-                }
-            };
+            let disk = hook_disk_status(hook, &hook_file);
+            let index = hook_index_modes(toplevel, hook);
+            let status = hook_mode_status(hook, disk, &index);
             reports.push(AuditReport {
                 category: "Git Hooks".to_string(),
                 name: format!("Hook: {hook}"),
@@ -295,42 +292,43 @@ fn hook_index_modes(toplevel: &Path, hook: &str) -> Result<Vec<String>, String> 
 /// Combines both permission findings or reports an index read error or merge conflict.
 fn hook_mode_status(
     hook: &str,
-    disk_exec: Option<bool>,
+    disk: Result<Option<bool>, CheckStatus>,
     index: &Result<Vec<String>, String>,
 ) -> CheckStatus {
-    let index_mode = match index {
-        Err(error) => {
-            return CheckStatus::Fail(format!(
-                "Could not read the git index mode of scripts/hooks/{hook}: {error}"
-            ));
-        }
-        Ok(modes) if modes.len() > 1 => {
-            return CheckStatus::Warning(format!(
-                "Hook 'scripts/hooks/{hook}' has {} index entries (unresolved merge)",
-                modes.len()
-            ));
-        }
-        Ok(modes) => modes.first().map(String::as_str),
-    };
-    let mut warnings = Vec::new();
-    if disk_exec == Some(false) {
-        warnings.push(format!(
+    use CheckStatus::{Fail, Pass, Warning};
+    let disk = match disk {
+        Err(status) => status,
+        Ok(Some(false)) => Warning(format!(
             "Hook 'scripts/hooks/{hook}' is not executable on disk (run 'chmod +x scripts/hooks/{hook}')"
-        ));
-    }
-    match index_mode {
-        None | Some("100755") => {}
-        Some("100644") => warnings.push(format!(
-            "Hook 'scripts/hooks/{hook}' is tracked with non-executable mode 100644 in git index (run 'git update-index --chmod=+x scripts/hooks/{hook}')"
         )),
-        Some(mode) => warnings.push(format!(
-            "Hook 'scripts/hooks/{hook}' has unrecognized git index mode '{mode}'"
+        Ok(_) => Pass,
+    };
+    let index = match index {
+        Err(error) => Fail(format!(
+            "Could not read the git index mode of scripts/hooks/{hook}: {error}"
         )),
-    }
-    if warnings.is_empty() {
-        CheckStatus::Pass
-    } else {
-        CheckStatus::Warning(warnings.join("; "))
+        Ok(modes) if modes.len() > 1 => Warning(format!(
+            "Hook 'scripts/hooks/{hook}' has {} index entries (unresolved merge)",
+            modes.len()
+        )),
+        Ok(modes) => match modes.first().map(String::as_str) {
+            None | Some("100755") => Pass,
+            Some("100644") => Warning(format!(
+                "Hook 'scripts/hooks/{hook}' is tracked with non-executable mode 100644 in git index (run 'git update-index --chmod=+x scripts/hooks/{hook}')"
+            )),
+            Some(mode) => Warning(format!(
+                "Hook 'scripts/hooks/{hook}' has unrecognized git index mode '{mode}'"
+            )),
+        },
+    };
+    match (disk, index) {
+        (Pass, status) | (status, Pass) => status,
+        (Fail(disk), Fail(index) | Warning(index)) | (Warning(disk), Fail(index)) => {
+            Fail(format!("{disk}; {index}"))
+        }
+        (Warning(disk), Warning(index)) => Warning(format!("{disk}; {index}")),
+        // The disk probe currently returns only Pass, Warning or Fail.
+        (disk, _) => disk,
     }
 }
 
@@ -719,11 +717,19 @@ mod tests {
             ),
             (
                 Ok(vec!["100755".into(), "100644".into()]),
-                std::array::from_fn(|_| Warning(merged.into())),
+                [
+                    Warning(merged.into()),
+                    Warning(format!("{disk}; {merged}")),
+                    Warning(merged.into()),
+                ],
             ),
             (
                 Err("fixture index failure".into()),
-                std::array::from_fn(|_| Fail(fail.into())),
+                [
+                    Fail(fail.into()),
+                    Fail(format!("{disk}; {fail}")),
+                    Fail(fail.into()),
+                ],
             ),
         ];
         for (modes, expectations) in cases {
@@ -732,7 +738,7 @@ mod tests {
                 .zip(expectations)
             {
                 assert_eq!(
-                    hook_mode_status("pre-push", disk, &modes),
+                    hook_mode_status("pre-push", Ok(disk), &modes),
                     expected,
                     "disk={disk:?}, index={modes:?}"
                 );
@@ -740,12 +746,26 @@ mod tests {
         }
         for mode in ["160000", "1007550"] {
             assert_eq!(
-                hook_mode_status("pre-push", Some(true), &Ok(vec![mode.into()])),
+                hook_mode_status("pre-push", Ok(Some(true)), &Ok(vec![mode.into()])),
                 Warning(format!(
                     "Hook 'scripts/hooks/pre-push' has unrecognized git index mode '{mode}'"
                 ))
             );
         }
+
+        let disk_failure = || Err(Fail("fixture disk failure".into()));
+        assert_eq!(
+            hook_mode_status(
+                "pre-push",
+                disk_failure(),
+                &Err("fixture index failure".into())
+            ),
+            Fail(format!("fixture disk failure; {fail}"))
+        );
+        assert_eq!(
+            hook_mode_status("pre-push", disk_failure(), &Ok(vec!["100644".into()])),
+            Fail(format!("fixture disk failure; {index}"))
+        );
     }
 
     #[test]

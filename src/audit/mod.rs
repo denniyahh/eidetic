@@ -122,51 +122,35 @@ impl Auditor {
             status: signers_status,
         });
 
-        // 3. Global git config GPG format
-        let mut gpg_format_cmd = std::process::Command::new("git");
-        gpg_format_cmd.args(["config", "--global", "--get", "gpg.format"]);
-        let gpg_format = crate::process::run_bounded(
-            gpg_format_cmd,
-            "git config gpg.format",
-            crate::process::LOCAL_TIMEOUT,
-        )
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-
+        // 3. Effective global Git signing format
         reports.push(AuditReport {
             category: "Git & SSH Security".to_string(),
             name: "Global Git SSH Signing Format".to_string(),
-            status: if gpg_format == "ssh" {
-                CheckStatus::Pass
-            } else {
-                CheckStatus::Critical(
+            status: match global_git_config("gpg.format", &[]) {
+                Ok(Some(value)) if value == b"ssh" => CheckStatus::Pass,
+                Ok(_) => CheckStatus::Critical(
                     "Global git gpg.format is not configured to 'ssh'".to_string(),
-                )
+                ),
+                Err(message) => CheckStatus::Critical(message),
             },
         });
 
-        // 4. Global git commit signing
-        let mut gpg_sign_cmd = std::process::Command::new("git");
-        gpg_sign_cmd.args(["config", "--global", "--get", "commit.gpgsign"]);
-        let gpg_sign = crate::process::run_bounded(
-            gpg_sign_cmd,
-            "git config commit.gpgsign",
-            crate::process::LOCAL_TIMEOUT,
-        )
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-
+        // 4. Effective global Git commit signing
         reports.push(AuditReport {
             category: "Git & SSH Security".to_string(),
             name: "Global Git Commit Signing".to_string(),
-            status: if gpg_sign == "true" {
-                CheckStatus::Pass
-            } else {
-                CheckStatus::Critical(
+            status: match global_git_config("commit.gpgsign", &["--type=bool"]) {
+                Ok(Some(value)) if value == b"true" => CheckStatus::Pass,
+                Ok(Some(value)) if value == b"false" => CheckStatus::Critical(
                     "Global git commit.gpgsign is not enabled ('true')".to_string(),
-                )
+                ),
+                Ok(None) => {
+                    CheckStatus::Critical("Global git commit.gpgsign is not configured".to_string())
+                }
+                Ok(Some(_)) => CheckStatus::Critical(
+                    "Git config commit.gpgsign did not return a valid boolean".to_string(),
+                ),
+                Err(message) => CheckStatus::Critical(message),
             },
         });
 
@@ -621,44 +605,46 @@ fn git_exit_flag(repo_path: &Path, args: &[&str], label: &str) -> Result<bool, S
     }
 }
 
-fn configured_signers_file() -> Result<Option<PathBuf>, String> {
-    const KEY: &str = "gpg.ssh.allowedSignersFile";
+/// Read one effective global value without exposing config contents in errors.
+fn global_git_config(key: &str, options: &[&str]) -> Result<Option<Vec<u8>>, String> {
     let mut cmd = std::process::Command::new("git");
-    cmd.args([
-        "config",
-        "--global",
-        "--includes",
-        "--null",
-        "--type=path",
-        "--get",
-        KEY,
-    ]);
-    let result = crate::process::run_bounded(
-        cmd,
-        "git config gpg.ssh.allowedSignersFile",
-        crate::process::LOCAL_TIMEOUT,
-    )?;
+    cmd.args(["config", "--global", "--includes", "--null"])
+        .args(options)
+        .args(["--get", key]);
+    let read_failure = || format!("Failed to read Git config {key}");
+    let mut result =
+        crate::process::run_bounded(cmd, "read global Git config", crate::process::LOCAL_TIMEOUT)
+            .map_err(|_| read_failure())?;
+
     if result.status.code() == Some(1) && result.stdout.is_empty() && result.stderr.is_empty() {
         return Ok(None);
     }
     if !result.status.success() {
+        return Err(read_failure());
+    }
+    if result.stdout.pop() != Some(0) || result.stdout.contains(&0) {
         return Err(format!(
-            "Failed to read Git config {KEY} ({})",
-            result.status
+            "Git config {key} did not return one NUL-terminated value"
         ));
     }
-    let path = result
-        .stdout
-        .strip_suffix(&[0])
-        .filter(|path| !path.is_empty() && !path.contains(&0))
-        .ok_or_else(|| format!("Git config {KEY} did not return a valid path"))?;
+    Ok(Some(result.stdout))
+}
+
+fn configured_signers_file() -> Result<Option<PathBuf>, String> {
+    const KEY: &str = "gpg.ssh.allowedSignersFile";
+    let Some(path) = global_git_config(KEY, &["--type=path"])? else {
+        return Ok(None);
+    };
+    if path.is_empty() {
+        return Err(format!("Git config {KEY} did not return a valid path"));
+    }
     #[cfg(unix)]
     let path = {
         use std::os::unix::ffi::OsStrExt;
-        std::ffi::OsStr::from_bytes(path)
+        std::ffi::OsStr::from_bytes(&path)
     };
     #[cfg(not(unix))]
-    let path = std::str::from_utf8(path)
+    let path = std::str::from_utf8(&path)
         .map_err(|_| format!("Git config {KEY} did not return a UTF-8 path"))?;
     Ok(Some(PathBuf::from(path)))
 }

@@ -1157,7 +1157,7 @@ fn test_doctor_accepts_opaque_signer_comments() {
             );
         }
         assert!(!rendered.contains("fixture comment"));
-        assert!(!rendered.contains(key));
+        assert!(!rendered.contains(&key[..key.len() - 1]));
     }
 }
 
@@ -1272,7 +1272,10 @@ fn test_doctor_host_uses_effective_global_signing() {
         let signing = read_signing();
         assert!(signing.status.success());
         assert_eq!(signing.stdout, format!("{value}\0").as_bytes());
-        doctor(spelling, code, "Pass", status);
+        let out = doctor(spelling, code, "Pass", status);
+        if value == "false" {
+            assert!(outputs(&out).contains("Global git commit.gpgsign is not enabled"));
+        }
     }
 
     let invalid = "fixture-invalid-bool";
@@ -1290,7 +1293,7 @@ fn test_doctor_host_uses_effective_global_signing() {
     assert_eq!(signing.status.code(), Some(1));
     assert!(signing.stdout.is_empty() && signing.stderr.is_empty());
     let missing = doctor("unset signing value", 2, "Pass", "Critical");
-    assert!(!outputs(&missing).contains("Failed to read Git config commit.gpgsign"));
+    assert!(outputs(&missing).contains("Global git commit.gpgsign is not configured"));
 
     let override_values = "[gpg]\n\tformat = \" ssh \"\n[commit]\n\tgpgsign = off\n";
     write_included("yes");
@@ -1310,6 +1313,71 @@ fn test_doctor_host_uses_effective_global_signing() {
     assert!(rendered.contains("Failed to read Git config commit.gpgsign"));
     assert!(!rendered.contains("bad config line"));
     assert!(!rendered.contains("broken fixture config"));
+}
+
+#[cfg(unix)]
+#[test]
+fn test_doctor_rejects_malformed_global_git_queries() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = DoctorHome::new();
+    let git = home.bin.join("git");
+    home.without_git();
+    for (command, expected) in [
+        (
+            "printf 'fixture-payload'",
+            "did not return one NUL-terminated value",
+        ),
+        (
+            r"printf 'ssh\000fixture-payload\000'",
+            "did not return one NUL-terminated value",
+        ),
+        (r"printf 'ssh\000'; exit 1", "Failed to read Git config"),
+        (
+            "printf 'fixture-payload' >&2; exit 1",
+            "Failed to read Git config",
+        ),
+    ] {
+        fs::write(
+            &git,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in\n  *gpg.format|*commit.gpgsign) {command} ;;\n  *) exit 1 ;;\nesac\n"
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+        let out = home.doctor(&["doctor", "--host", "--format", "json"]);
+        assert_eq!(out.status.code(), Some(2), "{}", outputs(&out));
+        assert_eq!(doctor_signers_report(&out)["status"]["status"], "Pass");
+        for name in ["Global Git SSH Signing Format", "Global Git Commit Signing"] {
+            let status = &doctor_host_report(&out, name)["status"];
+            assert_eq!(status["status"], "Critical", "{name}");
+            assert!(
+                status["message"].as_str().unwrap().contains(expected),
+                "{name}"
+            );
+        }
+        assert!(!outputs(&out).contains("fixture-payload"));
+    }
+
+    fs::write(
+        &git,
+        r#"#!/bin/sh
+case "$*" in
+  *gpg.format) printf 'ssh\000' ;;
+  *commit.gpgsign) printf 'fixture-payload\000' ;;
+  *gpg.ssh.allowedSignersFile) printf '\000' ;;
+  *) exit 1 ;;
+esac
+"#,
+    )
+    .unwrap();
+    let out = home.doctor(&["doctor", "--host", "--format", "json"]);
+    assert_eq!(out.status.code(), Some(2), "{}", outputs(&out));
+    let rendered = outputs(&out);
+    assert!(rendered.contains("did not return a valid boolean"));
+    assert!(rendered.contains("did not return a valid path"));
+    assert!(!rendered.contains("fixture-payload"));
 }
 
 #[cfg(unix)]

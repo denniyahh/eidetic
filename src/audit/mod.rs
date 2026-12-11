@@ -664,7 +664,7 @@ fn configured_signers_file() -> Result<Option<PathBuf>, String> {
 }
 
 fn audit_signers_file(path: &Path) -> CheckStatus {
-    let content = match std::fs::read_to_string(path) {
+    let content = match std::fs::read(path) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return CheckStatus::Critical(format!("Missing {}", path.display()));

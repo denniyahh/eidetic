@@ -72,13 +72,13 @@ fn is_field_separator(byte: u8) -> bool {
 }
 
 fn split_unquoted(
-    input: &str,
+    input: &[u8],
     is_separator: impl Fn(u8) -> bool,
     escape_quotes: bool,
-) -> Result<(&str, Option<&str>), SignerLineError> {
+) -> Result<(&[u8], Option<&[u8]>), SignerLineError> {
     let mut quoted = false;
     let mut previous = 0;
-    for (index, byte) in input.bytes().enumerate() {
+    for (index, byte) in input.iter().copied().enumerate() {
         if byte == b'"' && (!escape_quotes || previous != b'\\') {
             quoted = !quoted;
         } else if !quoted && is_separator(byte) {
@@ -147,11 +147,12 @@ fn validate_option(option: &str) -> Result<(), SignerLineError> {
     }
 }
 
-fn validate_options(mut field: &str) -> Result<(), SignerLineError> {
+fn validate_options(mut field: &[u8]) -> Result<(), SignerLineError> {
     loop {
         let (option, rest) = split_unquoted(field, |byte| byte == b',', true)?;
         // OpenSSH skips an empty item before another comma but rejects a trailing comma.
         if !option.is_empty() || rest.is_none() {
+            let option = std::str::from_utf8(option).map_err(|_| SignerLineError::BadOptions)?;
             validate_option(option)?;
         }
         let Some(rest) = rest else {
@@ -161,34 +162,47 @@ fn validate_options(mut field: &str) -> Result<(), SignerLineError> {
     }
 }
 
+fn signer_fields(input: &[u8]) -> impl Iterator<Item = &[u8]> {
+    input
+        .split(u8::is_ascii_whitespace)
+        .filter(|field| !field.is_empty())
+}
+
+fn known_key_type(field: &[u8]) -> Option<&str> {
+    let field = std::str::from_utf8(field).ok()?;
+    KEY_TYPES.contains(&field).then_some(field)
+}
+
 /// Validate a principal list and the key's SSH wire structure.
 ///
 /// The first field is the principal list. If the next field is a supported key
 /// type, the field after it is the encoded key. Otherwise, the next field must
-/// be options followed by the type and key. Text after the key is a comment.
-pub fn parse_signer_line(line: &str) -> Result<(), SignerLineError> {
+/// be options followed by the type and key. Bytes after the key are opaque.
+pub fn parse_signer_line(line: &[u8]) -> Result<(), SignerLineError> {
     use SignerLineError::*;
-    let line = line.trim_start_matches([' ', '\t']);
+    let line = line.trim_ascii_start();
     let (principals, rest) = split_unquoted(line, is_field_separator, false)?;
+    let principals = std::str::from_utf8(principals).map_err(|_| NoPrincipal)?;
     if !has_principal(principals) {
         return Err(NoPrincipal);
     }
-    let rest = rest.ok_or(NoPrincipal)?.trim_start_matches([' ', '\t']);
-    let mut fields = rest.split_ascii_whitespace();
+    let rest = rest.ok_or(NoPrincipal)?.trim_ascii_start();
+    let mut fields = signer_fields(rest);
     let candidate = fields.next().ok_or(NoPrincipal)?;
-    let declared = if KEY_TYPES.contains(&candidate) {
-        candidate
+    let declared = if let Some(declared) = known_key_type(candidate) {
+        declared
     } else {
         let (options, key) = split_unquoted(rest, is_field_separator, true)?;
-        fields = key.unwrap_or_default().split_ascii_whitespace();
+        fields = signer_fields(key.unwrap_or_default());
         let declared = fields
             .next()
-            .filter(|field| KEY_TYPES.contains(field))
+            .and_then(known_key_type)
             .ok_or(UnknownKeyType)?;
         validate_options(options)?;
         declared
     };
     let body = fields.next().ok_or(Truncated)?;
+    let body = std::str::from_utf8(body).map_err(|_| BadBase64)?;
     let decoded = Base64::decode_vec(body).map_err(|_| BadBase64)?;
     let mut wire = decoded.as_slice();
     if read_string(&mut wire)? != declared.as_bytes() {
@@ -248,14 +262,14 @@ fn read_string<'a>(wire: &mut &'a [u8]) -> Result<&'a [u8], SignerLineError> {
 }
 
 /// Validate all non-comment entries, preserving their original line numbers.
-pub fn audit_allowed_signers(content: &str) -> SignersAudit {
+pub fn audit_allowed_signers(content: &[u8]) -> SignersAudit {
     let mut result = SignersAudit {
         valid_keys: 0,
         issues: Vec::new(),
     };
-    for (index, line) in content.lines().enumerate() {
-        let line = line.trim_start();
-        if line.is_empty() || line.starts_with('#') {
+    for (index, line) in content.split(|&byte| byte == b'\n').enumerate() {
+        let line = line.trim_ascii_start();
+        if line.is_empty() || line.starts_with(b"#") {
             continue;
         }
         match parse_signer_line(line) {
@@ -327,7 +341,7 @@ mod tests {
             ),
         ];
         for (label, line, expected) in rows {
-            assert_eq!(parse_signer_line(&line), expected, "{label}");
+            assert_eq!(parse_signer_line(line.as_bytes()), expected, "{label}");
         }
     }
 
@@ -339,7 +353,7 @@ mod tests {
             signer("ssh-ed25519", &valid),
             signer("ssh-ed25519", &valid[..valid.len() - 4]),
         );
-        let result = audit_allowed_signers(&text);
+        let result = audit_allowed_signers(text.as_bytes());
         assert_eq!(result.valid_keys, 1);
         assert_eq!(
             result.issues,
@@ -349,9 +363,40 @@ mod tests {
             }]
         );
 
-        let result = audit_allowed_signers("  # comment\n\n");
+        let result = audit_allowed_signers(b"  # comment\n\n");
         assert_eq!(result.valid_keys, 0);
         assert!(result.issues.is_empty());
+    }
+
+    #[test]
+    fn test_signer_structure_requires_utf8_but_comments_are_opaque() {
+        use SignerLineError::*;
+
+        let body = Base64::encode_string(&key_blob("ssh-ed25519", &[&[7; 32]]));
+        let mut comments = b"  # raw comment \xff\r\n\r\n".to_vec();
+        let comment_only = audit_allowed_signers(&comments);
+        assert_eq!(comment_only.valid_keys, 0);
+        assert!(comment_only.issues.is_empty());
+
+        let quoted = format!(r#""a b" namespaces="x, y\"z" ssh-ed25519 {body}"#);
+        comments.extend_from_slice(quoted.as_bytes());
+        comments.extend_from_slice(b" \xff\r\n");
+        let report = audit_allowed_signers(&comments);
+        assert_eq!(report.valid_keys, 1);
+        assert!(report.issues.is_empty());
+
+        let defects: &[(&[u8], SignerLineError)] = &[
+            (b"a\xff@x ssh-ed25519 ", NoPrincipal),
+            (b"a@x namespaces=\"x\xff\" ssh-ed25519 ", BadOptions),
+            (b"a@x ssh-ed2551\xff ", UnknownKeyType),
+            (b"a@x ssh-ed25519 \xff", BadBase64),
+        ];
+        for &(prefix, error) in defects {
+            let mut line = prefix.to_vec();
+            line.extend_from_slice(body.as_bytes());
+            line.extend_from_slice(b" ignored comment \xff");
+            assert_eq!(parse_signer_line(&line), Err(error));
+        }
     }
 
     #[test]
@@ -381,7 +426,7 @@ mod tests {
                 _ => panic!("unknown verdict on fixture line {}", index + 1),
             };
             assert_eq!(
-                parse_signer_line(&line.replacen("KEY", &key, 1)),
+                parse_signer_line(line.replacen("KEY", &key, 1).as_bytes()),
                 expected,
                 "fixture line {}",
                 index + 1
@@ -425,7 +470,7 @@ mod tests {
         use SignerLineError::{BadBase64, UnknownKeyType};
         for key_type in ["ssh-dss", "ssh-foo"] {
             assert_eq!(
-                parse_signer_line(&signer(key_type, &key_blob(key_type, &[]))),
+                parse_signer_line(signer(key_type, &key_blob(key_type, &[])).as_bytes()),
                 Err(UnknownKeyType),
                 "{key_type}"
             );
@@ -436,7 +481,7 @@ mod tests {
         );
         assert!(ecdsa.ends_with('='));
         assert_eq!(
-            parse_signer_line(ecdsa.trim_end_matches('=')),
+            parse_signer_line(ecdsa.trim_end_matches('=').as_bytes()),
             Err(BadBase64)
         );
     }
@@ -448,15 +493,18 @@ mod tests {
         modulus[0] = 0;
         let exponent = [1, 0, 1];
         let rsa = key_blob("ssh-rsa", &[&exponent, &modulus]);
-        assert_eq!(parse_signer_line(&signer("ssh-rsa", &rsa)), Ok(()));
         assert_eq!(
-            parse_signer_line(&signer("ssh-rsa", &key_blob("ssh-rsa", &[&exponent]))),
+            parse_signer_line(signer("ssh-rsa", &rsa).as_bytes()),
+            Ok(())
+        );
+        assert_eq!(
+            parse_signer_line(signer("ssh-rsa", &key_blob("ssh-rsa", &[&exponent])).as_bytes()),
             Err(Truncated)
         );
         let mut trailing = rsa;
         trailing.push(0);
         assert_eq!(
-            parse_signer_line(&signer("ssh-rsa", &trailing)),
+            parse_signer_line(signer("ssh-rsa", &trailing).as_bytes()),
             Err(TrailingBytes)
         );
         for (curve, point_len) in [("nistp256", 65), ("nistp384", 97), ("nistp521", 133)] {
@@ -464,7 +512,7 @@ mod tests {
             let point = vec![4; point_len];
             let blob = key_blob(&key_type, &[curve.as_bytes(), &point]);
             assert_eq!(
-                parse_signer_line(&signer(&key_type, &blob)),
+                parse_signer_line(signer(&key_type, &blob).as_bytes()),
                 Ok(()),
                 "{curve}"
             );
@@ -496,7 +544,7 @@ mod tests {
         ];
         for (key_type, blob, expected) in rejects {
             assert_eq!(
-                parse_signer_line(&signer(key_type, &blob)),
+                parse_signer_line(signer(key_type, &blob).as_bytes()),
                 Err(expected),
                 "{key_type}"
             );
@@ -504,17 +552,19 @@ mod tests {
         let sk_ed25519 = "sk-ssh-ed25519@openssh.com";
         let sk_ecdsa = "sk-ecdsa-sha2-nistp256@openssh.com";
         assert_eq!(
-            parse_signer_line(&signer(
-                sk_ed25519,
-                &key_blob(sk_ed25519, &[&[7; 32], b"ssh:"])
-            )),
+            parse_signer_line(
+                signer(sk_ed25519, &key_blob(sk_ed25519, &[&[7; 32], b"ssh:"])).as_bytes()
+            ),
             Ok(())
         );
         assert_eq!(
-            parse_signer_line(&signer(
-                sk_ecdsa,
-                &key_blob(sk_ecdsa, &[b"nistp256", &[4; 65], b"ssh:"])
-            )),
+            parse_signer_line(
+                signer(
+                    sk_ecdsa,
+                    &key_blob(sk_ecdsa, &[b"nistp256", &[4; 65], b"ssh:"])
+                )
+                .as_bytes()
+            ),
             Ok(())
         );
     }
@@ -546,19 +596,21 @@ mod tests {
             text in "(?s:.{0,512})",
             bytes in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..=256),
         ) {
-            let _ = parse_signer_line(&text);
-            let _ = audit_allowed_signers(&text);
+            let _ = parse_signer_line(text.as_bytes());
+            let _ = audit_allowed_signers(text.as_bytes());
+            let _ = parse_signer_line(&bytes);
+            let _ = audit_allowed_signers(&bytes);
             let arbitrary_blob = signer("ssh-ed25519", &bytes);
-            let _ = parse_signer_line(&arbitrary_blob);
-            let _ = audit_allowed_signers(&arbitrary_blob);
+            let _ = parse_signer_line(arbitrary_blob.as_bytes());
+            let _ = audit_allowed_signers(arbitrary_blob.as_bytes());
         }
 
         #[test]
         fn prop_runtime_ed25519_lines_parse(key in proptest::prelude::any::<[u8; 32]>()) {
             let valid = signer("ssh-ed25519", &key_blob("ssh-ed25519", &[&key]));
-            proptest::prop_assert_eq!(parse_signer_line(&valid), Ok(()));
+            proptest::prop_assert_eq!(parse_signer_line(valid.as_bytes()), Ok(()));
             let shortened = &valid[..valid.len() - 4];
-            proptest::prop_assert!(parse_signer_line(shortened).is_err());
+            proptest::prop_assert!(parse_signer_line(shortened.as_bytes()).is_err());
         }
     }
 }

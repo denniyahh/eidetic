@@ -652,6 +652,13 @@ fn test_exit_contract_table() {
             },
         },
         ExitCase {
+            command: "sync push",
+            label: "proposal without a remote",
+            code: 2,
+            diagnostic: ExitDiagnostic::Stderr(&["sync push --pr requires a remote"]),
+            run: || with_exit_project(|project, ude| ude(project, &["sync", "push", "--pr"])),
+        },
+        ExitCase {
             command: "sync resolve",
             label: "resolve an open conflict",
             code: 0,

@@ -1059,13 +1059,18 @@ fn test_doctor_repo_on_non_repository_exits_2() {
 
 #[cfg(unix)]
 fn doctor_signers_report(output: &Output) -> serde_json::Value {
+    doctor_host_report(output, "Allowed SSH Signers file")
+}
+
+#[cfg(unix)]
+fn doctor_host_report(output: &Output, name: &str) -> serde_json::Value {
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("doctor JSON");
     report["host"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|check| check["name"] == "Allowed SSH Signers file")
-        .expect("named signers check")
+        .find(|check| check["name"] == name)
+        .unwrap_or_else(|| panic!("missing host check {name}"))
         .clone()
 }
 
@@ -1192,6 +1197,119 @@ fn test_doctor_reports_truncated_ed25519_signer_as_critical() {
     let valid = home.doctor(&["doctor", "--host", "--format", "json"]);
     assert_eq!(doctor_signers_report(&valid)["status"]["status"], "Pass");
     assert_ne!(valid.status.code(), Some(2));
+}
+
+#[cfg(unix)]
+#[test]
+fn test_doctor_host_uses_effective_global_signing() {
+    let home = DoctorHome::new();
+    let included = home.home.join("signing.gitconfig");
+    let include = "[include]\n\tpath = signing.gitconfig\n";
+    let git = |args: &[&str]| {
+        scrubbed_git(&home.home, &home.gitconfig)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let read_format = || {
+        git(&[
+            "config",
+            "--global",
+            "--includes",
+            "--null",
+            "--get",
+            "gpg.format",
+        ])
+    };
+    let read_signing = || {
+        git(&[
+            "config",
+            "--global",
+            "--includes",
+            "--null",
+            "--type=bool",
+            "--get",
+            "commit.gpgsign",
+        ])
+    };
+    let doctor = |label: &str, code, format: &str, signing: &str| {
+        let out = home.doctor(&["doctor", "--host", "--format", "json"]);
+        assert_eq!(out.status.code(), Some(code), "{label}: {}", outputs(&out));
+        for (check, expected) in [
+            ("Global Git SSH Signing Format", format),
+            ("Global Git Commit Signing", signing),
+        ] {
+            assert_eq!(
+                doctor_host_report(&out, check)["status"]["status"],
+                expected,
+                "{label}: {check}"
+            );
+        }
+        out
+    };
+    let write_included = |signing: &str| {
+        fs::write(
+            &included,
+            format!("[gpg]\n\tformat = ssh\n[commit]\n\tgpgsign = {signing}\n"),
+        )
+        .unwrap();
+    };
+
+    doctor("direct literal true", 0, "Pass", "Pass");
+    fs::write(&home.gitconfig, include).unwrap();
+    for (spelling, value, code, status) in [
+        ("yes", "true", 0, "Pass"),
+        ("On", "true", 0, "Pass"),
+        ("1", "true", 0, "Pass"),
+        ("no", "false", 2, "Critical"),
+        ("Off", "false", 2, "Critical"),
+        ("0", "false", 2, "Critical"),
+    ] {
+        write_included(spelling);
+        let format = read_format();
+        assert!(format.status.success());
+        assert_eq!(format.stdout, b"ssh\0");
+        let signing = read_signing();
+        assert!(signing.status.success());
+        assert_eq!(signing.stdout, format!("{value}\0").as_bytes());
+        doctor(spelling, code, "Pass", status);
+    }
+
+    let invalid = "fixture-invalid-bool";
+    write_included(invalid);
+    let signing = read_signing();
+    assert!(!signing.status.success());
+    assert!(String::from_utf8_lossy(&signing.stderr).contains(invalid));
+    let out = doctor("invalid signing value", 2, "Pass", "Critical");
+    let rendered = outputs(&out);
+    assert!(rendered.contains("Failed to read Git config commit.gpgsign"));
+    assert!(!rendered.contains(invalid));
+
+    fs::write(&included, "[gpg]\n\tformat = ssh\n").unwrap();
+    let signing = read_signing();
+    assert_eq!(signing.status.code(), Some(1));
+    assert!(signing.stdout.is_empty() && signing.stderr.is_empty());
+    let missing = doctor("unset signing value", 2, "Pass", "Critical");
+    assert!(!outputs(&missing).contains("Failed to read Git config commit.gpgsign"));
+
+    let override_values = "[gpg]\n\tformat = \" ssh \"\n[commit]\n\tgpgsign = off\n";
+    write_included("yes");
+    fs::write(&home.gitconfig, format!("{include}{override_values}")).unwrap();
+    assert_eq!(read_format().stdout, b" ssh \0");
+    assert_eq!(read_signing().stdout, b"false\0");
+    doctor("later values take precedence", 2, "Critical", "Critical");
+    fs::write(&home.gitconfig, format!("{override_values}{include}")).unwrap();
+    doctor("later include takes precedence", 0, "Pass", "Pass");
+
+    fs::write(&home.gitconfig, "[broken fixture config\n").unwrap();
+    assert!(!read_format().status.success());
+    assert!(!read_signing().status.success());
+    let out = doctor("failed Git config read", 2, "Critical", "Critical");
+    let rendered = outputs(&out);
+    assert!(rendered.contains("Failed to read Git config gpg.format"));
+    assert!(rendered.contains("Failed to read Git config commit.gpgsign"));
+    assert!(!rendered.contains("bad config line"));
+    assert!(!rendered.contains("broken fixture config"));
 }
 
 #[cfg(unix)]

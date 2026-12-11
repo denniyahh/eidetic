@@ -2433,6 +2433,44 @@ fn test_sync_push_pr_does_not_advance_ancestor_state() {
 }
 
 #[test]
+fn test_sync_push_pr_requires_remote() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    reinit_rust(&ude, &project);
+    assert!(!project.join(".ude.toml").exists());
+    let state = project.join(".ude/state.json");
+    let before = fs::read(&state).unwrap();
+    let template = project.join(GITIGNORE_TEMPLATE);
+    let template_before = fs::read(&template).unwrap();
+
+    let ordinary = ude(&project, &["sync", "push"]);
+    assert_eq!(ordinary.status.code(), Some(0), "{}", outputs(&ordinary));
+    let proposals = [
+        ude(&project, &["sync", "push", "--pr"]),
+        ude(&project, &["sync", "push", "--pr", "--force"]),
+    ];
+    assert_eq!(fs::read(&state).unwrap(), before);
+    assert_eq!(fs::read(&template).unwrap(), template_before);
+    assert_eq!(
+        proposals.each_ref().map(|out| out.status.code()),
+        [Some(2), Some(2)],
+        "local-only proposal exits with and without force"
+    );
+    for proposal in proposals {
+        let stderr = String::from_utf8_lossy(&proposal.stderr);
+        assert!(
+            stderr.contains("sync push --pr requires a remote"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("--remote") && stderr.contains("sync.central_repo"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
 fn test_sync_push_remote_failure_does_not_advance_ancestor_state() {
     let bin = env!("CARGO_BIN_EXE_ude");
     let temp = tempdir().unwrap();

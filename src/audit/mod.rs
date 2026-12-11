@@ -594,25 +594,57 @@ fn include_check_status(paths: &RepoPaths) -> CheckStatus {
 fn hooks_path_status(dir: &Path) -> CheckStatus {
     let value = match git_config_value(
         dir,
-        &["config", "--get", "core.hooksPath"],
+        &[
+            "config",
+            "--includes",
+            "--null",
+            "--type=path",
+            "--get",
+            "core.hooksPath",
+        ],
         "git config core.hooksPath",
     ) {
-        Ok(value) => value,
+        Ok(Some(value)) => value,
+        Ok(None) => {
+            return CheckStatus::Warning(
+                "Repository core.hooksPath is unset (should be 'scripts/hooks')".to_string(),
+            );
+        }
         Err(error) => {
             return CheckStatus::Fail(format!("Could not read core.hooksPath: {error}"));
         }
     };
-    let value = String::from_utf8_lossy(value.as_deref().unwrap_or(b""));
-    match value.trim() {
-        "scripts/hooks" => CheckStatus::Pass,
-        "" => CheckStatus::Warning(
-            "Repository core.hooksPath is unset (should be 'scripts/hooks')".to_string(),
-        ),
-        configured => CheckStatus::Warning(format!(
-            "Repository core.hooksPath is set to '{}', expected 'scripts/hooks'",
-            crate::process::redact_userinfo(configured)
-        )),
+    let Some(value) = value.strip_suffix(&[0]) else {
+        return CheckStatus::Fail(
+            "Could not read core.hooksPath: Git did not return a NUL-terminated path".to_string(),
+        );
+    };
+    if value.is_empty() {
+        return CheckStatus::Warning(
+            "Repository core.hooksPath is empty (should be 'scripts/hooks')".to_string(),
+        );
     }
+    let Some(configured) = path_from_git(value) else {
+        return CheckStatus::Fail(
+            "Could not read core.hooksPath: Git did not return a valid path".to_string(),
+        );
+    };
+
+    // Git runs these client-side hooks from the root of a non-bare worktree.
+    let selected = dir.join(&configured);
+    let intended = dir.join("scripts/hooks");
+    if selected == intended
+        || std::fs::canonicalize(&selected)
+            .ok()
+            .zip(std::fs::canonicalize(&intended).ok())
+            .is_some_and(|(selected, intended)| selected == intended)
+    {
+        return CheckStatus::Pass;
+    }
+    CheckStatus::Warning(format!(
+        "Repository core.hooksPath is set to '{}', expected 'scripts/hooks'",
+        crate::process::redact_userinfo(&configured.to_string_lossy())
+    ))
 }
 
 /// Warns when [`SYNC_STATE_PATH`] is tracked by git although the project's ignore

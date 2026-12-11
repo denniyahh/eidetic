@@ -263,13 +263,19 @@ fn hook_disk_status(hook: &str, hook_file: &Path) -> Result<Option<bool>, CheckS
     Ok(None)
 }
 
-/// Reads each Git index mode for the hook, including unresolved merge stages.
-fn hook_index_modes(toplevel: &Path, hook: &str) -> Result<Vec<String>, String> {
+#[derive(Debug, PartialEq, Eq)]
+struct HookIndexEntry {
+    mode: String,
+    stage: u8,
+}
+
+/// Reads the Git index mode and stage for each entry for the managed hook.
+fn hook_index_modes(toplevel: &Path, hook: &str) -> Result<Vec<HookIndexEntry>, String> {
     const LABEL: &str = "git ls-files --stage";
     let path = format!("scripts/hooks/{hook}");
     let mut cmd = std::process::Command::new("git");
     cmd.current_dir(toplevel)
-        .args(["ls-files", "--stage", "--", &path]);
+        .args(["ls-files", "--stage", "-z", "--", &path]);
     let out = crate::process::run_bounded(cmd, LABEL, crate::process::LOCAL_TIMEOUT)?;
     if !out.status.success() {
         return Err(format!(
@@ -278,22 +284,64 @@ fn hook_index_modes(toplevel: &Path, hook: &str) -> Result<Vec<String>, String> 
             crate::process::stderr_excerpt(&out)
         ));
     }
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(|line| {
-            line.split_ascii_whitespace()
-                .next()
-                .map(str::to_owned)
-                .ok_or_else(|| format!("{LABEL} returned a row without a mode for {path}"))
-        })
-        .collect()
+    parse_hook_index_records(&out.stdout, &path)
+}
+
+fn parse_hook_index_records(out: &[u8], path: &str) -> Result<Vec<HookIndexEntry>, String> {
+    if out.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let malformed = || format!("git ls-files --stage returned malformed index records for {path}");
+    let records = out.strip_suffix(&[0]).ok_or_else(malformed)?;
+    let mut seen = [false; 4];
+    let mut entries = Vec::new();
+    for record in records.split(|&byte| byte == 0) {
+        let tab = record
+            .iter()
+            .position(|&byte| byte == b'\t')
+            .ok_or_else(malformed)?;
+        if &record[tab + 1..] != path.as_bytes() {
+            return Err(malformed());
+        }
+        let header = std::str::from_utf8(&record[..tab]).map_err(|_| malformed())?;
+        let mut fields = header.split(' ');
+        let (Some(mode), Some(oid), Some([stage @ b'0'..=b'3']), None) = (
+            fields.next(),
+            fields.next(),
+            fields.next().map(str::as_bytes),
+            fields.next(),
+        ) else {
+            return Err(malformed());
+        };
+        if mode.len() != 6
+            || !mode.bytes().all(|byte| matches!(byte, b'0'..=b'7'))
+            || !matches!(oid.len(), 40 | 64)
+            || !oid.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(malformed());
+        }
+
+        let stage = *stage - b'0';
+        if std::mem::replace(&mut seen[usize::from(stage)], true) {
+            return Err(malformed());
+        }
+        entries.push(HookIndexEntry {
+            mode: mode.to_owned(),
+            stage,
+        });
+    }
+    if seen[0] && entries.len() != 1 {
+        return Err(malformed());
+    }
+    Ok(entries)
 }
 
 /// Combines both permission findings or reports an index read error or merge conflict.
 fn hook_mode_status(
     hook: &str,
     disk: Result<Option<bool>, CheckStatus>,
-    index: &Result<Vec<String>, String>,
+    index: &Result<Vec<HookIndexEntry>, String>,
 ) -> CheckStatus {
     use CheckStatus::{Fail, Pass, Warning};
     let disk = match disk {
@@ -307,17 +355,24 @@ fn hook_mode_status(
         Err(error) => Fail(format!(
             "Could not read the git index mode of scripts/hooks/{hook}: {error}"
         )),
-        Ok(modes) if modes.len() > 1 => Warning(format!(
-            "Hook 'scripts/hooks/{hook}' has {} index entries (unresolved merge)",
-            modes.len()
-        )),
-        Ok(modes) => match modes.first().map(String::as_str) {
-            None | Some("100755") => Pass,
-            Some("100644") => Warning(format!(
-                "Hook 'scripts/hooks/{hook}' is tracked with non-executable mode 100644 in git index (run 'git update-index --chmod=+x scripts/hooks/{hook}')"
+        Ok(entries) => match entries.as_slice() {
+            [] => Pass,
+            [entry] if entry.stage != 0 => Warning(format!(
+                "Hook 'scripts/hooks/{hook}' has index stage {} (unresolved merge)",
+                entry.stage
             )),
-            Some(mode) => Warning(format!(
-                "Hook 'scripts/hooks/{hook}' has unrecognized git index mode '{mode}'"
+            [entry] => match entry.mode.as_str() {
+                "100755" => Pass,
+                "100644" => Warning(format!(
+                    "Hook 'scripts/hooks/{hook}' is tracked with non-executable mode 100644 in git index (run 'git update-index --chmod=+x scripts/hooks/{hook}')"
+                )),
+                mode => Warning(format!(
+                    "Hook 'scripts/hooks/{hook}' has unrecognized git index mode '{mode}'"
+                )),
+            },
+            entries => Warning(format!(
+                "Hook 'scripts/hooks/{hook}' has {} index entries (unresolved merge)",
+                entries.len()
             )),
         },
     };
@@ -691,15 +746,20 @@ mod tests {
         let index = "Hook 'scripts/hooks/pre-push' is tracked with non-executable mode 100644 in git index (run 'git update-index --chmod=+x scripts/hooks/pre-push')";
         let unknown = "Hook 'scripts/hooks/pre-push' has unrecognized git index mode '120000'";
         let merged = "Hook 'scripts/hooks/pre-push' has 2 index entries (unresolved merge)";
+        let unresolved = "Hook 'scripts/hooks/pre-push' has index stage 2 (unresolved merge)";
         let fail =
             "Could not read the git index mode of scripts/hooks/pre-push: fixture index failure";
+        let entry = |mode: &str, stage| HookIndexEntry {
+            mode: mode.into(),
+            stage,
+        };
         let cases = [
             (
-                Ok(vec!["100755".into()]),
+                Ok(vec![entry("100755", 0)]),
                 [Pass, Warning(disk.into()), Pass],
             ),
             (
-                Ok(vec!["100644".into()]),
+                Ok(vec![entry("100644", 0)]),
                 [
                     Warning(index.into()),
                     Warning(format!("{disk}; {index}")),
@@ -708,7 +768,7 @@ mod tests {
             ),
             (Ok(Vec::new()), [Pass, Warning(disk.into()), Pass]),
             (
-                Ok(vec!["120000".into()]),
+                Ok(vec![entry("120000", 0)]),
                 [
                     Warning(unknown.into()),
                     Warning(format!("{disk}; {unknown}")),
@@ -716,11 +776,19 @@ mod tests {
                 ],
             ),
             (
-                Ok(vec!["100755".into(), "100644".into()]),
+                Ok(vec![entry("100755", 2), entry("100644", 3)]),
                 [
                     Warning(merged.into()),
                     Warning(format!("{disk}; {merged}")),
                     Warning(merged.into()),
+                ],
+            ),
+            (
+                Ok(vec![entry("100755", 2)]),
+                [
+                    Warning(unresolved.into()),
+                    Warning(format!("{disk}; {unresolved}")),
+                    Warning(unresolved.into()),
                 ],
             ),
             (
@@ -744,9 +812,9 @@ mod tests {
                 );
             }
         }
-        for mode in ["160000", "1007550"] {
+        for mode in ["160000", "100600"] {
             assert_eq!(
-                hook_mode_status("pre-push", Ok(Some(true)), &Ok(vec![mode.into()])),
+                hook_mode_status("pre-push", Ok(Some(true)), &Ok(vec![entry(mode, 0)])),
                 Warning(format!(
                     "Hook 'scripts/hooks/pre-push' has unrecognized git index mode '{mode}'"
                 ))
@@ -763,7 +831,7 @@ mod tests {
             Fail(format!("fixture disk failure; {fail}"))
         );
         assert_eq!(
-            hook_mode_status("pre-push", disk_failure(), &Ok(vec!["100644".into()])),
+            hook_mode_status("pre-push", disk_failure(), &Ok(vec![entry("100644", 0)])),
             Fail(format!("fixture disk failure; {index}"))
         );
     }
@@ -840,12 +908,61 @@ mod tests {
             );
             assert_eq!(
                 hook_index_modes(repo.path(), "pre-commit"),
-                Ok(vec![expected.into()])
+                Ok(vec![HookIndexEntry {
+                    mode: expected.into(),
+                    stage: 0
+                }])
             );
         }
         assert_eq!(hook_index_modes(repo.path(), "pre-push"), Ok(Vec::new()));
         std::fs::write(repo.path().join(".git/index"), "invalid fixture index").unwrap();
         assert!(hook_index_modes(repo.path(), "pre-commit").is_err());
+    }
+
+    #[test]
+    fn test_hook_index_records_preserve_stages_and_reject_invalid_output() {
+        let path = "scripts/hooks/pre-commit";
+        let sha1 = "1".repeat(40);
+        let sha256 = "a".repeat(64);
+        let row = |mode: &str, oid: &str, stage: &str| format!("{mode} {oid} {stage}\t{path}\0");
+        assert_eq!(parse_hook_index_records(b"", path), Ok(Vec::new()));
+        for (oid, mode, stage) in [(&sha1, "100755", 0), (&sha256, "100644", 3)] {
+            let data = row(mode, oid, &stage.to_string());
+            assert_eq!(
+                parse_hook_index_records(data.as_bytes(), path),
+                Ok(vec![HookIndexEntry {
+                    mode: mode.into(),
+                    stage
+                }])
+            );
+        }
+        let resolved = row("100755", &sha1, "0");
+        let unresolved = row("100755", &sha1, "2");
+        let partial = resolved.trim_end_matches('\0').to_owned();
+        let malformed = [
+            partial,
+            format!("{resolved}\0"),
+            format!("{unresolved}{unresolved}"),
+            format!("{resolved}{unresolved}"),
+            resolved.replace(path, "scripts/hooks/pre-push"),
+            resolved.replace('\t', " "),
+            row("1007550", &sha1, "0"),
+            row("10075a", &sha1, "0"),
+            row("100755", &sha1[1..], "0"),
+            row("100755", &format!("g{}", &sha1[1..]), "0"),
+            row("100755", &sha1, "4"),
+            row("100755", &sha1, "02"),
+            row("100755", &sha1, "0 extra"),
+        ];
+        for record in malformed {
+            assert_eq!(
+                parse_hook_index_records(record.as_bytes(), path),
+                Err(format!(
+                    "git ls-files --stage returned malformed index records for {path}"
+                ))
+            );
+        }
+        assert!(parse_hook_index_records(b"\xff\tname\0", "name").is_err());
     }
 
     #[test]

@@ -562,7 +562,7 @@ pub enum ResolveOutcome {
 /// Interval between attempts to take a contended remote cache lock.
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-/// Exclusive advisory lock on a remote cache checkout (std file locking: flock(2) on
+/// Exclusive advisory file lock (std file locking: flock(2) on
 /// Unix, LockFileEx on Windows). The kernel releases it when the holding process
 /// dies, and spawned children do not inherit it (descriptors are close-on-exec).
 #[derive(Debug)]
@@ -582,7 +582,15 @@ impl RemoteLockGuard {
             .truncate(false)
             .open(lock_path)
             .map_err(|e| format!("Failed to open lockfile {}: {e}", lock_path.display()))?;
+        Self::lock_file(file, lock_path, timeout_secs, "remote cache")
+    }
 
+    fn lock_file(
+        file: fs::File,
+        lock_path: &Path,
+        timeout_secs: u64,
+        purpose: &str,
+    ) -> Result<Self, String> {
         let deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs);
         loop {
             match file.try_lock() {
@@ -595,7 +603,7 @@ impl RemoteLockGuard {
                 Err(std::fs::TryLockError::WouldBlock) => {
                     if std::time::Instant::now() >= deadline {
                         return Err(format!(
-                            "Timed out after {}s waiting for remote cache lock on {}",
+                            "Timed out after {}s waiting for {purpose} lock on {}",
                             timeout_secs,
                             lock_path.display()
                         ));
@@ -615,6 +623,150 @@ impl Drop for RemoteLockGuard {
         // Best effort: closing the file releases the lock as well.
         let _ = self.file.unlock();
     }
+}
+
+/// Coordinates local pushes that use the same canonical template root. The guard
+/// lasts through the caller's scan, template changes and state commit.
+pub(crate) fn with_local_template_push<T>(
+    templates: &Path,
+    run: impl FnOnce(&Path) -> T,
+) -> Result<T, String> {
+    let root = fs::canonicalize(templates).map_err(|error| {
+        format!(
+            "Failed to resolve local template root {}: {error}",
+            templates.display()
+        )
+    })?;
+    if !root.is_dir() {
+        return Err(format!(
+            "Local template root is not a directory: {}",
+            root.display()
+        ));
+    }
+    let directory = local_push_lock_directory(&root, true)?;
+    let path = directory.join("push.lock");
+    let file = open_local_push_lock(&path)?;
+    let _guard = RemoteLockGuard::lock_file(file, &path, 10, "local template push")?;
+    local_push_lock_directory(&root, false)?;
+    ensure_local_push_lock_ignored(&directory)?;
+    Ok(run(&root))
+}
+
+fn local_push_lock_directory(root: &Path, create: bool) -> Result<PathBuf, String> {
+    use std::io::ErrorKind;
+    let mut path = root.to_path_buf();
+    for component in [".ude", "cache", "local-push"] {
+        path.push(component);
+        let metadata = fs::symlink_metadata(&path)
+            .or_else(|error| {
+                if !create || error.kind() != ErrorKind::NotFound {
+                    return Err(error);
+                }
+                match fs::create_dir(&path) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(error),
+                }
+                fs::symlink_metadata(&path)
+            })
+            .map_err(|error| {
+                format!(
+                    "Could not inspect local push lock directory {}: {error}",
+                    path.display()
+                )
+            })?;
+        if !metadata.file_type().is_dir() {
+            return Err(format!(
+                "Local push lock directory {} is not a real directory",
+                path.display()
+            ));
+        }
+    }
+    let canonical = fs::canonicalize(&path).map_err(|error| {
+        format!(
+            "Could not resolve local push lock directory {}: {error}",
+            path.display()
+        )
+    })?;
+    if !canonical.starts_with(root) {
+        return Err(format!(
+            "Local push lock directory escapes the template root: {}",
+            path.display()
+        ));
+    }
+    Ok(path)
+}
+
+fn local_push_regular_file(path: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_file() => Ok(true),
+        Ok(_) => Err(format!(
+            "Local push lock metadata {} is not a regular file",
+            path.display()
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!(
+            "Could not inspect local push lock metadata {}: {error}",
+            path.display()
+        )),
+    }
+}
+
+fn open_local_push_lock(path: &Path) -> Result<fs::File, String> {
+    use std::io::ErrorKind;
+    let file = match fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Err(error)
+            if error.kind() == ErrorKind::AlreadyExists && local_push_regular_file(path)? =>
+        {
+            fs::OpenOptions::new().read(true).write(true).open(path)
+        }
+        opened => opened,
+    }
+    .map_err(|error| format!("Could not open local push lock {}: {error}", path.display()))?;
+    let metadata = file.metadata().map_err(|error| {
+        format!(
+            "Could not inspect opened local push lock {}: {error}",
+            path.display()
+        )
+    })?;
+    if !metadata.is_file() || !local_push_regular_file(path)? {
+        return Err(format!(
+            "Local push lock {} is not a regular file",
+            path.display()
+        ));
+    }
+    Ok(file)
+}
+
+fn ensure_local_push_lock_ignored(directory: &Path) -> Result<(), String> {
+    use std::io::Write as _;
+    let path = directory.join(".gitignore");
+    let report = |error: std::io::Error| {
+        format!(
+            "Could not prepare local push lock ignore file {}: {error}",
+            path.display()
+        )
+    };
+    if !local_push_regular_file(&path)? {
+        let mut staged = tempfile::NamedTempFile::new_in(directory).map_err(report)?;
+        staged.write_all(b"*\n").map_err(report)?;
+        staged
+            .persist_noclobber(&path)
+            .map_err(|error| report(error.error))?;
+    }
+    let contents = fs::read(&path).map_err(report)?;
+    if !matches!(contents.as_slice(), b"*" | b"*\n" | b"*\r\n") {
+        return Err(format!(
+            "Local push lock ignore file {} must ignore all entries",
+            path.display()
+        ));
+    }
+    Ok(())
 }
 
 /// A synchronized remote cache checkout, as returned by
@@ -9447,6 +9599,169 @@ mod tests {
             .expect("remote cache resolution on main branch");
         assert!(resolved_main.exists());
         assert!(resolved_main.join("test.txt").exists());
+    }
+
+    #[test]
+    fn test_local_template_push_lock_checks_paths() {
+        let git = GitFixture::new();
+        let project = tempdir().unwrap();
+        git.run(project.path(), &["init", "-q"]);
+        let root = project.path().join("templates");
+        fs::create_dir(&root).unwrap();
+        let canonical = fs::canonicalize(&root).unwrap();
+        let rel = Path::new(".ude/cache/local-push");
+        with_local_template_push(&root, |templates| assert_eq!(templates, canonical)).unwrap();
+        let lock = root.join(rel).join("push.lock");
+        let ignore = root.join(rel).join(".gitignore");
+        let tracked_rel = "templates/.ude/cache/local-push/push.lock";
+        assert_eq!(
+            git.output(project.path(), &["check-ignore", "--", tracked_rel]),
+            tracked_rel
+        );
+        assert_eq!(fs::read(&ignore).unwrap(), b"*\n");
+
+        // Reacquiring through another spelling keeps the same lock file and bytes.
+        let holder = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock)
+            .unwrap();
+        fs::write(&lock, b"inert existing lock bytes").unwrap();
+        fs::write(&ignore, b"*\r\n").unwrap();
+        with_local_template_push(&root.join("."), |templates| {
+            assert_eq!(templates, canonical);
+            assert!(matches!(
+                holder.try_lock(),
+                Err(fs::TryLockError::WouldBlock)
+            ));
+        })
+        .unwrap();
+        assert_eq!(fs::read(&lock).unwrap(), b"inert existing lock bytes");
+        assert_eq!(fs::read(&ignore).unwrap(), b"*\r\n");
+        holder.try_lock().unwrap();
+        holder.unlock().unwrap();
+
+        for (invalid, directory, reason) in [
+            (".ude", false, "not a real directory"),
+            (".ude/cache", false, "not a real directory"),
+            (
+                ".ude/cache/local-push/push.lock",
+                true,
+                "not a regular file",
+            ),
+            (
+                ".ude/cache/local-push/.gitignore",
+                false,
+                "must ignore all entries",
+            ),
+        ] {
+            let tree = tempdir().unwrap();
+            let path = tree.path().join(invalid);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            if directory {
+                fs::create_dir(&path).unwrap();
+            } else {
+                fs::write(&path, b"incompatible fixture").unwrap();
+            }
+            let result = with_local_template_push(tree.path(), |_| {
+                panic!("unsafe metadata entered the push")
+            });
+            assert!(
+                matches!(result, Err(error) if error.contains(reason)),
+                "{invalid}"
+            );
+            if !directory {
+                assert_eq!(fs::read(&path).unwrap(), b"incompatible fixture");
+            }
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let alias = project.path().join("template-alias");
+            symlink(&root, &alias).unwrap();
+            with_local_template_push(&alias, |templates| assert_eq!(templates, canonical)).unwrap();
+            for invalid in [
+                ".ude",
+                ".ude/cache",
+                ".ude/cache/local-push",
+                ".ude/cache/local-push/push.lock",
+                ".ude/cache/local-push/.gitignore",
+            ] {
+                let tree = tempdir().unwrap();
+                let alternate = tempdir().unwrap();
+                let path = tree.path().join(invalid);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                symlink(alternate.path(), path).unwrap();
+                assert!(
+                    with_local_template_push(tree.path(), |_| panic!(
+                        "symlinked metadata entered the push"
+                    ))
+                    .is_err(),
+                    "{invalid}"
+                );
+                assert!(fs::read_dir(alternate.path()).unwrap().next().is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn test_local_template_push_lock_spans_lifecycle() {
+        let project = tempdir().unwrap();
+        let upstream = tempdir().unwrap();
+        let managed = Path::new(".gitignore");
+        let template = map_to_upstream(upstream.path(), managed).unwrap();
+        let original = b"inert fixture\n";
+        fs::create_dir_all(template.parent().unwrap()).unwrap();
+        fs::write(&template, original).unwrap();
+        fs::write(project.path().join(managed), original).unwrap();
+        let mut state = ProjectState::default();
+        state.record_file(managed, SyncEngine::fingerprint(original), None);
+        state.save_to_dir(project.path()).unwrap();
+        let ledger = project.path().join(".ude/state.json");
+        let before = fs::read(&ledger).unwrap();
+        let engine = SyncEngine::new();
+
+        let second =
+            with_local_template_push(upstream.path(), |root| {
+                let file = fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(root.join(".ude/cache/local-push/push.lock"))
+                    .unwrap();
+                assert!(matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock)));
+                let states = engine.scan_project(project.path(), root, None).unwrap();
+                assert!(
+                    states.iter().any(|state| state.relative_path == managed
+                        && state.status == SyncStatus::InSync)
+                );
+                let outcome = engine.push_updates(
+                    project.path(),
+                    root,
+                    "/home/fixture",
+                    "/home/fixture/.config",
+                    AgentRules::Withheld,
+                    true,
+                );
+                assert!(
+                    matches!(
+                        outcome,
+                        PushResult::Success {
+                            synced_files: 0,
+                            ..
+                        }
+                    ),
+                    "{outcome:?}"
+                );
+                assert_eq!(fs::read(&ledger).unwrap(), before);
+                assert_eq!(fs::read(&template).unwrap(), original);
+                assert!(matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock)));
+                file
+            })
+            .unwrap();
+        second
+            .try_lock()
+            .expect("the same handle can lock after the scope returns");
     }
 
     #[test]

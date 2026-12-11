@@ -1073,285 +1073,305 @@ fn main() {
                         );
                         std::process::exit(EXIT_HARD_FAILURE);
                     }
-                    let (root_template_dir, _remote_checkout_root, remote_cache) =
+                    let (templates, _remote_checkout_root, remote_cache) =
                         open_push_templates(&engine, remote_url.as_deref(), &branch, &cache_dir);
-                    // The same deletion check as status and pull, so push agrees with them.
-                    let engine = match &remote_cache {
-                        Some(cache) => {
-                            engine.with_deletion_history(cache.checkout_dir.clone(), &branch)
-                        }
-                        None => engine,
-                    };
-                    println!("{}", "==> Running Sanitization Gate & Sync Push...".bold());
+                    let push = |root_template_dir: &Path| {
+                        // The same deletion check as status and pull, so push agrees with them.
+                        let engine = match &remote_cache {
+                            Some(cache) => {
+                                engine.with_deletion_history(cache.checkout_dir.clone(), &branch)
+                            }
+                            None => engine,
+                        };
+                        println!("{}", "==> Running Sanitization Gate & Sync Push...".bold());
 
-                    let typesafe = semantic::TypeSafeClient::new();
-                    let typesafe_configured = typesafe.is_available();
-                    let agent_rules = if typesafe_configured {
-                        typesafe_push_approval(
-                            &typesafe,
-                            &engine,
+                        let typesafe = semantic::TypeSafeClient::new();
+                        let typesafe_configured = typesafe.is_available();
+                        let agent_rules = if typesafe_configured {
+                            typesafe_push_approval(
+                                &typesafe,
+                                &engine,
+                                &local_project,
+                                root_template_dir,
+                                &user_home,
+                                &xdg_config,
+                                force,
+                            )
+                        } else if force {
+                            sync::AgentRules::Forced
+                        } else {
+                            sync::AgentRules::Withheld
+                        };
+
+                        let persist_immediately = remote_cache.is_none();
+                        match engine.push_updates(
                             &local_project,
-                            &root_template_dir,
+                            root_template_dir,
                             &user_home,
                             &xdg_config,
-                            force,
-                        )
-                    } else if force {
-                        sync::AgentRules::Forced
-                    } else {
-                        sync::AgentRules::Withheld
-                    };
-
-                    let persist_immediately = remote_cache.is_none();
-                    match engine.push_updates(
-                        &local_project,
-                        &root_template_dir,
-                        &user_home,
-                        &xdg_config,
-                        agent_rules,
-                        persist_immediately,
-                    ) {
-                        sync::PushResult::Success {
-                            synced_files,
-                            staged_files,
-                            updated_records,
-                            deleted,
-                            skipped_conflicts,
-                            skipped_merged,
-                            skipped_boundary,
-                            skipped_changed,
-                            skipped_templates,
-                            skipped_missing_upstream,
-                            validated_blobs,
-                        } => {
-                            let completion = describe_push_completion(
+                            agent_rules,
+                            persist_immediately,
+                        ) {
+                            sync::PushResult::Success {
                                 synced_files,
-                                &skipped_changed,
-                                !skipped_conflicts.is_empty()
-                                    || !skipped_merged.is_empty()
-                                    || !skipped_boundary.is_empty()
-                                    || !skipped_templates.is_empty(),
-                            );
-                            let agent_path = Path::new(TYPESAFE_AGENTS);
-                            let agents_outcome = if deleted.iter().any(|path| path == agent_path) {
-                                AgentsOutcome::PublishedDeletion
-                            } else if updated_records
-                                .iter()
-                                .any(|(path, _, _)| path == agent_path)
-                            {
-                                AgentsOutcome::PublishedEdit
-                            } else if skipped_boundary.iter().any(|path| path == agent_path)
-                                && local_project.join(agent_path).symlink_metadata().is_ok()
-                            {
-                                AgentsOutcome::WithheldEdit
-                            } else {
-                                AgentsOutcome::Other
-                            };
-                            if let Some(count) = completion.synchronized_files {
-                                println!(
-                                    "  {} Sanitization gate passed: clean of secrets & parameters applied.",
-                                    "✓".green()
+                                staged_files,
+                                updated_records,
+                                deleted,
+                                skipped_conflicts,
+                                skipped_merged,
+                                skipped_boundary,
+                                skipped_changed,
+                                skipped_templates,
+                                skipped_missing_upstream,
+                                validated_blobs,
+                            } => {
+                                let completion = describe_push_completion(
+                                    synced_files,
+                                    &skipped_changed,
+                                    !skipped_conflicts.is_empty()
+                                        || !skipped_merged.is_empty()
+                                        || !skipped_boundary.is_empty()
+                                        || !skipped_templates.is_empty(),
                                 );
-                                println!(
-                                    "  {} Successfully synchronized {} file(s) into upstream template store.",
-                                    "✓".green(),
-                                    count
-                                );
-                            }
-                            for file in &deleted {
-                                println!(
-                                    "  {} Deleted upstream template for {}",
-                                    "✓".green(),
-                                    file.display()
-                                );
-                            }
-                            for file in &skipped_conflicts {
-                                eprintln!(
-                                    "  {} {}: unresolved conflict, skipped (run ude sync resolve {})",
-                                    "✗".red(),
-                                    file.display(),
-                                    file.display()
-                                );
-                            }
-                            for file in &skipped_merged {
-                                eprintln!(
-                                    "  {} {}: merged with upstream changes, skipped (run ude sync pull first)",
-                                    "✗".red(),
-                                    file.display()
-                                );
-                            }
-                            for file in &skipped_boundary {
-                                let change = if local_project.join(file).symlink_metadata().is_ok()
-                                {
-                                    "edited locally"
-                                } else {
-                                    "deleted locally"
-                                };
-                                let reason = match push_boundary(file) {
+                                let agent_path = Path::new(TYPESAFE_AGENTS);
+                                let agents_outcome =
+                                    if deleted.iter().any(|path| path == agent_path) {
+                                        AgentsOutcome::PublishedDeletion
+                                    } else if updated_records
+                                        .iter()
+                                        .any(|(path, _, _)| path == agent_path)
+                                    {
+                                        AgentsOutcome::PublishedEdit
+                                    } else if skipped_boundary.iter().any(|path| path == agent_path)
+                                        && local_project.join(agent_path).symlink_metadata().is_ok()
+                                    {
+                                        AgentsOutcome::WithheldEdit
+                                    } else {
+                                        AgentsOutcome::Other
+                                    };
+                                if let Some(count) = completion.synchronized_files {
+                                    println!(
+                                        "  {} Sanitization gate passed: clean of secrets & parameters applied.",
+                                        "✓".green()
+                                    );
+                                    println!(
+                                        "  {} Successfully synchronized {} file(s) into upstream template store.",
+                                        "✓".green(),
+                                        count
+                                    );
+                                }
+                                for file in &deleted {
+                                    println!(
+                                        "  {} Deleted upstream template for {}",
+                                        "✓".green(),
+                                        file.display()
+                                    );
+                                }
+                                for file in &skipped_conflicts {
+                                    eprintln!(
+                                        "  {} {}: unresolved conflict, skipped (run ude sync resolve {})",
+                                        "✗".red(),
+                                        file.display(),
+                                        file.display()
+                                    );
+                                }
+                                for file in &skipped_merged {
+                                    eprintln!(
+                                        "  {} {}: merged with upstream changes, skipped (run ude sync pull first)",
+                                        "✗".red(),
+                                        file.display()
+                                    );
+                                }
+                                for file in &skipped_boundary {
+                                    let change =
+                                        if local_project.join(file).symlink_metadata().is_ok() {
+                                            "edited locally"
+                                        } else {
+                                            "deleted locally"
+                                        };
+                                    let reason = match push_boundary(file) {
                                     PushBoundary::ForceOnly => {
                                         "agent rules are published only with --force; skipped (re-run with --force)".to_string()
                                     }
                                     _ => format!(
                                         "but it is a local-only path that push never publishes; skipped ({})",
-                                        boundary_restore_hint(&root_template_dir, file)
+                                        boundary_restore_hint(root_template_dir, file)
                                     ),
                                 };
-                                eprintln!("  {} {}: {change}, {reason}", "✗".red(), file.display());
-                            }
-                            for line in completion.stale_lines {
-                                eprintln!("  {} {line}", "✗".red());
-                            }
-                            for file in &skipped_missing_upstream {
-                                println!(
-                                    "  {} {}: its template is missing from this remote, so push never publishes it",
-                                    "ℹ".blue(),
-                                    file.display()
-                                );
-                            }
-                            for file in &skipped_templates {
-                                let template = sync::map_to_upstream(&root_template_dir, file)
-                                    .unwrap_or_else(|| file.clone());
-                                if fs::symlink_metadata(local_project.join(file)).is_err() {
                                     eprintln!(
-                                        "  {} {}: upstream template {} contains template logic; deleting it would remove it for every project; skipped ({})",
+                                        "  {} {}: {change}, {reason}",
+                                        "✗".red(),
+                                        file.display()
+                                    );
+                                }
+                                for line in completion.stale_lines {
+                                    eprintln!("  {} {line}", "✗".red());
+                                }
+                                for file in &skipped_missing_upstream {
+                                    println!(
+                                        "  {} {}: its template is missing from this remote, so push never publishes it",
+                                        "ℹ".blue(),
+                                        file.display()
+                                    );
+                                }
+                                for file in &skipped_templates {
+                                    let template = sync::map_to_upstream(root_template_dir, file)
+                                        .unwrap_or_else(|| file.clone());
+                                    if fs::symlink_metadata(local_project.join(file)).is_err() {
+                                        eprintln!(
+                                            "  {} {}: upstream template {} contains template logic; deleting it would remove it for every project; skipped ({})",
+                                            "✗".red(),
+                                            file.display(),
+                                            shared_template_path(root_template_dir, &template)
+                                                .display(),
+                                            deletion_logic_remedy(root_template_dir, &template)
+                                        );
+                                        continue;
+                                    }
+                                    eprintln!(
+                                        "  {} {}: upstream template {} contains template logic that a push of the rendered file would erase; skipped ({})",
                                         "✗".red(),
                                         file.display(),
-                                        shared_template_path(&root_template_dir, &template)
+                                        shared_template_path(root_template_dir, &template)
                                             .display(),
-                                        deletion_logic_remedy(&root_template_dir, &template)
+                                        template_logic_remedy(file, root_template_dir, &template)
                                     );
-                                    continue;
                                 }
-                                eprintln!(
-                                    "  {} {}: upstream template {} contains template logic that a push of the rendered file would erase; skipped ({})",
-                                    "✗".red(),
-                                    file.display(),
-                                    shared_template_path(&root_template_dir, &template).display(),
-                                    template_logic_remedy(file, &root_template_dir, &template)
-                                );
-                            }
 
-                            if completion.synchronized_files.is_some()
-                                && let Some(ref cache) = remote_cache
-                            {
-                                println!(
-                                    "  {} Pushing synchronized templates to remote repository...",
-                                    "==>".cyan()
-                                );
-                                match engine.push_to_remote(
-                                    &cache.publish_target(&branch),
-                                    pr,
-                                    &staged_files,
-                                    &validated_blobs,
-                                ) {
-                                    Ok(msg) => {
-                                        println!("  {} {msg}", "✓".green());
-                                        if !pr
-                                            && (!updated_records.is_empty() || !deleted.is_empty())
-                                        {
-                                            let mut project_state =
-                                                match sync::ProjectState::load_from_dir(
-                                                    &local_project,
-                                                ) {
-                                                    Ok(state) => state,
-                                                    Err(e) => {
-                                                        eprintln!(
-                                                            "  {} Failed to read sync state: {e}",
-                                                            "✗".red()
-                                                        );
-                                                        std::process::exit(EXIT_HARD_FAILURE);
-                                                    }
-                                                };
-                                            for (rel, hash, content) in updated_records {
-                                                project_state.record_file(&rel, hash, content);
-                                            }
-                                            for rel in &deleted {
-                                                project_state.remove_file(rel);
-                                            }
-                                            if let Err(e) =
-                                                project_state.save_to_dir(&local_project)
+                                if completion.synchronized_files.is_some()
+                                    && let Some(ref cache) = remote_cache
+                                {
+                                    println!(
+                                        "  {} Pushing synchronized templates to remote repository...",
+                                        "==>".cyan()
+                                    );
+                                    match engine.push_to_remote(
+                                        &cache.publish_target(&branch),
+                                        pr,
+                                        &staged_files,
+                                        &validated_blobs,
+                                    ) {
+                                        Ok(msg) => {
+                                            println!("  {} {msg}", "✓".green());
+                                            if !pr
+                                                && (!updated_records.is_empty()
+                                                    || !deleted.is_empty())
                                             {
-                                                eprintln!(
-                                                    "  {} The push finished, but the sync state could not be saved: {e}; run ude sync status before the next push",
-                                                    "✗".red()
+                                                let mut project_state =
+                                                    match sync::ProjectState::load_from_dir(
+                                                        &local_project,
+                                                    ) {
+                                                        Ok(state) => state,
+                                                        Err(e) => {
+                                                            eprintln!(
+                                                                "  {} Failed to read sync state: {e}",
+                                                                "✗".red()
+                                                            );
+                                                            std::process::exit(EXIT_HARD_FAILURE);
+                                                        }
+                                                    };
+                                                for (rel, hash, content) in updated_records {
+                                                    project_state.record_file(&rel, hash, content);
+                                                }
+                                                for rel in &deleted {
+                                                    project_state.remove_file(rel);
+                                                }
+                                                if let Err(e) =
+                                                    project_state.save_to_dir(&local_project)
+                                                {
+                                                    eprintln!(
+                                                        "  {} The push finished, but the sync state could not be saved: {e}; run ude sync status before the next push",
+                                                        "✗".red()
+                                                    );
+                                                    std::process::exit(EXIT_HARD_FAILURE);
+                                                }
+                                            } else if pr {
+                                                println!(
+                                                    "  {} Proposed changes pushed to branch. Canonical ancestor state preserves tracking '{}' until PR is merged.",
+                                                    "ℹ".cyan(),
+                                                    branch
                                                 );
-                                                std::process::exit(EXIT_HARD_FAILURE);
                                             }
-                                        } else if pr {
-                                            println!(
-                                                "  {} Proposed changes pushed to branch. Canonical ancestor state preserves tracking '{}' until PR is merged.",
-                                                "ℹ".cyan(),
-                                                branch
+                                        }
+                                        Err(sync::PushRemoteError::Failed(err)) => {
+                                            eprintln!(
+                                                "  {} Failed to push to remote: {err}",
+                                                "✗".red()
                                             );
+                                            std::process::exit(EXIT_HARD_FAILURE);
+                                        }
+                                        // D-18: nothing was published and the cache commit
+                                        // was undone; ancestors are not advanced.
+                                        Err(sync::PushRemoteError::UpstreamMoved { branch }) => {
+                                            eprintln!(
+                                                "  {} Upstream branch {branch} moved since UDE fetched it; nothing was published.",
+                                                "✗".red()
+                                            );
+                                            eprintln!("  upstream changed, run ude sync pull");
+                                            std::process::exit(EXIT_DRIFT);
                                         }
                                     }
-                                    Err(sync::PushRemoteError::Failed(err)) => {
-                                        eprintln!(
-                                            "  {} Failed to push to remote: {err}",
-                                            "✗".red()
-                                        );
-                                        std::process::exit(EXIT_HARD_FAILURE);
-                                    }
-                                    // D-18: nothing was published and the cache commit
-                                    // was undone; ancestors are not advanced.
-                                    Err(sync::PushRemoteError::UpstreamMoved { branch }) => {
-                                        eprintln!(
-                                            "  {} Upstream branch {branch} moved since UDE fetched it; nothing was published.",
-                                            "✗".red()
-                                        );
-                                        eprintln!("  upstream changed, run ude sync pull");
-                                        std::process::exit(EXIT_DRIFT);
-                                    }
+                                }
+                                if let Some(line) = typesafe_after_push_line(
+                                    agents_outcome,
+                                    typesafe_configured,
+                                    force,
+                                    pr,
+                                ) {
+                                    eprintln!("{line}");
+                                }
+                                // Published what was eligible; skipped files still need the
+                                // developer (D-10, D-17).
+                                if completion.exit_code == Some(EXIT_DRIFT) {
+                                    std::process::exit(EXIT_DRIFT);
                                 }
                             }
-                            if let Some(line) = typesafe_after_push_line(
-                                agents_outcome,
-                                typesafe_configured,
-                                force,
-                                pr,
-                            ) {
-                                eprintln!("{line}");
-                            }
-                            // Published what was eligible; skipped files still need the
-                            // developer (D-10, D-17).
-                            if completion.exit_code == Some(EXIT_DRIFT) {
+                            sync::PushResult::SecretBlocked { path, reason } => {
+                                eprintln!(
+                                    "  {} Push rejected on {}: {}",
+                                    "✗".red(),
+                                    path.display(),
+                                    reason
+                                );
                                 std::process::exit(EXIT_DRIFT);
                             }
+                            sync::PushResult::ReversibilityBlocked { path, reason } => {
+                                let path = path.display();
+                                eprintln!("  {} Push rejected on {path}: {reason}", "✗".red());
+                                std::process::exit(EXIT_DRIFT);
+                            }
+                            sync::PushResult::ScanFailed { reason } => {
+                                eprintln!(
+                                    "  {} Push failed: could not compare the project with upstream: {reason}",
+                                    "✗".red()
+                                );
+                                std::process::exit(EXIT_HARD_FAILURE);
+                            }
+                            sync::PushResult::IoFailed { path, reason } => {
+                                eprintln!(
+                                    "  {} Push failed due to I/O error on {}: {}",
+                                    "✗".red(),
+                                    path.display(),
+                                    reason
+                                );
+                                std::process::exit(EXIT_HARD_FAILURE);
+                            }
+                            sync::PushResult::GitRemoteFailed { reason } => {
+                                eprintln!("  {} Remote sync failed: {}", "✗".red(), reason);
+                                std::process::exit(EXIT_HARD_FAILURE);
+                            }
                         }
-                        sync::PushResult::SecretBlocked { path, reason } => {
+                    };
+                    if remote_url.is_none() {
+                        if let Err(reason) = sync::with_local_template_push(&templates, push) {
                             eprintln!(
-                                "  {} Push rejected on {}: {}",
-                                "✗".red(),
-                                path.display(),
-                                reason
-                            );
-                            std::process::exit(EXIT_DRIFT);
-                        }
-                        sync::PushResult::ReversibilityBlocked { path, reason } => {
-                            let path = path.display();
-                            eprintln!("  {} Push rejected on {path}: {reason}", "✗".red());
-                            std::process::exit(EXIT_DRIFT);
-                        }
-                        sync::PushResult::ScanFailed { reason } => {
-                            eprintln!(
-                                "  {} Push failed: could not compare the project with upstream: {reason}",
+                                "  {} Could not acquire local template push lock: {reason}",
                                 "✗".red()
                             );
                             std::process::exit(EXIT_HARD_FAILURE);
                         }
-                        sync::PushResult::IoFailed { path, reason } => {
-                            eprintln!(
-                                "  {} Push failed due to I/O error on {}: {}",
-                                "✗".red(),
-                                path.display(),
-                                reason
-                            );
-                            std::process::exit(EXIT_HARD_FAILURE);
-                        }
-                        sync::PushResult::GitRemoteFailed { reason } => {
-                            eprintln!("  {} Remote sync failed: {}", "✗".red(), reason);
-                            std::process::exit(EXIT_HARD_FAILURE);
-                        }
+                    } else {
+                        push(&templates);
                     }
                 }
             }

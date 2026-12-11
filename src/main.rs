@@ -1124,6 +1124,14 @@ fn main() {
                             skipped_missing_upstream,
                             validated_blobs,
                         } => {
+                            let completion = describe_push_completion(
+                                synced_files,
+                                &skipped_changed,
+                                !skipped_conflicts.is_empty()
+                                    || !skipped_merged.is_empty()
+                                    || !skipped_boundary.is_empty()
+                                    || !skipped_templates.is_empty(),
+                            );
                             let agent_path = Path::new(TYPESAFE_AGENTS);
                             let agents_outcome = if deleted.iter().any(|path| path == agent_path) {
                                 AgentsOutcome::PublishedDeletion
@@ -1139,15 +1147,17 @@ fn main() {
                             } else {
                                 AgentsOutcome::Other
                             };
-                            println!(
-                                "  {} Sanitization gate passed: clean of secrets & parameters applied.",
-                                "✓".green()
-                            );
-                            println!(
-                                "  {} Successfully synchronized {} file(s) into upstream template store.",
-                                "✓".green(),
-                                synced_files
-                            );
+                            if let Some(count) = completion.synchronized_files {
+                                println!(
+                                    "  {} Sanitization gate passed: clean of secrets & parameters applied.",
+                                    "✓".green()
+                                );
+                                println!(
+                                    "  {} Successfully synchronized {} file(s) into upstream template store.",
+                                    "✓".green(),
+                                    count
+                                );
+                            }
                             for file in &deleted {
                                 println!(
                                     "  {} Deleted upstream template for {}",
@@ -1188,12 +1198,8 @@ fn main() {
                                 };
                                 eprintln!("  {} {}: {change}, {reason}", "✗".red(), file.display());
                             }
-                            for file in &skipped_changed {
-                                eprintln!(
-                                    "  {} {}: changed after the TypeSafe check; skipped (re-run ude sync push)",
-                                    "✗".red(),
-                                    file.display()
-                                );
+                            for line in completion.stale_lines {
+                                eprintln!("  {} {line}", "✗".red());
                             }
                             for file in &skipped_missing_upstream {
                                 println!(
@@ -1306,12 +1312,7 @@ fn main() {
                             }
                             // Published what was eligible; skipped files still need the
                             // developer (D-10, D-17).
-                            if !skipped_conflicts.is_empty()
-                                || !skipped_merged.is_empty()
-                                || !skipped_boundary.is_empty()
-                                || !skipped_changed.is_empty()
-                                || !skipped_templates.is_empty()
-                            {
+                            if completion.exit_code == Some(EXIT_DRIFT) {
                                 std::process::exit(EXIT_DRIFT);
                             }
                         }
@@ -1357,6 +1358,32 @@ fn main() {
 }
 
 const TYPESAFE_AGENTS: &str = sync::AGENT_RULE_PATH;
+
+struct PushCompletion {
+    synchronized_files: Option<usize>,
+    stale_lines: Vec<String>,
+    exit_code: Option<i32>,
+}
+
+fn describe_push_completion(
+    synced_files: usize,
+    skipped_changed: &[PathBuf],
+    other_skips: bool,
+) -> PushCompletion {
+    PushCompletion {
+        synchronized_files: Some(synced_files),
+        stale_lines: skipped_changed
+            .iter()
+            .map(|file| {
+                format!(
+                    "{}: changed after the TypeSafe check; skipped (re-run ude sync push)",
+                    file.display()
+                )
+            })
+            .collect(),
+        exit_code: (!skipped_changed.is_empty() || other_skips).then_some(EXIT_DRIFT),
+    }
+}
 
 /// Returns the first publication gate that makes this path ineligible for TypeSafe.
 fn typesafe_send_refusal(
@@ -2419,6 +2446,29 @@ mod tests {
             };
             assert_eq!(doctor.format, value);
         }
+    }
+
+    #[test]
+    fn test_push_stale_agent_rules_cli_outcome() {
+        // These are the independent skip-only and ordinary-write observations
+        // from the staging and ledger boundary controls.
+        let stale = [PathBuf::from(TYPESAFE_AGENTS)];
+        let only_skipped = describe_push_completion(0, &stale, false);
+        let ordinary_applied = describe_push_completion(1, &stale, false);
+        for completion in [&only_skipped, &ordinary_applied] {
+            assert_eq!(completion.exit_code, Some(EXIT_DRIFT));
+            assert_eq!(
+                completion.stale_lines,
+                [format!(
+                    "{TYPESAFE_AGENTS}: changed after the TypeSafe check; skipped (re-run ude sync push)"
+                )]
+            );
+        }
+        assert_eq!(ordinary_applied.synchronized_files, Some(1));
+        assert_eq!(
+            only_skipped.synchronized_files, None,
+            "only a stale skip cannot report publication"
+        );
     }
 
     #[test]

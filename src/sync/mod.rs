@@ -55,6 +55,17 @@ pub struct FileSyncState {
     pub conflict_open: bool,
 }
 
+pub(crate) const AGENT_RULE_PATH: &str = ".agents/AGENTS.md";
+
+/// Raw versions captured by the same scan that classified the managed agent file.
+#[derive(Debug)]
+pub(crate) struct AgentRuleSnapshot {
+    pub status: SyncStatus,
+    pub template_path: PathBuf,
+    pub original: Option<Vec<u8>>,
+    pub local: Option<Vec<u8>>,
+}
+
 /// One present version of a managed file in a three-way comparison.
 #[derive(Debug, Clone, Copy)]
 struct FileVersion<'a> {
@@ -165,15 +176,28 @@ pub enum AgentRules {
     /// Publish under the operator's explicit force option.
     Forced,
     /// Publish only the edit whose bytes the semantic check authorised.
-    Authorised { sha256: [u8; 32] },
+    Authorised(AgentApproval),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentApproval {
+    original: [u8; 32],
+    local: [u8; 32],
+    published: [u8; 32],
+}
+
+fn exact_digest(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
 }
 
 impl AgentRules {
-    /// Binds a successful semantic assessment to the exact proposed publication bytes.
-    pub fn authorise(published: &[u8]) -> Self {
-        Self::Authorised {
-            sha256: Sha256::digest(published).into(),
-        }
+    /// Binds a successful assessment to both raw versions and the proposed bytes.
+    pub fn authorise(original: &[u8], local: &[u8], published: &[u8]) -> Self {
+        Self::Authorised(AgentApproval {
+            original: exact_digest(original),
+            local: exact_digest(local),
+            published: exact_digest(published),
+        })
     }
 
     /// Reports whether the publication gate can consider an agent-rule edit.
@@ -186,14 +210,15 @@ impl AgentRules {
         matches!(self, Self::Forced)
     }
 
-    /// Checks whether these exact candidate bytes are covered by this authority.
-    pub fn permits_bytes(&self, published: &[u8]) -> bool {
+    /// Checks the exact raw and published versions covered by this authority.
+    pub fn permits_snapshots(&self, original: &[u8], local: &[u8], published: &[u8]) -> bool {
         match self {
             Self::Withheld => false,
             Self::Forced => true,
-            Self::Authorised { sha256 } => {
-                let candidate: [u8; 32] = Sha256::digest(published).into();
-                *sha256 == candidate
+            Self::Authorised(approval) => {
+                approval.original == exact_digest(original)
+                    && approval.local == exact_digest(local)
+                    && approval.published == exact_digest(published)
             }
         }
     }
@@ -211,9 +236,11 @@ fn agent_rules_refuse(
     sanitizer: &Sanitizer,
     rel: &Path,
     rules: &AgentRules,
+    original: &[u8],
+    local: &[u8],
     published: &[u8],
 ) -> bool {
-    sanitizer.is_local_only_path(rel, false) && !rules.permits_bytes(published)
+    sanitizer.is_local_only_path(rel, false) && !rules.permits_snapshots(original, local, published)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -946,7 +973,30 @@ impl SyncEngine {
         upstream_root: &Path,
         ctx: Option<&crate::template::TemplateContext>,
     ) -> Result<Vec<FileSyncState>, String> {
+        self.scan_project_capturing_rules(local_root, upstream_root, ctx, false)
+            .map(|(states, _)| states)
+    }
+
+    pub(crate) fn scan_agent_rule_snapshot(
+        &self,
+        local_root: &Path,
+        upstream_root: &Path,
+        ctx: &crate::template::TemplateContext,
+    ) -> Result<AgentRuleSnapshot, String> {
+        let (_, snapshot) =
+            self.scan_project_capturing_rules(local_root, upstream_root, Some(ctx), true)?;
+        snapshot.ok_or_else(|| "no managed file status was found".to_string())
+    }
+
+    fn scan_project_capturing_rules(
+        &self,
+        local_root: &Path,
+        upstream_root: &Path,
+        ctx: Option<&crate::template::TemplateContext>,
+        capture_rules: bool,
+    ) -> Result<(Vec<FileSyncState>, Option<AgentRuleSnapshot>), String> {
         let mut states = Vec::new();
+        let mut snapshot = None;
         let project_state = ProjectState::load_from_dir(local_root)?;
         let renderer = crate::template::TemplateRenderer::new();
 
@@ -956,38 +1006,30 @@ impl SyncEngine {
 
             let local_bytes = read_if_present(local_root, &local_path)?;
             let local_content = local_bytes
-                .as_ref()
-                .and_then(|b| std::str::from_utf8(b).ok().map(|s| s.to_string()));
+                .as_deref()
+                .and_then(|b| std::str::from_utf8(b).ok());
             let local_hash = local_bytes.as_ref().map(|b| Self::fingerprint(b));
 
-            let (upstream_bytes, upstream_content) = match upstream_path.as_ref() {
-                Some(p) => {
-                    if let Some(bytes) = read_if_present(upstream_root, p)? {
-                        if let Ok(raw_str) = std::str::from_utf8(&bytes) {
-                            let raw_string = raw_str.to_string();
-                            if crate::template::should_render(p, &raw_string) {
-                                if let Some(c) = ctx {
-                                    let rendered = renderer
-                                        .render_str(&raw_string, c)
-                                        .unwrap_or_else(|_| raw_string.clone());
-                                    let r_bytes = rendered.as_bytes().to_vec();
-                                    (Some(r_bytes), Some(rendered))
-                                } else {
-                                    (Some(bytes), Some(raw_string))
-                                }
-                            } else {
-                                (Some(bytes), Some(raw_string))
-                            }
-                        } else {
-                            (Some(bytes), None)
-                        }
-                    } else {
-                        (None, None)
-                    }
-                }
-                None => (None, None),
+            let original = match upstream_path.as_ref() {
+                Some(path) => read_if_present(upstream_root, path)?,
+                None => None,
             };
-            let upstream_hash = upstream_bytes.as_ref().map(|b| Self::fingerprint(b));
+            let raw_text = original
+                .as_deref()
+                .and_then(|b| std::str::from_utf8(b).ok());
+            let rendered = match (raw_text, upstream_path.as_deref(), ctx) {
+                (Some(text), Some(path), Some(ctx))
+                    if crate::template::should_render(path, text) =>
+                {
+                    renderer.render_str(text, ctx).ok()
+                }
+                _ => None,
+            };
+            let upstream_content = rendered.as_deref().or(raw_text);
+            let upstream_hash = upstream_content
+                .map(str::as_bytes)
+                .or(original.as_deref())
+                .map(Self::fingerprint);
 
             let has_local_override = check_for_override(local_root, &rel);
             let ancestor_hash = project_state.get_ancestor_hash(&rel).map(String::from);
@@ -995,8 +1037,8 @@ impl SyncEngine {
 
             let (status, merged_content) = Self::classify_file(
                 FileVersion::new(ancestor_hash.as_deref(), ancestor_content),
-                FileVersion::new(local_hash.as_deref(), local_content.as_deref()),
-                FileVersion::new(upstream_hash.as_deref(), upstream_content.as_deref()),
+                FileVersion::new(local_hash.as_deref(), local_content),
+                FileVersion::new(upstream_hash.as_deref(), upstream_content),
                 has_local_override,
                 project_state.tombstone(&rel).is_some(),
             );
@@ -1011,17 +1053,28 @@ impl SyncEngine {
                 (status, merged_content)
             };
 
-            states.push(FileSyncState {
+            let state = FileSyncState {
                 relative_path: rel,
                 status,
                 local_hash,
                 upstream_hash,
                 ancestor_hash,
                 merged_content,
-                upstream_content,
-                local_content: local_content.as_deref().map(Self::normalize_eol),
+                upstream_content: upstream_content.map(str::to_owned),
+                local_content: local_content.map(Self::normalize_eol),
                 conflict_open,
-            });
+            };
+            if capture_rules && state.relative_path == Path::new(AGENT_RULE_PATH) {
+                let template_path =
+                    upstream_path.ok_or_else(|| "no agent-rule template path".to_string())?;
+                snapshot = Some(AgentRuleSnapshot {
+                    status: state.status.clone(),
+                    template_path,
+                    original,
+                    local: local_bytes,
+                });
+            }
+            states.push(state);
         }
 
         if let Some((checkout, branch)) = &self.deletion_history {
@@ -1043,9 +1096,14 @@ impl SyncEngine {
                     state.status = SyncStatus::MissingUpstream;
                 }
             }
+            if let Some(snapshot) = &mut snapshot
+                && never_deleted.contains(Path::new(AGENT_RULE_PATH))
+            {
+                snapshot.status = SyncStatus::MissingUpstream;
+            }
         }
 
-        Ok(states)
+        Ok((states, snapshot))
     }
 
     /// Paths in `deleted` whose template no commit in `checkout`'s history deletes. A
@@ -1733,18 +1791,78 @@ impl SyncEngine {
         let Ok(text) = std::str::from_utf8(raw) else {
             return raw.to_vec();
         };
+        self.publish_text(
+            text,
+            upstream_target.and_then(existing_text_eol_style),
+            user_home,
+            xdg_config,
+        )
+        .into_bytes()
+    }
+
+    pub(crate) fn publish_snapshot_text(
+        &self,
+        text: &str,
+        original: &str,
+        user_home: &str,
+        xdg_config: &str,
+    ) -> String {
+        self.publish_text(
+            text,
+            Some(detect_eol_style(original.as_bytes())),
+            user_home,
+            xdg_config,
+        )
+    }
+
+    fn publish_text(
+        &self,
+        text: &str,
+        style: Option<EolStyle>,
+        user_home: &str,
+        xdg_config: &str,
+    ) -> String {
         let parameterized = self.sanitizer.parameterize_paths(
             text,
             crate::sanitizer::normalize_root(user_home),
             crate::sanitizer::normalize_root(xdg_config),
         );
         // New templates keep the local line endings.
-        match upstream_target.and_then(existing_text_eol_style) {
-            Some(style) => {
-                apply_eol_style(&Self::normalize_eol(&parameterized), style).into_bytes()
-            }
-            None => parameterized.into_bytes(),
+        match style {
+            Some(style) => apply_eol_style(&Self::normalize_eol(&parameterized), style),
+            None => parameterized,
         }
+    }
+
+    fn prepared_agent_candidate<'a>(
+        &self,
+        snapshot: &'a AgentRuleSnapshot,
+        rules: &AgentRules,
+        user_home: &str,
+        xdg_config: &str,
+    ) -> Option<(&'a [u8], Vec<u8>)> {
+        if snapshot.status != SyncStatus::LocallyModified {
+            return None;
+        }
+        let original = snapshot.original.as_deref()?;
+        let local = snapshot.local.as_deref()?;
+        let published = self
+            .publish_snapshot_text(
+                std::str::from_utf8(local).ok()?,
+                std::str::from_utf8(original).ok()?,
+                user_home,
+                xdg_config,
+            )
+            .into_bytes();
+        (!agent_rules_refuse(
+            &self.sanitizer,
+            Path::new(AGENT_RULE_PATH),
+            rules,
+            original,
+            local,
+            &published,
+        ))
+        .then_some((local, published))
     }
 
     /// Pre-validates and pushes locally modified files to upstream template directory.
@@ -1766,8 +1884,14 @@ impl SyncEngine {
         let xdg_config = crate::sanitizer::normalize_root(xdg_config);
         let dummy_ctx =
             crate::template::TemplateContext::detect_for_project(local_root, "project", "generic");
-        let states = match self.scan_project(local_root, upstream_root, Some(&dummy_ctx)) {
-            Ok(states) => states,
+        let automatic = matches!(agent_rules, AgentRules::Authorised(_));
+        let (states, rule_snapshot) = match self.scan_project_capturing_rules(
+            local_root,
+            upstream_root,
+            Some(&dummy_ctx),
+            automatic,
+        ) {
+            Ok(scan) => scan,
             Err(reason) => return PushResult::ScanFailed { reason },
         };
         // Gate 5 renders with the push's own home and XDG config, the values Gate 3
@@ -1789,6 +1913,22 @@ impl SyncEngine {
 
         // Pass 1: Strict atomic pre-validation across ALL modified candidates
         for state in &states {
+            let approved = if automatic && state.relative_path == Path::new(AGENT_RULE_PATH) {
+                let Some(snapshot) = rule_snapshot.as_ref() else {
+                    return PushResult::ScanFailed {
+                        reason: "no managed agent-rule snapshot was found".into(),
+                    };
+                };
+                let Some((local, published)) =
+                    self.prepared_agent_candidate(snapshot, &agent_rules, user_home, xdg_config)
+                else {
+                    skipped_changed.push(state.relative_path.clone());
+                    continue;
+                };
+                Some((snapshot, local, published))
+            } else {
+                None
+            };
             // Never publish content the developer has not had in the working tree: an
             // unresolved conflict (D-10) or a clean merge not yet pulled (D-17) is
             // skipped and reported; the other files are still published.
@@ -1833,7 +1973,10 @@ impl SyncEngine {
                 continue;
             }
 
-            let upstream_target = map_to_upstream(upstream_root, &state.relative_path);
+            let upstream_target = match &approved {
+                Some((snapshot, _, _)) => Some(snapshot.template_path.clone()),
+                None => map_to_upstream(upstream_root, &state.relative_path),
+            };
 
             // Gate 2: never replace template logic with rendered text (CR-02), and never
             // delete it: one project's deletion would remove it for every project.
@@ -1841,7 +1984,14 @@ impl SyncEngine {
                 state.status,
                 SyncStatus::LocallyModified | SyncStatus::LocalDeleted
             ) {
-                match upstream_target.as_deref().map(template_has_logic) {
+                let logic = match &approved {
+                    Some((snapshot, _, _)) => snapshot
+                        .original
+                        .as_deref()
+                        .map(|bytes| Ok(template_bytes_have_logic(&snapshot.template_path, bytes))),
+                    None => upstream_target.as_deref().map(template_has_logic),
+                };
+                match logic {
                     Some(Ok(true)) => {
                         skipped_templates.push(state.relative_path.clone());
                         continue;
@@ -1876,35 +2026,30 @@ impl SyncEngine {
             }
 
             if state.status == SyncStatus::LocallyModified {
-                let local_path = local_root.join(&state.relative_path);
-
-                let raw_bytes = match refuse_symlink_under(local_root, &local_path)
-                    .and_then(|()| fs::read(&local_path).map_err(|e| e.to_string()))
-                {
-                    Ok(b) => b,
-                    Err(err) => {
-                        return PushResult::IoFailed {
-                            path: state.relative_path.clone(),
-                            reason: format!("Failed to read local file: {err}"),
+                let (raw_bytes, published) = match approved {
+                    Some((_, local, published)) => (local.to_vec(), published),
+                    None => {
+                        let local_path = local_root.join(&state.relative_path);
+                        let raw = match refuse_symlink_under(local_root, &local_path)
+                            .and_then(|()| fs::read(&local_path).map_err(|e| e.to_string()))
+                        {
+                            Ok(bytes) => bytes,
+                            Err(err) => {
+                                return PushResult::IoFailed {
+                                    path: state.relative_path.clone(),
+                                    reason: format!("Failed to read local file: {err}"),
+                                };
+                            }
                         };
+                        let published = self.publish_bytes(
+                            &raw,
+                            upstream_target.as_deref(),
+                            user_home,
+                            xdg_config,
+                        );
+                        (raw, published)
                     }
                 };
-
-                let published = self.publish_bytes(
-                    &raw_bytes,
-                    upstream_target.as_deref(),
-                    user_home,
-                    xdg_config,
-                );
-                if agent_rules_refuse(
-                    &self.sanitizer,
-                    &state.relative_path,
-                    &agent_rules,
-                    &published,
-                ) {
-                    skipped_changed.push(state.relative_path.clone());
-                    continue;
-                }
                 let raw_local_str = std::str::from_utf8(&raw_bytes)
                     .ok()
                     .map(Self::normalize_eol);
@@ -4229,12 +4374,16 @@ pub fn template_has_logic(template: &Path) -> Result<bool, String> {
             ));
         }
     };
-    let guarded = match std::str::from_utf8(&bytes) {
+    Ok(template_bytes_have_logic(template, &bytes))
+}
+
+pub(crate) fn template_bytes_have_logic(template: &Path, bytes: &[u8]) -> bool {
+    let guarded = match std::str::from_utf8(bytes) {
         Ok(text) => crate::template::should_render(template, text),
         Err(_) => template.extension().is_some_and(|ext| ext == "jinja"),
     };
     if !guarded {
-        return Ok(false);
+        return false;
     }
     let mut text: String = bytes
         .iter()
@@ -4249,9 +4398,9 @@ pub fn template_has_logic(template: &Path) -> Result<bool, String> {
     for placeholder in PARAMETERIZED_PLACEHOLDERS {
         text = text.replace(placeholder, "");
     }
-    Ok(["{{", "{%", "{#"]
+    ["{{", "{%", "{#"]
         .iter()
-        .any(|marker| text.contains(marker)))
+        .any(|marker| text.contains(marker))
 }
 
 /// Upstream template path for the managed project path `rel`, or `None` when `rel`
@@ -4315,26 +4464,36 @@ mod tests {
         fs::create_dir(local.path().join(".agents")).unwrap();
         let raw = b"Read the local notes at /home/fixture/notes.md.\n";
         fs::write(local.path().join(".agents/AGENTS.md"), raw).unwrap();
+        let target = upstream.path().join("projects/agents/agents.md.jinja");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let original = b"Existing CRLF template.\r\n";
+        fs::write(&target, original).unwrap();
+        let mut state = ProjectState::default();
+        state.record_file(
+            Path::new(AGENT_RULE_PATH),
+            SyncEngine::fingerprint(original),
+            Some("Existing CRLF template.\n".into()),
+        );
+        state.save_to_dir(local.path()).unwrap();
         let home = "/home/fixture";
         let xdg = "/home/fixture/.config";
-        let published = engine.publish_bytes(raw, None, home, xdg);
+        let published = engine.publish_bytes(raw, Some(&target), home, xdg);
         assert_eq!(
             published,
-            b"Read the local notes at {{ user.home }}/notes.md.\n"
+            b"Read the local notes at {{ user.home }}/notes.md.\r\n"
         );
         let result = engine.push_updates(
             local.path(),
             upstream.path(),
             home,
             xdg,
-            AgentRules::authorise(&published),
+            AgentRules::authorise(original, raw, &published),
             true,
         );
         assert!(
             matches!(&result, PushResult::Success { synced_files: 1, skipped_changed, .. } if skipped_changed.is_empty()),
             "{result:?}"
         );
-        let target = upstream.path().join("projects/agents/agents.md.jinja");
         assert_eq!(fs::read(&target).unwrap(), published);
 
         let binary = b"fixture caf\xe9";
@@ -4342,10 +4501,9 @@ mod tests {
             engine.publish_bytes(binary, Some(&target), home, xdg),
             binary
         );
-        fs::write(&target, b"Existing CRLF template.\r\n").unwrap();
         assert_eq!(
-            engine.publish_bytes(raw, Some(&target), home, xdg),
-            b"Read the local notes at {{ user.home }}/notes.md.\r\n"
+            engine.publish_bytes(raw, None, home, xdg),
+            b"Read the local notes at {{ user.home }}/notes.md.\n"
         );
     }
 
@@ -4354,10 +4512,10 @@ mod tests {
         let original = b"Original fixture rule.\r\n";
         let local = b"Candidate fixture rule.\n";
         let published = b"Candidate fixture rule.\r\n";
-        let policy = AgentRules::authorise(published);
-        // Adapt the candidate-only predicate to the new comparison inputs.
-        let permits =
-            |_original: &[u8], _local: &[u8], candidate: &[u8]| policy.permits_bytes(candidate);
+        let policy = AgentRules::authorise(original, local, published);
+        let permits = |original: &[u8], local: &[u8], candidate: &[u8]| {
+            policy.permits_snapshots(original, local, candidate)
+        };
         assert!(permits(original, local, published));
         assert!(
             !permits(b"Different fixture rule.\r\n", local, published),
@@ -4373,11 +4531,13 @@ mod tests {
 
     #[test]
     fn test_agent_rules_rows() {
+        let original = b"fixture original";
+        let local = b"fixture local";
         for (rules, edit, deletion, matches, mismatch) in [
             (AgentRules::Withheld, false, false, false, false),
             (AgentRules::Forced, true, true, true, true),
             (
-                AgentRules::authorise(b"fixture approved"),
+                AgentRules::authorise(original, local, b"fixture approved"),
                 true,
                 false,
                 true,
@@ -4386,9 +4546,15 @@ mod tests {
         ] {
             assert_eq!(rules.allows_edit(), edit);
             assert_eq!(rules.allows_deletion(), deletion);
-            assert_eq!(rules.permits_bytes(b"fixture approved"), matches);
-            assert_eq!(rules.permits_bytes(b"fixture candidate"), mismatch);
-            assert_eq!(rules.permits_bytes(b""), mismatch);
+            assert_eq!(
+                rules.permits_snapshots(original, local, b"fixture approved"),
+                matches
+            );
+            assert_eq!(
+                rules.permits_snapshots(original, local, b"fixture candidate"),
+                mismatch
+            );
+            assert_eq!(rules.permits_snapshots(original, local, b""), mismatch);
         }
     }
 
@@ -4396,33 +4562,17 @@ mod tests {
     fn test_agent_rules_refuse_rows() {
         let sanitizer = Sanitizer::new();
         let agents = Path::new(".agents/AGENTS.md");
-        let approved = AgentRules::authorise(b"fixture approved");
-        assert!(agent_rules_refuse(
-            &sanitizer,
-            agents,
-            &approved,
-            b"fixture candidate"
-        ));
-        assert!(!agent_rules_refuse(
-            &sanitizer,
-            agents,
-            &approved,
-            b"fixture approved"
-        ));
-        assert!(!agent_rules_refuse(
-            &sanitizer,
-            agents,
-            &AgentRules::Forced,
-            b"fixture candidate"
-        ));
-        assert!(agent_rules_refuse(
-            &sanitizer,
-            agents,
-            &AgentRules::Withheld,
-            b"fixture candidate"
-        ));
-        assert!(!agent_rules_refuse(
-            &sanitizer,
+        let original = b"fixture original";
+        let local = b"fixture local";
+        let approved = AgentRules::authorise(original, local, b"fixture approved");
+        let refuses = |path: &Path, rules: &AgentRules, published: &[u8]| {
+            agent_rules_refuse(&sanitizer, path, rules, original, local, published)
+        };
+        assert!(refuses(agents, &approved, b"fixture candidate"));
+        assert!(!refuses(agents, &approved, b"fixture approved"));
+        assert!(!refuses(agents, &AgentRules::Forced, b"fixture candidate"));
+        assert!(refuses(agents, &AgentRules::Withheld, b"fixture candidate"));
+        assert!(!refuses(
             Path::new("mise.toml"),
             &approved,
             b"fixture candidate"
@@ -4431,7 +4581,8 @@ mod tests {
 
     #[test]
     fn test_agent_rules_publication_status_rows() {
-        let approved = AgentRules::authorise(b"fixture approved");
+        let approved =
+            AgentRules::authorise(b"fixture original", b"fixture local", b"fixture approved");
         for (rules, status, allowed) in [
             (&approved, SyncStatus::LocallyModified, true),
             (&approved, SyncStatus::LocalDeleted, false),

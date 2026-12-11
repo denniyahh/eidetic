@@ -1356,8 +1356,7 @@ fn main() {
     }
 }
 
-const TYPESAFE_AGENTS: &str = ".agents/AGENTS.md";
-const TYPESAFE_AGENTS_TEMPLATE: &str = "projects/agents/agents.md.jinja";
+const TYPESAFE_AGENTS: &str = sync::AGENT_RULE_PATH;
 
 /// Returns the first publication gate that makes this path ineligible for TypeSafe.
 fn typesafe_send_refusal(
@@ -1402,7 +1401,9 @@ fn typesafe_push_approval(
     };
     let rel = Path::new(TYPESAFE_AGENTS);
     let candidate_rules = local_project.join(rel);
-    let upstream_rules = root_template_dir.join(TYPESAFE_AGENTS_TEMPLATE);
+    let Some(upstream_rules) = sync::map_to_upstream(root_template_dir, rel) else {
+        return fallback;
+    };
     let safe_paths = sync::refuse_symlink_under(local_project, &candidate_rules)
         .and_then(|()| sync::refuse_symlink_under(root_template_dir, &upstream_rules));
     if let Err(error) = safe_paths {
@@ -1414,16 +1415,8 @@ fn typesafe_push_approval(
     }
 
     let ctx = template::TemplateContext::detect_for_project(local_project, "project", "generic");
-    let status = match engine
-        .scan_project(local_project, root_template_dir, Some(&ctx))
-        .and_then(|states| {
-            states
-                .into_iter()
-                .find(|state| state.relative_path == rel)
-                .map(|state| state.status)
-                .ok_or_else(|| "no managed file status was found".to_string())
-        }) {
-        Ok(status) => status,
+    let snapshot = match engine.scan_agent_rule_snapshot(local_project, root_template_dir, &ctx) {
+        Ok(snapshot) => snapshot,
         Err(error) => {
             eprintln!(
                 "  {} TypeSafe check skipped: could not classify {TYPESAFE_AGENTS}: {error}",
@@ -1432,58 +1425,11 @@ fn typesafe_push_approval(
             return fallback;
         }
     };
-    let has_logic = if matches!(
-        status,
-        sync::SyncStatus::LocallyModified | sync::SyncStatus::LocalDeleted
-    ) {
-        match sync::template_has_logic(&upstream_rules) {
-            Ok(has_logic) => has_logic,
-            Err(error) => {
-                eprintln!(
-                    "  {} TypeSafe check skipped: could not read the upstream template: {error}",
-                    "!".yellow()
-                );
-                return fallback;
-            }
-        }
-    } else {
-        false
-    };
-    if let Some(reason) = typesafe_send_refusal(rel, &status, has_logic) {
-        println!("  {} TypeSafe check not needed: {reason}", "ℹ".blue());
-        return fallback;
-    }
-    if let Some(reason) = sanitizer::unparameterizable_root(user_home, xdg_config) {
-        let reason =
-            format!("{reason}, so its paths would reach the TypeSafe API; nothing was sent");
-        eprintln!("{}", typesafe_not_authorised_line(&reason, force));
-        return fallback;
-    }
-
-    let Some(local_text) = read_typesafe_text(&candidate_rules, false, force) else {
-        return fallback;
-    };
-    let Some(upstream_text) = read_typesafe_text(&upstream_rules, true, force) else {
-        return fallback;
-    };
-    let (Ok(local_sent), Ok(upstream_sent)) = (
-        String::from_utf8(engine.publish_bytes(
-            local_text.as_bytes(),
-            Some(&upstream_rules),
-            user_home,
-            xdg_config,
-        )),
-        String::from_utf8(engine.publish_bytes(
-            upstream_text.as_bytes(),
-            Some(&upstream_rules),
-            user_home,
-            xdg_config,
-        )),
-    ) else {
+    let Ok(publish_path) = snapshot.template_path.strip_prefix(root_template_dir) else {
         eprintln!(
             "{}",
             typesafe_not_authorised_line(
-                "the evaluated agent-rule text is not UTF-8; nothing was sent",
+                "the upstream agent-rule template is outside the template root; nothing was sent",
                 force,
             )
         );
@@ -1491,46 +1437,13 @@ fn typesafe_push_approval(
     };
     approve_typesafe_rules(
         typesafe,
+        engine,
+        &snapshot,
         &candidate_rules,
-        (&local_text, &local_sent),
-        &upstream_rules,
-        (&upstream_text, &upstream_sent),
+        publish_path,
+        (user_home, xdg_config),
         fallback,
     )
-}
-
-fn read_typesafe_text(path: &Path, upstream_template: bool, force: bool) -> Option<String> {
-    use std::io::ErrorKind;
-    let error = match fs::read_to_string(path) {
-        Ok(text) => return Some(text),
-        Err(error) => error,
-    };
-    let reason = match error.kind() {
-        ErrorKind::InvalidData => {
-            let subject = if upstream_template {
-                format!("the upstream template {}", path.display())
-            } else {
-                TYPESAFE_AGENTS.to_string()
-            };
-            format!("{subject} is not UTF-8 text; nothing was sent")
-        }
-        ErrorKind::NotFound if upstream_template => {
-            format!(
-                "the upstream template {} does not exist; nothing was sent",
-                path.display()
-            )
-        }
-        _ => {
-            eprintln!(
-                "  {} TypeSafe check skipped: could not read {}: {error}",
-                "!".yellow(),
-                path.display()
-            );
-            return None;
-        }
-    };
-    eprintln!("{}", typesafe_not_authorised_line(&reason, force));
-    None
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1564,55 +1477,112 @@ fn typesafe_after_push_line(
     }
 }
 
-enum ScannedRuleRequest<F> {
+enum ScannedRuleRequest<'a, F> {
+    NotNeeded(String),
+    Refused(String),
     LocalFinding(F),
     OriginalFinding(F),
-    Evaluated(Result<semantic::SemanticDriftVerdict, String>),
+    Evaluated {
+        verdict: Result<semantic::SemanticDriftVerdict, String>,
+        original: &'a [u8],
+        local: &'a [u8],
+        published: String,
+    },
 }
 
-fn scan_and_evaluate_rule_versions<F>(
+fn evaluate_captured_rule_versions<'a, F>(
+    engine: &sync::SyncEngine,
+    snapshot: &'a sync::AgentRuleSnapshot,
     publish_path: &Path,
-    (local_text, local_sent): (&str, &str),
-    (original_text, original_sent): (&str, &str),
+    (user_home, xdg_config): (&str, &str),
     mut scan_bytes: impl FnMut(&[u8], &Path) -> Option<F>,
     evaluate: impl FnOnce(&str, &str) -> Result<semantic::SemanticDriftVerdict, String>,
-) -> ScannedRuleRequest<F> {
-    let mut scan = |original: &str, sent: &str| {
-        scan_bytes(original.as_bytes(), publish_path).or_else(|| {
-            if original == sent {
-                None
-            } else {
-                scan_bytes(sent.as_bytes(), publish_path)
-            }
-        })
+) -> ScannedRuleRequest<'a, F> {
+    let has_logic = snapshot
+        .original
+        .as_deref()
+        .is_some_and(|bytes| sync::template_bytes_have_logic(&snapshot.template_path, bytes));
+    if let Some(reason) =
+        typesafe_send_refusal(Path::new(TYPESAFE_AGENTS), &snapshot.status, has_logic)
+    {
+        return ScannedRuleRequest::NotNeeded(reason);
+    }
+    if let Some(reason) = sanitizer::unparameterizable_root(user_home, xdg_config) {
+        return ScannedRuleRequest::Refused(format!(
+            "{reason}, so its paths would reach the TypeSafe API; nothing was sent"
+        ));
+    }
+
+    let Some(local) = snapshot.local.as_deref() else {
+        return ScannedRuleRequest::Refused(format!(
+            "{TYPESAFE_AGENTS} does not exist; nothing was sent"
+        ));
     };
-    if let Some(finding) = scan(local_text, local_sent) {
-        return ScannedRuleRequest::LocalFinding(finding);
+    let Ok(local_text) = std::str::from_utf8(local) else {
+        return ScannedRuleRequest::Refused(format!(
+            "{TYPESAFE_AGENTS} is not UTF-8 text; nothing was sent"
+        ));
+    };
+    let Some(original) = snapshot.original.as_deref() else {
+        return ScannedRuleRequest::Refused(format!(
+            "the upstream template {} does not exist; nothing was sent",
+            snapshot.template_path.display()
+        ));
+    };
+    let Ok(original_text) = std::str::from_utf8(original) else {
+        return ScannedRuleRequest::Refused(format!(
+            "the upstream template {} is not UTF-8 text; nothing was sent",
+            snapshot.template_path.display()
+        ));
+    };
+    let published = engine.publish_snapshot_text(local_text, original_text, user_home, xdg_config);
+    let original_sent =
+        engine.publish_snapshot_text(original_text, original_text, user_home, xdg_config);
+    for bytes in [local, published.as_bytes()] {
+        if let Some(finding) = scan_bytes(bytes, publish_path) {
+            return ScannedRuleRequest::LocalFinding(finding);
+        }
     }
-    if let Some(finding) = scan(original_text, original_sent) {
-        return ScannedRuleRequest::OriginalFinding(finding);
+    for bytes in [original, original_sent.as_bytes()] {
+        if let Some(finding) = scan_bytes(bytes, publish_path) {
+            return ScannedRuleRequest::OriginalFinding(finding);
+        }
     }
-    ScannedRuleRequest::Evaluated(evaluate(original_sent, local_sent))
+    ScannedRuleRequest::Evaluated {
+        verdict: evaluate(&original_sent, &published),
+        original,
+        local,
+        published,
+    }
 }
 
 fn approve_typesafe_rules(
     typesafe: &semantic::TypeSafeClient,
+    engine: &sync::SyncEngine,
+    snapshot: &sync::AgentRuleSnapshot,
     candidate_rules: &Path,
-    (local_text, local_sent): (&str, &str),
-    upstream_rules: &Path,
-    (upstream_text, upstream_sent): (&str, &str),
+    publish_path: &Path,
+    roots: (&str, &str),
     fallback: sync::AgentRules,
 ) -> sync::AgentRules {
     let force = matches!(fallback, sync::AgentRules::Forced);
     let sanitizer = sanitizer::Sanitizer::new();
-    let publish_path = Path::new(TYPESAFE_AGENTS_TEMPLATE);
-    let verdict = match scan_and_evaluate_rule_versions(
+    let (verdict, original, local, published) = match evaluate_captured_rule_versions(
+        engine,
+        snapshot,
         publish_path,
-        (local_text, local_sent),
-        (upstream_text, upstream_sent),
+        roots,
         |bytes, path| sanitizer.scan_bytes(bytes, path),
         |original, candidate| typesafe.evaluate_drift("AGENTS.md", original, candidate),
     ) {
+        ScannedRuleRequest::NotNeeded(reason) => {
+            println!("  {} TypeSafe check not needed: {reason}", "ℹ".blue());
+            return fallback;
+        }
+        ScannedRuleRequest::Refused(reason) => {
+            eprintln!("{}", typesafe_not_authorised_line(&reason, force));
+            return fallback;
+        }
         ScannedRuleRequest::LocalFinding(finding) => {
             eprintln!(
                 "  {} Security Gate: Secret detected in {} before API transmission: {}",
@@ -1625,13 +1595,18 @@ fn approve_typesafe_rules(
         ScannedRuleRequest::OriginalFinding(finding) => {
             let reason = format!(
                 "the upstream template {} holds a secret ({}); nothing was sent",
-                upstream_rules.display(),
+                snapshot.template_path.display(),
                 finding.reason()
             );
             eprintln!("{}", typesafe_not_authorised_line(&reason, force));
             return fallback;
         }
-        ScannedRuleRequest::Evaluated(verdict) => verdict,
+        ScannedRuleRequest::Evaluated {
+            verdict,
+            original,
+            local,
+            published,
+        } => (verdict, original, local, published),
     };
 
     match verdict {
@@ -1668,7 +1643,7 @@ fn approve_typesafe_rules(
             if force {
                 fallback
             } else {
-                sync::AgentRules::authorise(local_sent.as_bytes())
+                sync::AgentRules::authorise(original, local, published.as_bytes())
             }
         }
         Ok(semantic::SemanticDriftVerdict::Uncertain(reason)) | Err(reason) => {
@@ -2515,30 +2490,86 @@ mod tests {
 
     #[test]
     fn test_typesafe_request_preparation_uses_classified_snapshot() {
-        let path = Path::new(TYPESAFE_AGENTS_TEMPLATE);
-        let raw_original = "Read /home/fixture/reference.\r\n";
-        let raw_local = "Read /home/fixture/notes.\n";
+        use std::cell::RefCell;
+        let engine = sync::SyncEngine::new();
+        let raw_original = b"Read /home/fixture/reference.\r\n";
+        let raw_local = b"Read /home/fixture/notes.\n";
         let expected_original = "Read {{ user.home }}/reference.\r\n";
         let expected_local = "Read {{ user.home }}/notes.\r\n";
-        // The legacy request accepts independently prepared inputs.
-        let independent_candidate = "Read {{ user.home }}/other notes.\r\n";
-        let mut request = None;
-        let result = scan_and_evaluate_rule_versions(
-            path,
-            (raw_local, independent_candidate),
-            (raw_original, expected_original),
-            |_, _| None::<()>,
-            |original, local| {
-                request = Some((original.to_owned(), local.to_owned()));
-                Ok(semantic::SemanticDriftVerdict::BenignRephrase)
-            },
-        );
-        assert!(matches!(result, ScannedRuleRequest::Evaluated(Ok(_))));
+        let path = sync::map_to_upstream(Path::new(""), Path::new(TYPESAFE_AGENTS)).unwrap();
+        let mut snapshot = sync::AgentRuleSnapshot {
+            status: sync::SyncStatus::LocallyModified,
+            template_path: path.clone(),
+            original: Some(raw_original.to_vec()),
+            local: Some(raw_local.to_vec()),
+        };
+        let run = |snapshot: &sync::AgentRuleSnapshot, refused: Option<&[u8]>| {
+            let scans = RefCell::new(Vec::new());
+            let mut request = None;
+            let result = evaluate_captured_rule_versions(
+                &engine,
+                snapshot,
+                &path,
+                ("/home/fixture", "/home/fixture/.config"),
+                |bytes, mapped| {
+                    assert_eq!(mapped, path);
+                    scans.borrow_mut().push(bytes.to_vec());
+                    (refused == Some(bytes)).then_some(())
+                },
+                |original, local| {
+                    assert_eq!(
+                        &*scans.borrow(),
+                        &[
+                            raw_local.to_vec(),
+                            expected_local.as_bytes().to_vec(),
+                            raw_original.to_vec(),
+                            expected_original.as_bytes().to_vec(),
+                        ]
+                    );
+                    request = Some((original.to_owned(), local.to_owned()));
+                    Ok(semantic::SemanticDriftVerdict::BenignRephrase)
+                },
+            );
+            let status = match result {
+                ScannedRuleRequest::Evaluated {
+                    verdict: Ok(_),
+                    original,
+                    local,
+                    published,
+                } => {
+                    assert_eq!(original, raw_original);
+                    assert_eq!(local, raw_local);
+                    assert_eq!(published, expected_local);
+                    "evaluated"
+                }
+                ScannedRuleRequest::NotNeeded(_) => "ineligible",
+                ScannedRuleRequest::LocalFinding(_) => "local scan refusal",
+                ScannedRuleRequest::OriginalFinding(_) => "original scan refusal",
+                _ => panic!("unexpected request observation"),
+            };
+            (status, request, scans.into_inner().len())
+        };
+        let (status, request, scanned) = run(&snapshot, None);
+        assert_eq!(status, "evaluated");
+        assert_eq!(scanned, 4);
         assert_eq!(
             request,
             Some((expected_original.to_owned(), expected_local.to_owned())),
             "request must be derived from the classified snapshot"
         );
+        for (refused, expected, count) in [
+            (raw_local.as_slice(), "local scan refusal", 1),
+            (expected_local.as_bytes(), "local scan refusal", 2),
+            (raw_original.as_slice(), "original scan refusal", 3),
+            (expected_original.as_bytes(), "original scan refusal", 4),
+        ] {
+            assert_eq!(run(&snapshot, Some(refused)), (expected, None, count));
+        }
+        snapshot.status = sync::SyncStatus::Overridden;
+        assert_eq!(run(&snapshot, None), ("ineligible", None, 0));
+        snapshot.status = sync::SyncStatus::LocallyModified;
+        snapshot.original = Some(b"{% if true %}Inert fixture.{% endif %}\r\n".to_vec());
+        assert_eq!(run(&snapshot, None), ("ineligible", None, 0));
     }
 
     #[test]

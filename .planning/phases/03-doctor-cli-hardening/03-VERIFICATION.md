@@ -1,11 +1,11 @@
 ---
 phase: 03-doctor-cli-hardening
-verified: 2026-12-10T23:50:04Z
-status: gaps_found
-score: 24/30 must-haves verified
+verified: 2026-12-11T12:05:45Z
+status: human_needed
+score: 46/47 must-haves verified
 behavior_unverified: 1
 overrides_applied: 0
-verified_revision: 017f869537c0692d019e9f9cf7af43cfbace7b59
+verified_revision: fc68a3a21fcc10c9be4d9af4af8dac66d036bbd7
 covered_files:
   - ".planning/phases/03-doctor-cli-hardening/03-01-PLAN.md"
   - ".planning/phases/03-doctor-cli-hardening/03-01-SUMMARY.md"
@@ -27,6 +27,16 @@ covered_files:
   - ".planning/phases/03-doctor-cli-hardening/03-09-SUMMARY.md"
   - ".planning/phases/03-doctor-cli-hardening/03-10-PLAN.md"
   - ".planning/phases/03-doctor-cli-hardening/03-10-SUMMARY.md"
+  - ".planning/phases/03-doctor-cli-hardening/03-11-PLAN.md"
+  - ".planning/phases/03-doctor-cli-hardening/03-11-SUMMARY.md"
+  - ".planning/phases/03-doctor-cli-hardening/03-12-PLAN.md"
+  - ".planning/phases/03-doctor-cli-hardening/03-12-SUMMARY.md"
+  - ".planning/phases/03-doctor-cli-hardening/03-13-PLAN.md"
+  - ".planning/phases/03-doctor-cli-hardening/03-13-SUMMARY.md"
+  - ".planning/phases/03-doctor-cli-hardening/03-14-PLAN.md"
+  - ".planning/phases/03-doctor-cli-hardening/03-14-SUMMARY.md"
+  - ".planning/phases/03-doctor-cli-hardening/03-15-PLAN.md"
+  - ".planning/phases/03-doctor-cli-hardening/03-15-SUMMARY.md"
   - "Cargo.lock"
   - "Cargo.toml"
   - "README.md"
@@ -41,11 +51,23 @@ covered_files:
   - "src/sync/staging.rs"
   - "tests/e2e_lifecycle.rs"
   - "tests/fixtures/allowed_signers_rows.txt"
-covered_digest: "v4:sha256:7ddb666f55a9fff66f5e3c9af436a5e15b29b0069d689ee8e84cdca9d8c5d621"
+covered_digest: "v4:sha256:82f938d7e3bfa2719698ae686dfe625e2e754ec750a8b836aa6be83bea90193d"
 decision_coverage:
   honored: 21
   total: 21
   not_honored: []
+re_verification:
+  previous_status: gaps_found
+  previous_score: 24/30
+  previous_revision: 017f869537c0692d019e9f9cf7af43cfbace7b59
+  gaps_closed:
+    - "CLI-01 opaque signer comments and continued strict key validation"
+    - "CLI-02 dual hook observations, resolved index stage and effective Git path"
+    - "CLI-04 highest severity, effective included signing settings and local proposal refusal"
+    - "SEC-05 coherent classification and request snapshots with original/candidate approval binding"
+    - "Proposal-only routing and direct-publication diagnostics under --pr"
+  gaps_remaining: []
+  regressions: []
 must_haves:
   truths:
     - "Host doctor verifies OpenSSH public keys against standard ssh-ed25519 wire formats and catches malformed or corrupted keys."
@@ -78,77 +100,44 @@ must_haves:
     - "Init keeps existing include values, skips absent hooks, and only chmods scripts it creates."
     - "A push with changes to record returns exit 2 on state save failure, and a no-op push skips the state save."
     - "Init returns exit 2 on a required read or missing-file comparison failure and skips truly absent files."
-gaps:
-  - truth: "Host doctor verifies OpenSSH public keys against standard ssh-ed25519 wire formats and catches malformed or corrupted keys."
-    status: failed
-    reason: "Whole-file UTF-8 decoding rejects a valid OpenSSH signer when only its trailing comment contains legacy-encoded bytes. The paired offline control demonstrated the false Critical and exit 2."
-    artifacts:
-      - path: "src/audit/mod.rs"
-        issue: "UTF-8 decoding precedes structural parsing and comment handling."
-      - path: "src/audit/ssh.rs"
-        issue: "The structural parser receives a string only after full-file decoding."
-    missing:
-      - "Preserve free-text comment compatibility through the host entry point while continuing strict checks on structural key fields."
-      - "Cover the acceptance case with an independent OpenSSH control."
-  - truth: "Repository doctor audits both filesystem executable bits and Git index modes for all hook templates."
-    status: failed
-    reason: "The doctor loop can omit the index observation and the index parser omits merge stage. The hooks-path report can also accept a different effective path."
-    artifacts:
-      - path: "src/audit/mod.rs"
-        issue: "Disk diagnostics short-circuit Git index status, merge stage is discarded, and the configured hooks path is trimmed."
-    missing:
-      - "Observe both disk and index for every supported hook and retain the highest applicable severity."
-      - "Require a resolved index entry for a passing tracked hook and apply Git's effective hooks-path semantics."
-  - truth: "All CLI invocations return 0 on clean success, 1 on warning or drift, and 2 on critical security or system failure."
-    status: failed
-    reason: "A skipped hook-index check can downgrade a required operational failure. Valid global signing configuration can be reported as Critical. Local PR mode can return success after a direct template update."
-    artifacts:
-      - path: "src/audit/mod.rs"
-        issue: "The global signing checks bypass Git include expansion and boolean parsing, and some hook states omit the index check."
-      - path: "src/main.rs"
-        issue: "The local-template push path has no PR dispatch or precondition."
-    missing:
-      - "Keep critical Git read failures visible in doctor and use effective, typed Git signing settings."
-      - "Require a valid proposal target before accepting PR mode."
-  - truth: "TypeSafe fails closed below the confidence or margin threshold, scans both texts, and excludes local-only or overridden content."
-    status: failed
-    reason: "Classification and request reads are independent. The candidate-only approval does not certify the original policy at local publication."
-    artifacts:
-      - path: "src/main.rs"
-        issue: "Eligibility and the request payload do not share an immutable source snapshot."
-      - path: "src/sync/mod.rs"
-        issue: "Automatic approval is scoped to the candidate digest."
-      - path: "src/sync/staging.rs"
-        issue: "The local replacement has no original-content precondition."
-    missing:
-      - "Apply eligibility, transformation, and scanning to a consistent original and candidate snapshot."
-      - "Carry both identities in automatic approval and enforce the original-version precondition through local publication."
-      - "Establish full request-time CLI evidence through an approved inert verification method."
-  - truth: "PR mode creates only a proposal and suppresses the direct-publication notice."
-    status: failed
-    reason: "The proposal branch is reachable only with a remote cache, but local-template mode can update the shared template and suppress the publication notice."
-    artifacts:
-      - path: "src/main.rs"
-        issue: "PR-specific notice and publication flow diverge in local-template mode."
-    missing:
-      - "Enforce proposal-mode semantics before updating shared templates and verify the distinction through the CLI."
+    - "Doctor accepts a structurally valid signer whose free-text comment contains non-UTF-8 bytes."
+    - "Malformed signer structure remains Critical with the file and line number and without key material."
+    - "Valid included global Git signing settings pass, and disabled, invalid, unset and failed queries do not pass."
+    - "Each supported hook report reflects both the disk and Git index observations, including actionable diagnostics and the highest severity."
+    - "A tracked regular executable hook passes only with a single resolved executable index entry, and an executable untracked hook can pass."
+    - "The hooks setting passes when Git selects the intended project hook directory and warns on a different effective path."
+    - "An unconfigured proposal target yields exit 2 before a TypeSafe request, template change or ancestor-state save, including under --force."
+    - "An ordinary push without a remote keeps its local-template behavior."
+    - "With a configured remote, proposal mode follows its existing proposal branch and keeps the canonical branch and local ancestor state intact."
+    - "TypeSafe only receives text built from the same immutable agent-rule snapshots used for classification, template and path gates, transformation and raw and outbound byte scans."
+    - "Automated approval is tied to both the raw upstream original and the local candidate, including the exact prepared candidate bytes used to stage a replacement."
+    - "A detected stale original, candidate edit, deletion or newly present override leaves the agent template and ancestor unchanged, reports a skip and allows unrelated eligible files to continue under the established invariants."
+    - "If every candidate is skipped, local push leaves the existing ledger byte-for-byte intact and returns 1 with the stale-path diagnostic."
+    - "A configured remote still publishes only the validated result over the verified fetched base under the existing branch and confirmation gates."
+    - "Local UDE pushes sharing one canonical template root serialize with a bounded kernel advisory lock before agent classification and through template replacement and ancestor bookkeeping."
+    - "An ambiguous agent override observation yields no TypeSafe request, and the same fallible observation protects the publication decision."
+    - "Git index descendants of a hook-named directory cannot be mistaken for an exact hook entry or make a structurally valid index response fail."
 behavior_unverified_items:
   - truth: "The CLI preserves the intended exit status, stderr, target state and ordinary-file behavior when agent rules are edited, deleted or overridden while the request is pending."
-    test: "Review approved inert concurrent-state evidence through the ordinary CLI boundary."
-    expected: "A stale candidate or disallowed deletion or override preserves the target, gives the expected status and diagnostics, and handles other eligible files as specified."
-    why_human: "The recorded snapshots and helper-level tests exercise decisions in isolation. The CLI test supplies only the unchanged positive control."
+    test: "Review approved inert evidence for the pending-request CLI edit, deletion and override cases by a writer outside the UDE local push lock, or record an operator decision limiting the supported coordination contract."
+    expected: "A detected stale edit, deletion or override leaves the agent template and ancestor unchanged, emits the applicable exit and diagnostic, and preserves ordinary-file behavior. Any narrower accepted coordination scope is recorded explicitly."
+    why_human: "The tests exercise independent snapshots, final applicability, ledger outcomes and cooperating writers. The final observation and filesystem rename are separate, and the end-to-end timing cases for external noncooperating writers were not exercised."
+human_verification:
+  - test: "Review approved inert evidence for the pending-request CLI edit, deletion and override cases by a writer outside the UDE local push lock, or record an operator decision limiting the supported coordination contract."
+    expected: "A detected stale edit, deletion or override leaves the agent template and ancestor unchanged, emits the applicable exit and diagnostic, and preserves ordinary-file behavior. Any narrower accepted coordination scope is recorded explicitly."
+    why_human: "The tests exercise independent snapshots, final applicability, ledger outcomes and cooperating writers. The final observation and filesystem rename are separate, and the end-to-end timing cases for external noncooperating writers were not exercised."
 ---
 
 # Phase 3 Doctor & CLI Hardening Verification Report
 
-- **Status** `gaps_found`
-- **Verified revision** `017f869537c0692d019e9f9cf7af43cfbace7b59`
-- **Verified at** 2026-12-10T23:50:04Z
-- **Verification mode** Initial. No prior report or accepted override was present.
+- **Status** `human_needed`
+- **Verified revision** `fc68a3a21fcc10c9be4d9af4af8dac66d036bbd7`
+- **Verified at** 2026-12-11T12:05:45Z
+- **Verification mode** Re-verification after Plans 03-11 through 03-15
 
 The phase goal is to make host and repository health diagnostics foolproof with strict parsing, dual permission audits, and standard POSIX exit codes, and make TypeSafe semantic drift checks fail closed.
 
-**24/30 merged must-haves verified.** Five truths failed and one request-time behavior remains unverified. CLI-03 is the only roadmap criterion fully verified. The report groups overlapping plan assertions under their corresponding roadmap criterion or a scoped plan row. The four unmet requirements cannot be deferred against Phase 4's active roadmap criteria.
+The five previously failed truths now have source and test evidence. **46/47 merged must-haves verified**, with one external-writer behavior still unverified. The prior report at `017f869` scored 24/30. This report adds the 17 truths from Plans 03-11 through 03-15 and retains the original pending-request CLI checkpoint.
 
 ## Goal Achievement
 
@@ -156,170 +145,154 @@ The phase goal is to make host and repository health diagnostics foolproof with 
 
 | Source | Truth | Status | Evidence |
 | --- | --- | --- | --- |
-| Roadmap 1 · CLI-01 | Host doctor verifies OpenSSH public keys against standard ssh-ed25519 wire formats and catches malformed or corrupted keys. | FAILED | Strict wire validation works. The host rejects a valid key when its free-text comment is in a legacy encoding. Changing only the comment encoding left OpenSSH at exit 0 and changed doctor from Pass/0 to Critical/2. [Signer file read](../../../src/audit/mod.rs#L666) |
-| Roadmap 2 · CLI-02 | Repository doctor audits both filesystem executable bits and Git index modes for all hook templates. | FAILED | The disk check can skip the index query. The parser also discards the stage field and may report Pass for a single unresolved entry. The effective hooks path check trims significant whitespace. [Hook checks](../../../src/audit/mod.rs#L222) · [Mode parser](../../../src/audit/mod.rs#L286) · [Path check](../../../src/audit/mod.rs#L557) |
-| Roadmap 3 · CLI-03 | Repository doctor resolves the project config include canonically from Git's reported config origin and works from subdirectories. | VERIFIED | One bounded rev-parse finds the worktree and admin paths. The local and enabled worktree scopes supply file origins and path bytes. Nested-path controls passed and config bytes were unchanged. The CLI linked-worktree and worktree-only tests passed. [Repo paths](../../../src/audit/mod.rs#L363) · [Include resolution](../../../src/audit/mod.rs#L453) |
-| Roadmap 4 · CLI-04 | All CLI invocations return 0 on clean success, 1 on warning or drift, and 2 on critical security or system failure. | FAILED | Recorded exit-table rows pass. A disk warning can suppress a required hook-index failure. Healthy signing setups can be classified as Critical because global lookups ignore includes or require a literal boolean spelling. Local-template PR mode can return success without creating a proposal. [Hook checks](../../../src/audit/mod.rs#L222) · [Signing checks](../../../src/audit/mod.rs#L125) · [Push dispatch](../../../src/main.rs#L1064) |
-| Roadmap 5 · SEC-05 | TypeSafe fails closed below the confidence or margin threshold, scans both texts, and excludes local-only or overridden content. | FAILED | The score gate and scans over request bytes are implemented. Eligibility is determined by separate reads from those furnishing the request, and automatic approval records only the proposed bytes. The local replacement path lacks an original-content precondition. [Eligibility and reads](../../../src/main.rs#L1405) · [Approval](../../../src/sync/mod.rs#L160) · [Replacement](../../../src/sync/staging.rs#L183) |
-| 03-01.1 | For UTF-8 signer files, the CLI rejects the specified malformed principals, options, times and key wire formats and reports path, line and error kind without key bytes. | VERIFIED | Padded Base64, checked field lengths, matching type and zero trailing bytes feed the Critical report. Parser properties and text/JSON diagnostics tests passed. [Parser](../../../src/audit/ssh.rs#L169) · [Host reporting](../../../src/audit/mod.rs#L666) |
-| 03-01.2 | The ordinary UTF-8 signer fixture agrees with OpenSSH and supported non-Ed25519 key wire structures are covered. | VERIFIED | All 53 Ed25519 rows agreed in the offline check. The real Ed25519, RSA and ECDSA key probes have recorded evidence. Unit tests cover the two synthetic security-key formats. [Fixture](../../../tests/fixtures/allowed_signers_rows.txt) · [Key-type tests](../../../src/audit/ssh.rs#L445) |
-| 03-01.3 | The host fixture isolates PATH and repository discovery, and a missing or signer-free file remains Critical. | VERIFIED | DoctorHome controls tools and the Git ceiling. Missing, malformed, empty and valid control tests passed. [Host tests](../../../tests/e2e_lifecycle.rs) · [Host reporting](../../../src/audit/mod.rs#L666) |
-| 03-02.1 | Doctor text and JSON share the severity mapping, with optional tools informational and diagnostics matching the tested outcome. | VERIFIED | The shared helper prioritizes Critical/Fail over Warning, is order-independent, and returns 0 on empty/Info/Pass reports. JSON handles serialization errors explicitly. Named host and severity tests passed. [Exit helpers and dispatch](../../../src/main.rs#L36) |
-| 03-02.2 | Sync status reports drift through exit 1 with its count and clean state through exit 0, retaining exit 2 for scan or state failures. | VERIFIED | The exhaustive status match handles managed drift and counts rendered results. Rebaselined tests assert status text through the helper. Status, README and exit-table checks passed. [Status mapping](../../../src/main.rs#L50) · [Status dispatch](../../../src/main.rs#L808) |
-| 03-03.1 | Doctor uses the discovered top level for each audit and diagnoses repository and Git lookup failures. | VERIFIED | Discovery outside a repository fails with the Git diagnostic. Bounded config queries preserve output and distinguish unset from failures. Include, hook-path and state error tests passed. [Discovery](../../../src/audit/mod.rs#L189) · [Git value helper](../../../src/audit/mod.rs#L428) |
-| 03-03.2 | Doctor reads local and enabled worktree include origins, accepts the intended root or main-worktree target, and leaves the config unchanged. | VERIFIED | Positive and negative targets are compared as canonical files. Ordinary nested and linked-worktree controls passed. [Include checks](../../../src/audit/mod.rs#L506) |
-| 03-04.1 | For regular nonempty hooks with a resolved or empty index, disk and index mismatches report the corresponding remedies. | VERIFIED | The matrix covers untracked, 100755, 100644, unexpected mode and combined mismatch. The Unix CLI fixture checks clean exit 0 and permissions warning exit 1. [Mode verdict](../../../src/audit/mod.rs#L312) |
-| 03-04.2 | A non-not-found metadata error is Fail and the output contains one ordered report per hook. | VERIFIED | Permission metadata uses the Unix execute mask. Missing and empty files have their own Warning text. The metadata-error and report-order tests passed. [Disk check and loop](../../../src/audit/mod.rs#L222) |
-| 03-05.1 | Benign approval requires valid scores, agreement, both confidence checks and the top-two margin. | VERIFIED | The acceptance and refusal rows exercise 0.85 and 0.20 boundaries, malformed confidence, exact choice keys, finite values, probability sum and score disagreement. [Semantic gate](../../../src/semantic/mod.rs#L63) |
-| 03-05.2 | Invalid or unavailable verdicts withhold the ordinary edit and explicit force remains advisory. | VERIFIED | Named CLI rows check an ordinary clean control, low-confidence or inconsistent verdicts, timeout, output diagnostic, candidate preservation, and explicit force. Policy shift without force stops the push. [Verdict handling](../../../src/main.rs#L1597) |
-| 03-05.3 | TypeSafe transport is bounded and diagnostic output omits response content and credentials. | VERIFIED | The production invocation uses a fixed endpoint, disabled curl defaults, stdin credentials and payload, environment removal, explicit deadlines, and a separate HTTP status parser. Recorded tests exercise the input and failure mapping. [Transport](../../../src/semantic/mod.rs#L257) |
-| 03-06.1 | Both original representations and the exact changed request texts are secret-scanned with the publish-relative path. | VERIFIED | The request receives only the parameterized pair scanned in the same function. Local findings yield exit 1 and upstream findings withhold the request, with an ordinary positive control. The unresolved eligibility check is covered by Roadmap 5. [Request boundary](../../../src/main.rs#L1556) |
-| 03-06.2 | Stable overrides, local-only paths, template logic, upstream-only changes, absence of a key and deletion skip transport in the tested cases. | VERIFIED | The request has one fixed agent-rule path and checks its eligibility. The counting fixtures assert zero calls and a matching local-edit control asserts one. [Eligibility](../../../src/main.rs#L1351) · [Fixture](../../../tests/e2e_lifecycle.rs#L6406) |
-| 03-06.3 | The stable deletion, unreadable, non-UTF-8, symlink, policy-shift and missing-key cases follow the planned refusal and explicit-force rules. | VERIFIED | Named cases check exit, content, diagnostic and request count as applicable. Publication diagnostics derive from the push result and use one configured/keyless path. PR handling has a distinct failure below. [Read and outcome handling](../../../src/main.rs#L1491) |
-| 03-06.4 | PR mode creates only a proposal and suppresses the direct-publication notice. | FAILED | The PR dispatch requires a remote cache, while local-template mode already applies changes and persists state. The remote-only test cannot exercise that branch. [Remote condition](../../../src/main.rs#L1217) · [Notice gate](../../../src/main.rs#L1288) |
-| 03-07.1 | The exit-contract table checks the reachable set, outcomes, diagnostics and README example, and process exits use named constants or the doctor result. | VERIFIED | The e2e table and README example passed. The source inspection found no direct numeric process exit. The tested rows establish the table's contract within their fixture coverage. [Exit test](../../../tests/e2e_lifecycle.rs#L471) · [README](../../../README.md#L43) |
-| 03-07.2 | Scoped mutation and coverage artifacts exist and the phase regression and lint gates pass. | VERIFIED | Five saved mutation summaries record zero missed mutants and one isolated SSH timeout. LLVM coverage measures the unit binary. The parent regression run and current review record full Linux test and lint results. The sync scope used the substitution documented below. [Plan](03-07-PLAN.md) · [Review](03-REVIEW.md) |
-| 03-08.1 | The stable request uses the same candidate transformation as staging, preserves the upstream line-ending style and withholds requests for unparameterizable roots. | VERIFIED | Tests inspect home/XDG placeholders and exact approved bytes, exercise a local bare-remote CRLF case, and count zero requests on invalid roots with and without force. [Transformation](../../../src/sync/mod.rs#L1725) · [CLI fixture](../../../tests/e2e_lifecycle.rs#L6198) |
-| 03-08.2 | The staging predicate accepts an approved candidate digest only for matching bytes, while deletion requires force and overridden status remains ineligible. | VERIFIED | Inert digest and status controls passed, and the unchanged CLI case stages the evaluated candidate. This evidence covers the proposed-content predicate. The missing original-content approval precondition is covered by Roadmap 5. [Approval type](../../../src/sync/mod.rs#L160) · [Staging check](../../../src/sync/mod.rs#L1893) |
-| 03-08.3 | The CLI preserves the intended exit status, stderr, target state and ordinary-file behavior when agent rules are edited, deleted or overridden while the request is pending. | PRESENT_BEHAVIOR_UNVERIFIED | Inert independent snapshot and status tests exercise the decision predicates. The CLI test named for binding checks the unchanged positive case only. [CLI fixture](../../../tests/e2e_lifecycle.rs#L6198) · [Substitutions](03-08-SUMMARY.md#approved-verification-substitutions) |
-| 03-09.1 | Doctor rejects unsupported formats and init propagates failed registration, chmod and Git query steps to exit 2. | VERIFIED | Clap allows only text and json. The Git helpers retain failed status and output, and the test removes each injected fault as a control. [Doctor arguments](../../../src/cli/mod.rs#L48) · [Init helpers](../../../src/main.rs#L2205) |
-| 03-09.2 | Init keeps existing include values, skips absent hooks, and only chmods scripts it creates. | VERIFIED | The tests cover normal repository layout, discarded Git output paths, and partial templates. Effective registration in unusual Git layouts is a separate review finding. [Init registration](../../../src/main.rs#L2151) · [Script permissions](../../../src/main.rs#L2234) |
-| 03-10.1 | A push with changes to record returns exit 2 on state save failure, and a no-op push skips the state save. | VERIFIED | Named read-only-state tests check the neutral failure line and the no-op success case. [Push save guard](../../../src/main.rs#L1228) |
-| 03-10.2 | Init returns exit 2 on a required read or missing-file comparison failure and skips truly absent files. | VERIFIED | The read and scan regressions include controls after the fault is removed. The comparison failure occurs after prior state/config writes, as noted under WR-01. [Init failure path](../../../src/main.rs#L615) |
+| Roadmap 1 · CLI-01 | Host doctor verifies OpenSSH public keys against standard ssh-ed25519 wire formats and catches malformed or corrupted keys. | VERIFIED | Host passes raw bytes to a strict structural parser. The paired OpenSSH control accepts both free-text byte representations and the malformed structure still reports Critical without disclosure. [Host read](../../../src/audit/mod.rs#L752) · [Parser](../../../src/audit/ssh.rs#L181) · [CLI control](../../../tests/e2e_lifecycle.rs#L1086) |
+| Roadmap 2 · CLI-02 | Repository doctor audits both filesystem executable bits and Git index modes for all hook templates. | VERIFIED | One report includes both observations at the highest severity. Exact Git entries preserve mode and stage. The effective path report uses Git's own hook path and compares against the intended directory. [Hook loop](../../../src/audit/mod.rs#L208) · [Index parser](../../../src/audit/mod.rs#L290) · [Path check](../../../src/audit/mod.rs#L609) |
+| Roadmap 3 · CLI-03 | Repository doctor resolves the project config include canonically from Git's reported config origin and works from subdirectories. | VERIFIED | One bounded rev-parse discovers the worktree and admin paths. The local and enabled worktree scopes supply include origins and preserve path bytes. Nested, linked-worktree and worktree-only tests passed at this revision. [Repo paths](../../../src/audit/mod.rs#L415) · [Include check](../../../src/audit/mod.rs#L558) |
+| Roadmap 4 · CLI-04 | All CLI invocations return 0 on clean success, 1 on warning or drift, and 2 on critical security or system failure. | VERIFIED | The normal CLI exit table passed. Included Git signing values and typed booleans now determine the host verdict. Compound hook failures retain exit 2. Proposal mode with no resolved remote exits 2 before opening templates or evaluating rules. [Exit mapping](../../../src/main.rs#L36) · [Signing queries](../../../src/audit/mod.rs#L709) · [Push precondition](../../../src/main.rs#L1068) |
+| Roadmap 5 · SEC-05 | TypeSafe fails closed below the confidence or margin threshold, scans both texts, and excludes local-only or overridden content. | VERIFIED | Threshold and request-scan controls still pass. Classification, transformation and request scans use one captured pair. Approval binds both raw versions and the prepared candidate, and publication checks the identities before replacement or against the fetched Git base. The external-writer checkpoint below preserves the timing limit. [Request preparation](../../../src/main.rs#L1543) · [Approval](../../../src/sync/mod.rs#L359) · [Replacement check](../../../src/sync/staging.rs#L265) · [Fetched original](../../../src/sync/mod.rs#L3612) |
+| 03-01.1 | For UTF-8 signer files, the CLI rejects the specified malformed principals, options, times and key wire formats and reports path, line and error kind without key bytes. | VERIFIED | The UTF-8 structural fields still require strict Base64 and wire parsing. Tests cover wrong type, incorrect length, invalid options, trailing wire bytes, and key-free error messages. [Signer parser](../../../src/audit/ssh.rs#L181) · [Doctor mapping](../../../src/audit/mod.rs#L752) |
+| 03-01.2 | The ordinary UTF-8 signer fixture agrees with OpenSSH and supported non-Ed25519 key wire structures are covered. | VERIFIED | The existing 53 fixture rows still pass the unit test. The prior OpenSSH row comparison and generated-key checks are historical evidence. The refreshed CLI test compared opaque and ASCII comments against OpenSSH. [Fixture](../../../tests/fixtures/allowed_signers_rows.txt) · [OpenSSH control](../../../tests/e2e_lifecycle.rs#L1086) |
+| 03-01.3 | The host fixture isolates PATH and repository discovery, and a missing or signer-free file remains Critical. | VERIFIED | DoctorHome isolates PATH and the Git ceiling. The current suite includes missing, malformed, empty and valid signer controls. [Host fixtures](../../../tests/e2e_lifecycle.rs#L1086) · [Host check](../../../src/audit/mod.rs#L752) |
+| 03-02.1 | Doctor text and JSON share the severity mapping, with optional tools informational and diagnostics matching the tested outcome. | VERIFIED | The shared helper retains Critical/Fail priority and the text and JSON tests pass. Optional tools remain informational and serialization errors propagate. [Main](../../../src/main.rs#L36) |
+| 03-02.2 | Sync status reports drift through exit 1 with its count and clean state through exit 0, retaining exit 2 for scan or state failures. | VERIFIED | The sync status match is exhaustive. The current suite passes the status, README and exit-table checks. [Status mapping](../../../src/main.rs#L50) · [README example](../../../tests/e2e_lifecycle.rs#L817) |
+| 03-03.1 | Doctor uses the discovered top level for each audit and diagnoses repository and Git lookup failures. | VERIFIED | Discovery outside Git reports Fail, and bounded config reads distinguish unset from errors. Current include, hook-path and state-error tests passed. [Repo doctor](../../../src/audit/mod.rs#L173) · [Git configuration helper](../../../src/audit/mod.rs#L480) |
+| 03-03.2 | Doctor reads local and enabled worktree include origins, accepts the intended root or main-worktree target, and leaves the config unchanged. | VERIFIED | Canonical origins, linked-worktree targets and the config-byte checks remain present and exercised by the current suite. [Include origin and worktree checks](../../../src/audit/mod.rs#L558) |
+| 03-04.1 | For regular nonempty hooks with a resolved or empty index, disk and index mismatches report the corresponding remedies. | VERIFIED | Regular exact-stage and untracked controls keep disk and index remedies. The compound check emits one result with both applicable observations. [Hook verdict](../../../src/audit/mod.rs#L356) · [Compound check](../../../tests/e2e_lifecycle.rs#L1831) |
+| 03-04.2 | A non-not-found metadata error is Fail and the output contains one ordered report per hook. | VERIFIED | Metadata failures, missing/nonregular/empty disk observations and fixed ordering have passing cases. [Hook reports](../../../src/audit/mod.rs#L208) · [Disk metadata](../../../src/audit/mod.rs#L232) |
+| 03-05.1 | Benign approval requires valid scores, agreement, both confidence checks and the top-two margin. | VERIFIED | The unchanged semantic gate and boundary checks passed, including reported and derived confidence and the top-two margin. [Gate](../../../src/semantic/mod.rs#L63) |
+| 03-05.2 | Invalid or unavailable verdicts withhold the ordinary edit and explicit force remains advisory. | VERIFIED | Canned-result controls cover timeout, low confidence, agreement and explicit force. Non-forced policy shift still stops the push. [Verdict routing](../../../src/main.rs#L1662) |
+| 03-05.3 | TypeSafe transport is bounded and diagnostic output omits response content and credentials. | VERIFIED | Production keeps explicit transport deadlines, default curl config disabled, and key and body on stdin. The positive and body-free failure controls passed in the regression. [Transport](../../../src/semantic/mod.rs#L257) |
+| 03-06.1 | Both original representations and the exact changed request texts are secret-scanned with the publish-relative path. | VERIFIED | Both raw and prepared representations enter the publish-relative scans before the captured texts reach the request function. The exact-name request-preparation test verifies four refusal controls and one clean recorder call. [Captured scan and request](../../../src/main.rs#L1543) |
+| 03-06.2 | Stable overrides, local-only paths, template logic, upstream-only changes, absence of a key and deletion skip transport in the tested cases. | VERIFIED | The fixed agent-rule path and captured status gate the request. The existing counting controls and the new uncertain override test report zero calls for refusals. [Eligibility](../../../src/main.rs#L1411) · [Override metadata control](../../../tests/e2e_lifecycle.rs#L7426) |
+| 03-06.3 | The stable deletion, unreadable, non-UTF-8, symlink, policy-shift and missing-key cases follow the planned refusal and explicit-force rules. | VERIFIED | Current deletion, unreadable, non-UTF-8, symlink, policy-shift and missing-key fixtures passed. The transport and explicit-force decisions remain distinct. [Approval routing](../../../src/main.rs#L1438) |
+| 03-06.4 | PR mode creates only a proposal and suppresses the direct-publication notice. | VERIFIED | Local proposals fail before side effects. Configured-remote fixtures create a proposal using an offline Git remote and stubbed request interfaces, and check canonical branch, ancestor bytes and output. [Proposal guard](../../../src/main.rs#L1068) · [Configured proposal control](../../../tests/e2e_lifecycle.rs#L7705) |
+| 03-07.1 | The exit-contract table checks the reachable set, outcomes, diagnostics and README example, and process exits use named constants or the doctor result. | VERIFIED | The reachable-set self-check, expected diagnostics, README example and source exit guard all passed. [Exit table](../../../tests/e2e_lifecycle.rs#L471) · [README example](../../../tests/e2e_lifecycle.rs#L817) |
+| 03-07.2 | Scoped mutation and coverage artifacts exist and the phase regression and lint gates pass. | VERIFIED | Historical 03-07 scopes and current scope-limited mutation and coverage artifacts were examined. Final saved Linux lint, dependency and regression gate exits are 0. Current write-capable mutation limits are described below. [Original gate plan](03-07-PLAN.md) · [Current gate record](03-15-SUMMARY.md) |
+| 03-08.1 | The stable request uses the same candidate transformation as staging, preserves the upstream line-ending style and withholds requests for unparameterizable roots. | VERIFIED | Current parameterization, original/candidate payload, CRLF and invalid-root fixtures passed. Captured original bytes supply line-ending style to both request and staging preparation. [Text transformation](../../../src/sync/mod.rs#L2145) · [CLI request and stage parity](../../../tests/e2e_lifecycle.rs#L7055) |
+| 03-08.2 | The staging predicate accepts an approved candidate digest only for matching bytes, while deletion requires force and overridden status remains ineligible. | VERIFIED | Inert digest and status tests pass. The earlier proposed-content predicate now checks all three identities, and the guarded stage preserves explicit-force-only deletion. [Authority](../../../src/sync/mod.rs#L359) · [Candidate check](../../../src/sync/mod.rs#L2179) · [Guarded stage](../../../src/sync/staging.rs#L117) |
+| 03-08.3 | The CLI preserves the intended exit status, stderr, target state and ordinary-file behavior when agent rules are edited, deleted or overridden while the request is pending. | PRESENT_BEHAVIOR_UNVERIFIED | Offline decision, final-apply and ledger tests assert independently supplied stale or current state. The normal CLI tests assert unchanged-candidate success and cooperating lock contention. CLI edit, deletion and override during a pending request by a noncooperating writer remain unverified. [Final check scope](../../../src/sync/staging.rs#L265) · [Substitution record](03-08-SUMMARY.md#approved-verification-substitutions) |
+| 03-09.1 | Doctor rejects unsupported formats and init propagates failed registration, chmod and Git query steps to exit 2. | VERIFIED | Unsupported formats still exit 2. Named format, required Git fault, and chmod error cases passed. [Accepted formats](../../../src/cli/mod.rs#L48) · [Bounded init steps](../../../src/main.rs#L2270) |
+| 03-09.2 | Init keeps existing include values, skips absent hooks, and only chmods scripts it creates. | VERIFIED | Normal repositories preserve existing include values, skip absent hooks and only chmod newly materialized scripts. The separate init topology issue retains its original review disposition. [Script permission guard](../../../src/main.rs#L2299) · [Review](03-REVIEW.md) |
+| 03-10.1 | A push with changes to record returns exit 2 on state save failure, and a no-op push skips the state save. | VERIFIED | The state-save failure and read-only no-op tests still pass. An empty applied set avoids a ledger commit. [Remote save error](../../../src/main.rs#L1283) · [Local ledger staging](../../../src/sync/mod.rs#L294) |
+| 03-10.2 | Init returns exit 2 on a required read or missing-file comparison failure and skips truly absent files. | VERIFIED | Read and comparison failure controls passed. Init ordering remains the separately tracked WR-01 concern. [Init state and comparison](../../../src/main.rs#L618) |
+| 03-11.1 | Doctor accepts a structurally valid signer whose free-text comment contains non-UTF-8 bytes. | VERIFIED | [Paired CLI and OpenSSH test](../../../tests/e2e_lifecycle.rs#L1086) passed at the current revision. Changing only the free-text byte leaves both doctor forms and OpenSSH at exit 0. |
+| 03-11.2 | Malformed signer structure remains Critical with the file and line number and without key material. | VERIFIED | Structural fields are decoded individually. The malformed control yields Critical, reports the file/line, and omits the body. [Byte parser](../../../src/audit/ssh.rs#L181) · [Audit message](../../../src/audit/mod.rs#L752) |
+| 03-11.3 | Valid included global Git signing settings pass, and disabled, invalid, unset and failed queries do not pass. | VERIFIED | Git expands includes and canonicalizes booleans. Raw NUL-framed values and query status stay distinct. The Git/doctor fixture checks enabled, disabled, invalid, missing and broken configurations. [Global config query](../../../src/audit/mod.rs#L709) · [Host Git control](../../../tests/e2e_lifecycle.rs#L1211) |
+| 03-12.1 | Each supported hook report reflects both the disk and Git index observations, including actionable diagnostics and the highest severity. | VERIFIED | Both inputs are evaluated before creating a single report per hook. The compound test checks exit 2 and both diagnostics. [Hook dispatch](../../../src/audit/mod.rs#L208) · [CLI compound control](../../../tests/e2e_lifecycle.rs#L1831) |
+| 03-12.2 | A tracked regular executable hook passes only with a single resolved executable index entry, and an executable untracked hook can pass. | VERIFIED | The exact-entry stage and mode checks distinguish absent, resolved and unresolved records. The Git stage-zero and unresolved rows passed. [Mode verdict](../../../src/audit/mod.rs#L356) · [Stage-zero control](../../../tests/e2e_lifecycle.rs#L1983) |
+| 03-12.3 | The hooks setting passes when Git selects the intended project hook directory and warns on a different effective path. | VERIFIED | The bounded Git path query preserves significant path bytes, and canonical comparison covers equivalent locations. The different-path and valid controls passed. [Git path query](../../../src/audit/mod.rs#L609) · [Effective path controls](../../../tests/e2e_lifecycle.rs#L2051) |
+| 03-13.1 | An unconfigured proposal target yields exit 2 before a TypeSafe request, template change or ancestor-state save, including under --force. | VERIFIED | Dispatch rejects missing and blank remote targets before the template lookup. The named no-side-effects test checks template bytes, ledger bytes and request count. [Early refusal](../../../src/main.rs#L1068) · [CLI side effects control](../../../tests/e2e_lifecycle.rs#L2631) |
+| 03-13.2 | An ordinary push without a remote keeps its local-template behavior. | VERIFIED | The local branch calls the normal push closure under the canonical-root guard. The direct local control and keyless no-op control pass. [Local dispatch](../../../src/main.rs#L1365) · [Direct local control](../../../tests/e2e_lifecycle.rs#L2631) |
+| 03-13.3 | With a configured remote, proposal mode follows its existing proposal branch and keeps the canonical branch and local ancestor state intact. | VERIFIED | The local bare-remote proposal fixture runs both configuration forms. Ref and ledger assertions pass, and the proposal branch uses the guarded remote path. [Remote dispatch](../../../src/sync/mod.rs#L2562) · [Proposal controls](../../../tests/e2e_lifecycle.rs#L7705) |
+| 03-14.1 | TypeSafe only receives text built from the same immutable agent-rule snapshots used for classification, template and path gates, transformation and raw and outbound byte scans. | VERIFIED | The scan returns one captured original and candidate plus status and mapped path. The recorder test exercises the four raw/prepared refusal points and the clean pair. [Capture](../../../src/sync/mod.rs#L1329) · [Request](../../../src/main.rs#L1543) |
+| 03-14.2 | Automated approval is tied to both the raw upstream original and the local candidate, including the exact prepared candidate bytes used to stage a replacement. | VERIFIED | Three digests are checked on the intake path and prepared bytes are checked at the guarded stage. The matching and independently varied snapshot controls passed. [Approval identities](../../../src/sync/mod.rs#L359) · [Intake](../../../src/sync/mod.rs#L2179) · [Stage](../../../src/sync/staging.rs#L117) |
+| 03-14.3 | A detected stale original, candidate edit, deletion or newly present override leaves the agent template and ancestor unchanged, reports a skip and allows unrelated eligible files to continue under the established invariants. | VERIFIED | Independent final-applicability snapshots and guarded application tests pass. The skipped write is excluded from the returned staged set and materialized ledger, while ordinary changes continue. This verifies observed drift at the decision boundaries. [Applicability](../../../src/sync/staging.rs#L265) · [Apply and ledger](../../../src/sync/mod.rs#L243) · [Inert controls](../../../src/sync/mod.rs#L4980) |
+| 03-14.4 | If every candidate is skipped, local push leaves the existing ledger byte-for-byte intact and returns 1 with the stale-path diagnostic. | VERIFIED | The stale-only ledger guard passed in a separate exact-name run. The skipped-result mapper test confirms exit 1, the notice and absence of a local success headline. [Ledger variants](../../../src/sync/mod.rs#L294) · [Outcome mapper](../../../src/main.rs#L1390) |
+| 03-14.5 | A configured remote still publishes only the validated result over the verified fetched base under the existing branch and confirmation gates. | VERIFIED | The guarded original flows into the shared fetched-base verification. Static mismatch, ordinary CRLF, and remote failure controls passed. The existing confirmation and proposal logic remains in use. [Remote publication](../../../src/sync/mod.rs#L2562) · [Fetched original check](../../../src/sync/mod.rs#L3612) · [Fetched identity test](../../../src/sync/mod.rs#L5187) |
+| 03-15.1 | Local UDE pushes sharing one canonical template root serialize with a bounded kernel advisory lock before agent classification and through template replacement and ancestor bookkeeping. | VERIFIED | The guard wraps the entire local closure. Independent lock holders verify refusal before classification for keyed and forced keyless no-op runs, and successful acquisition after release. The exact-name lifetime test passed. [Canonical lock scope](../../../src/sync/mod.rs#L615) · [CLI dispatch](../../../src/main.rs#L1365) · [Contention control](../../../tests/e2e_lifecycle.rs#L2498) |
+| 03-15.2 | An ambiguous agent override observation yields no TypeSafe request, and the same fallible observation protects the publication decision. | VERIFIED | The scan and replacement guard share the fallible metadata observation. The named CLI test compares zero calls under fault and a matching request after fault removal. [Capture check](../../../src/sync/mod.rs#L1372) · [Replacement check](../../../src/sync/mod.rs#L341) · [CLI fault control](../../../tests/e2e_lifecycle.rs#L7426) |
+| 03-15.3 | Git index descendants of a hook-named directory cannot be mistaken for an exact hook entry or make a structurally valid index response fail. | VERIFIED | Record structure is validated before exact-path selection. The real Git descendant control yields an ordinary disk warning and a single report, and malformed framing still fails parser tests. [Exact index records](../../../src/audit/mod.rs#L290) · [Descendant control](../../../tests/e2e_lifecycle.rs#L1929) |
 
-### Required Artifacts
+### Re-verification Delta
 
-The GSD artifact query passed 28 assertions across ten plans. The structural results below describe the files and their reachable code paths. The behavioral exceptions are recorded in the truth table.
+| Prior failure | Current result |
+| --- | --- |
+| Signer comments with non-UTF-8 bytes caused a false Critical result | The host reads bytes. The current synthetic CLI and OpenSSH controls agree on both comment representations, and the malformed structure control still fails. |
+| A disk result bypassed the Git index, unresolved index entries could pass, and the hooks path was trimmed | Both observations feed the verdict. Stage and exact path survive record parsing. The real-Git controls cover a single unresolved entry, hook descendants and a different effective path. |
+| Global signing and missing proposal target produced incorrect exit results | Effective global config uses includes and typed boolean parsing. Missing or empty proposal remotes exit 2 before opening templates or making a request. |
+| The TypeSafe request and later approval referred to different file versions | Classification and payload share captured bytes. Approval covers raw original, raw local and transformed candidate, and the local guard and fetched-base check verify the applicable original. |
+| Proposal mode could directly update a local template and suppress notice | Local proposal requests fail at dispatch. The configured proposal CLI control asserts the proposal ref and preserves the canonical ref and ancestor. |
 
-| Artifact | Status | Evidence |
+### Required Artifacts and Key Links
+
+All 42 GSD artifact assertions across the 15 plans passed. The original 15 key-link pattern assertions passed. The ten links added by Plans 03-11 through 03-15 omit explicit patterns. The generic query returned “Target not referenced in source” on those file-path lookups. The Rust module calls below establish the links at the current revision.
+
+| Plans | Source link | Evidence |
 | --- | --- | --- |
-| `Cargo.toml` and `Cargo.lock` | Present and wired | The locked Base64 dependency is used by the SSH parser. |
-| `src/audit/ssh.rs` | Present and wired | The host audit uses the checked parser and consumes its diagnostics. |
-| `src/audit/mod.rs` | Present and wired with behavioral gaps | The main doctor branch uses its host and repo reports. |
-| `src/cli/mod.rs` and `src/main.rs` | Present and wired with behavioral gaps | Clap dispatches doctor, init and sync to the implemented command paths. |
-| `src/sanitizer/mod.rs` and `src/semantic/mod.rs` | Present and wired with a caller-side gap | The push path applies scan and transport guards before requesting a verdict. |
-| `src/sync/mod.rs` | Present and wired with a behavioral gap | The engine consumes agent-rule authority before staging. |
-| `tests/e2e_lifecycle.rs` and `tests/fixtures/allowed_signers_rows.txt` | Present and wired with partial coverage | Cargo registers the integration tests. The parser test reads the fixture directly. |
-| `README.md` | Present and exercised | The executable shell example is asserted by `test_readme_status_example`. |
-
-### Key Link Verification
-
-All 15 GSD pattern assertions passed. Source tracing found these additional conditions on the paths.
-
-| From | To | Status | Evidence |
-| --- | --- | --- | --- |
-| Doctor dispatch | Audit reports and exit severity | Wired | Both text and JSON consume the same `CheckStatus` reports. [Main](../../../src/main.rs#L36) |
-| Host audit | SSH signer file and parsing | Wired with behavioral gap | The full-file decode precedes the free-text handling. [Audit](../../../src/audit/mod.rs#L666) |
-| Repo audit | Git root, include and index queries | Partially wired | Include queries use Git's actual config origins. Hook-index queries depend on the disk result. [Audit](../../../src/audit/mod.rs#L222) |
-| CLI init and push | Bounded Git commands and persisted state | Wired with behavioral gaps | Failed executed steps propagate. CLI semantics still have the preconditions described under CLI-04. [Main](../../../src/main.rs#L1064) |
-| Push | Classification, sanitizer and TypeSafe | Partially wired | The exact request strings feed the scan and transport. Their eligibility comes from separate reads. [Main](../../../src/main.rs#L1405) |
-| TypeSafe authorization | Local staging and remote push | Partially wired | Staging compares candidate digest. Original policy identity is absent from the local authority. Remote fetch/head checks remain in place. [Sync](../../../src/sync/mod.rs#L160) |
-| Fixture and named CLI tests | Source and CLI entry point | Wired | Named tests run through the built CLI or call pure functions. Some assertions cover only stable snapshots. [Integration tests](../../../tests/e2e_lifecycle.rs) |
+| 03-11 | Host file audit → SSH parser and bounded global Git lookup | `audit_signers_file` passes raw bytes to `ssh::audit_allowed_signers`. `global_git_config` reaches the shared bounded runner. [Source](../../../src/audit/mod.rs#L709) · [Parser call](../../../src/audit/mod.rs#L752) |
+| 03-12 | Repo doctor → bounded Git for index and effective hook path | The audit loop calls the stage query independently from disk metadata. Git supplies path data to the path check. [Repo audit](../../../src/audit/mod.rs#L208) · [Index query](../../../src/audit/mod.rs#L273) · [Path query](../../../src/audit/mod.rs#L609) |
+| 03-13 | CLI dispatch → local or remote sync engine | The proposal precondition precedes template opening, then dispatches to `push_updates` with the resolved mode. [Dispatch](../../../src/main.rs#L1068) |
+| 03-14 | CLI → capture → scanned transport → staged replacement | The sync engine captures both versions, the CLI preflights the exact strings, and the staged write carries the guard to the replacement boundary. [Capture](../../../src/sync/mod.rs#L1318) · [Transport call](../../../src/main.rs#L1620) · [Guarded replacement](../../../src/sync/staging.rs#L215) |
+| 03-15 | CLI → canonical lock, shared override check, exact Git hook lookup | The local closure owns the guard across classification, application and ledger work. The fallible override call reaches both admission and final applicability. The index parser preserves byte framing and exact path. [Lock call](../../../src/main.rs#L1365) · [Override check](../../../src/sync/mod.rs#L4837) · [Index parser](../../../src/audit/mod.rs#L290) |
+| 03-01–03-10 | Prior runtime artifacts and test fixtures | The source still dispatches reports and sync results through the CLI. The current suite registers and passes the continuing parser, config, exit, transport and state controls. |
 
 ### Data-Flow Trace
 
-| Output | Production source | Status |
-| --- | --- | --- |
-| Signer diagnostic and severity | Effective global signer path, selected file, checked parse count and line issues | Real data flows. The file decode can reject valid comments. |
-| Repo include audit | Git rev-parse paths and NUL-delimited config origins, with canonical filesystem comparison | Real data flows through the bounded Git commands. |
-| Hook audit | Filesystem metadata and Git index rows at the discovered repository root | The disk-result branch can omit index data and the parser drops stage. |
-| Sync status and exit | Scanned project state feeds the status renderer and attention count | Real data flows through the exhaustive status mapping. |
-| TypeSafe verdict and authorization | Locally read and parameterized strings feed the scan and choice request. The parsed response feeds the score gate and candidate digest. | Real data flows through the verified score path. Eligibility, original policy and eventual local replacement do not share a single enforced snapshot. |
+| Output | Production source and destination |
+| --- | --- |
+| Host signer and signing reports | Git-supplied signing settings and signer path feed bounded config diagnostics and the byte parser's per-line status, then the shared exit severity. |
+| Repo include and hook reports | Git origins and paths feed the canonical include and hook checks. Independent disk metadata and stage-aware Git records feed the final hook severity. |
+| Sync status and push outcomes | Classified states and the applied/skipped result sets feed the status count, CLI diagnostics and selected ledger update. |
+| TypeSafe verdict and publication authority | A captured eligible pair feeds transformation and scans, then the fixed request path. Approval carries the three identity digests. Local replacement uses a final applicability check under the cooperating lock, and remote publication validates the fetched original. |
 
 ## Behavioral Spot-Checks
 
-| Check | Evidence | Result |
-| --- | --- | --- |
-| Regression at the verified source revision | The parent used GSD `normalize-test-command 'cargo test' --cwd . --raw` and `run-with-timeout` to run the normalized command. | Exit 0. 542 unit and 146 integration tests passed, with one preexisting ignored corpus generator. |
-| Named acceptance controls | The regression included the signer tests, `test_doctor_include_passes_in_linked_worktree`, `test_doctor_worktree_only_include`, `test_exit_contract_table`, `test_typesafe_low_confidence_fails_closed` and `test_typesafe_authorisation_is_bound_to_the_evaluated_bytes`. | The named tests passed. The binding test asserts one unchanged positive request. |
-| Host signer compatibility | Offline `ssh-keygen -Y match-principals` and `ude doctor --host --format json` on synthetic public-key fixtures. Only the comment encoding varied for the added control. | 53 fixture rows agreed. OpenSSH accepted both comment encodings. Doctor reported Pass/0 for the UTF-8 comment and Critical/2 for the legacy-encoded comment. |
-| Nested repo include | `ude doctor --repo <nested> --format json` against ordinary temporary Git config with each include form. | Relative correct target Pass, wrong target Warning, absolute correct target Pass. Git config bytes stayed identical through each audit. |
-| Formatting and dependency usage | `cargo fmt --check` and `cargo machete` in this worktree. The independent review also recorded offline Clippy and the pinned dependency audit at the reviewed revision. | Exit 0 for formatting and dependency usage. Review recorded Clippy and dependency audit passes. [Review](03-REVIEW.md) |
-| TDD gate | Parent's GSD gate result. | Nine TDD plans checked, zero violations. |
+| Current check | Result |
+| --- | --- |
+| `test_doctor_accepts_opaque_signer_comments` | Exit 0. Text, JSON and local OpenSSH controls accepted both comment variants. The malformed structure control still failed as expected. |
+| `test_doctor_hook_reports_both_disk_and_index` | Exit 0. The exact-name CLI test exercised simultaneous disk and index findings. |
+| `test_sync_push_pr_requires_remote` | Exit 0. Missing, blank and forced missing-target cases returned CLI exit 2 and kept template and ledger bytes. |
+| `test_typesafe_request_preparation_uses_classified_snapshot` | Exit 0. One in-process recorder control and four scan refusals passed. |
+| `test_push_updates_all_skipped_keeps_existing_ledger` | Exit 0. The guarded skip-only outcome retained ledger bytes. |
+| `test_local_template_push_lock_spans_lifecycle` | Exit 0. The guard covered the production closure's checked lifecycle and was released on return. |
+| Parent regression at `fc68a3a` | Exit 0. 557 unit and 157 integration tests passed, with one preexisting ignored corpus generator. Recorded in `target/phase03-gap-15/orchestrator-regression.tsv` and `orchestrator-regression.log`. |
+| Saved final Linux and Windows gates | Formatting, Clippy, Linux tests, pinned dependency audit, cargo-machete and Windows test compilation exited 0. The dependency audit reported no advisory errors, three yank warnings and one duplicate-dependency warning. |
+| GSD TDD gate | Passed all 14 TDD plans with zero violations. |
+
+Each separately selected Rust check used `cargo nextest run --offline --locked --no-tests=fail -E 'test(=NAME)'` with the corresponding binary or integration target. The run selected exactly one test each time. The final independent regression supplied the remaining named rows, including the exact Git hook stage/path controls and the offline proposal branches.
 
 ### Probe Execution
 
-No `scripts/*/tests/probe-*.sh` files were declared or found. The plans specify inline checks.
+No phase-declared `scripts/*/tests/probe-*.sh` files were found. The current named signer test reran the local OpenSSH agreement for the ASCII and opaque comment pair. The original 53-row comparison and generated public-key variants remain historical probe evidence. The recorded TypeSafe answer was checked again with the exact inline 03-05 command and its negative control. It returned `live-answer-ok`. The verifier made no credentialed request.
 
-| Probe | Result | Status |
-| --- | --- | --- |
-| 03-01 OpenSSH row agreement | Executed the row comparison with a synthetic Ed25519 public key and the existing production binary. `rows-probe-ok 53`. | PASS |
-| 03-01 generated-key variants | The phase's recorded probe covers real Ed25519, RSA 3072 and three ECDSA sizes. This verifier reran the public-key row comparison only. | Prior evidence |
-| 03-05 recorded TypeSafe answer | Ran the exact plan command on `03-TYPESAFE-LIVE.md` with its built-in negative control. `live-answer-ok`, exit 0. | PASS |
+### Test Quality and Coverage
 
-The local binary used for the probes predates the final two commits. Those commits add tests and planning notes, and the intervening Rust diff changes only tests. No credentialed request was made.
+| Evidence | Current scope and limit |
+| --- | --- |
+| Git and OpenSSH controls | Tests use isolated Git config/index readouts or a local OpenSSH comparison. Independent positive controls and fault removal establish the expected outcomes. |
+| Scans, approval, final replacement and ledger | Tests assert which raw/prepared input was scanned, what was evaluated, which versions can stage, which guarded writes were applied, and which records persist. Separate snapshots establish detected mismatches. |
+| Local lock and override observation | Tests cover independently held lock refusal, release, lifetime, faulted metadata and fault removal. The lock evidence applies to cooperating local UDE pushes sharing one canonical template root. |
+| Nyquist validation | 35 of 37 tasks passed. The two partial 03-08 rows represent the one request-time external-writer evidence gap. [Validation](03-VALIDATION.md) |
+| Mutation and coverage | The 03-15 final offline scope tested 55 mutants and recorded 52 caught, three unviable and zero missed. It followed an initial lock run with five missed branches, which the final deterministic controls exercised. Scoped line and branch coverage is in `target/phase03-gap-15/coverage.txt`. The 03-14 write-capable application and ledger paths have deterministic controls and lack mutation evidence. |
+
+The only ignored test is the preexisting Gitleaks corpus generator. No new disabled requirement test or circular oracle was found. The phase diff has no new unresolved debt markers or stub-only implementations.
 
 ## Requirements Coverage
 
 | Requirement | Plans | Status | Evidence |
 | --- | --- | --- | --- |
-| CLI-01 | 03-01, 03-07 | BLOCKED | Strict key-body validation exists. The host still rejects some valid free-text comments. |
-| CLI-02 | 03-04, 03-07 | BLOCKED | Index checks can be skipped and individual unresolved stages can pass. |
-| CLI-03 | 03-03, 03-07 | SATISFIED | Canonical Git-origin resolution passed nested, wrong-target, absolute and linked-worktree checks. |
-| CLI-04 | 03-02, 03-07, 03-09, 03-10 | BLOCKED | Exit mapping works on tested rows. Hook, signing and local PR behavior break the wider contract. |
-| SEC-05 | 03-05, 03-06, 03-07, 03-08 | BLOCKED | The score gate passes. Eligibility and original-policy approval are not bound across the full path. |
+| CLI-01 | 03-01, 03-07, 03-11 | SATISFIED | Host byte parsing accepts opaque comments and preserves strict structural checks and safe diagnostics. |
+| CLI-02 | 03-04, 03-07, 03-12, 03-15 | SATISFIED | Dual observations, resolved exact stage checks, effective hooks path and tracked descendants have passing controls. |
+| CLI-03 | 03-03, 03-07, 03-12 | SATISFIED | Nested, wrong-target, absolute and linked-worktree canonical include controls pass. |
+| CLI-04 | 03-02, 03-07, 03-09 through 03-15 | SATISFIED | Normal exit table and new signing, hook and proposal outcomes pass. |
+| SEC-05 | 03-05 through 03-08, 03-14, 03-15 | VERIFIED FOR THE DOCUMENTED COORDINATION MODEL | Request eligibility, threshold/scan controls, approval binding and cooperating publication guard pass. The original noncooperating external-writer CLI checkpoint remains open. |
 
-All five roadmap IDs are mapped to plan frontmatter. The GSD decision-coverage query found 21 of 21 trackable decisions represented. That gate checks traceability and leaves behavioral verdicts to this report.
+All five IDs map to plans. The decision-coverage query found 21 of 21 trackable context decisions.
 
 ### Prohibitions
 
-| Plan | Contract and evidence | Result |
-| --- | --- | --- |
-| 03-01 | Key bytes stay out of diagnostics. Specified invalid wire shapes do not pass. Independent fixture and secrecy controls exercise each contract. | Verified in the covered cases |
-| 03-02 | Warning, Fail, Critical and actionable sync drift cannot return 0 when reported. Unit and CLI checks cover the shared severity mapper. | Verified for reported outcomes |
-| 03-03 | Doctor does not write repository state. The paired include probe preserved config bytes, and source queries are read-only. | Verified |
-| 03-04 | A failed hook index read must surface as Fail. The failure fixture covers the path after regular-file checks. Other disk findings can suppress the lookup. | Failed as an unconditional contract |
-| 03-05 | Unknown response strings, response body and API key stay out of messages, and unverifiable scores cannot authorize publication. Named transport and verdict cases passed. | Verified in the covered cases |
-| 03-06 | Requests may contain only scanned, eligible text. The scan covers exact request bytes, but the eligibility checks refer to earlier observations. | Failed |
-| 03-07 | Exit-code expectation changes require a recorded decision. Mutation scope must retain guards. The status change traces to D-05. Five recorded scopes used the specified regexes, with one sync test substitution. | Verified in artifacts |
-| 03-08 | An approved edit must match the evaluated candidate, and outbound text must be parameterized. Inert digest checks and fixed request fixtures pass. Request-time CLI evidence remains open. | Flagged for request-time verification |
-| 03-09 | Unsupported doctor formats and failed required init steps cannot exit 0. Named tests exercise those errors. Effective init registration has a separate topology limitation. | Verified for tested executed failures |
-| 03-10 | A required init/push step failure cannot return 0 or claim unsupported publication. The named save/read/scan controls pass. | Verified for tested executed failures |
+The plan's test-tier prohibitions for key secrecy, strict parsing, reported failure/nonzero exits, read-only doctor, bounded and redacted TypeSafe output, eligible scanned request text, exact staged bytes and parameterization have current evidence. The prior 03-08 end-to-end timing assertion remains flagged. Scoped verification of present controls supplies no operator acceptance for the unverified timing case. The exit expectations and mutation scope retains the prior recorded decision and scope evidence, with current added guards measured as described above.
 
-## Review Disposition and Anti-Patterns
+## Review and Security Reconciliation
 
-All 13 findings are open in the current review-disposition artifact. This report assesses their effect on Phase 03 and records no acceptance decision. [Disposition](03-REVIEW-DISPOSITION.md)
+The repair review and current source agree that CR-01, CR-03 through CR-07, CR-09 and follow-up CR-10 are fixed in the verified scope. WR-04 is resolved by the typed text transformation. CR-02 and CR-08 remain open as separate init defects, and WR-01 through WR-03 and WR-05 remain open warnings. WR-05 concerns remote progress wording before publication is confirmed. The proposal/ref/ancestor checks still passed. [Review](03-REVIEW.md) · [Disposition](03-REVIEW-DISPOSITION.md)
 
-| Finding | Assessment and evidence |
-| --- | --- |
-| CR-01 | **Blocker, SEC-05.** The status/logic observations and request bytes are independent. Agent-rule authority stores the proposed digest alone, and local replacement has no original-policy guard. Source evidence establishes both missing links. [Approval call](../../../src/main.rs#L1405) · [Authority](../../../src/sync/mod.rs#L160) · [Local replacement](../../../src/sync/staging.rs#L183) |
-| CR-02 | **Open existing behavior.** The base already stages whole hook files when it updates their mode. Phase 03 made Git step errors visible. The plan did not require staged-content preservation. The independent review observed the index behavior with a Git control. Phase 4's backup criterion concerns file contents, and it does not explicitly cover staged index entries. [Init hook loop](../../../src/main.rs#L422) · [Review](03-REVIEW.md) |
-| CR-03 | **Blocker, 03-06 and CLI-04.** The underlying local push route predates Phase 03, but the new phase truth promises proposal-only behavior under `--pr`. Local mode can change the template and then suppress the direct-publication notice. [Push dispatch](../../../src/main.rs#L1064) · [Notice](../../../src/main.rs#L1288) |
-| CR-04 | **Blocker, CLI-02.** The stage field is discarded and the verdict treats a one-row result as resolved. [Index parser](../../../src/audit/mod.rs#L286) |
-| CR-05 | **Blocker, CLI-02 and CLI-04.** A disk diagnostic can bypass the index query and produce Warning despite an independently failing Git read. [Hook loop](../../../src/audit/mod.rs#L222) |
-| CR-06 | **Supports the CLI-02 blocker.** Trimming the configured path can report the desired hook directory as effective when Git uses a different path. The trimming behavior existed in the base. [Hooks path](../../../src/audit/mod.rs#L557) |
-| CR-07 | **Supports the CLI-04 blocker.** The global signing queries and literal boolean comparison existed in the base. They conflict with the current clean-success outcome for a valid host. The independent review confirmed the included-config lookup behavior. [Global signing checks](../../../src/audit/mod.rs#L125) · [Review](03-REVIEW.md) |
-| CR-08 | **Open init topology gap.** Origin-relative include registration predates this phase. Phase 03's CLI-03 contract covers doctor, and 03-09 verifies the actual Git command result in an ordinary repository. The current success path supplies no evidence that the template becomes effective in separate Git directories or every linked-worktree layout. The context scopes CLI-03 to the doctor half of the repository-layout work. [Init helper](../../../src/main.rs#L2151) · [Context](03-CONTEXT.md) |
-| CR-09 | **Blocker, CLI-01.** Whole-file UTF-8 decoding precedes comment parsing. The verifier's input-pair control establishes the discrepancy with OpenSSH. [Host file read](../../../src/audit/mod.rs#L666) |
-| WR-01 | **Warning.** The missing-file comparison propagates exit 2 after earlier state and Git writes. The plan checks the exit and retry. It does not guarantee init is transactional. [Order of init steps](../../../src/main.rs#L615) |
-| WR-02 | **Warning.** The loopback fixture's accept can wait indefinitely and its curl invocation can inherit config. Production has distinct bounded transport. [Test](../../../src/semantic/mod.rs#L647) · [Production](../../../src/semantic/mod.rs#L257) |
-| WR-03 | **Warning.** Status and push hints describe force as mandatory on agent-rule edits, although valid TypeSafe authorization can suffice. [Status hint](../../../src/main.rs#L1665) |
-| WR-04 | **Info.** The outbound UTF-8 failure branch is redundant for the current string inputs and string transformations. [Conversion call](../../../src/main.rs#L1452) |
+The current ASVS 1 audit records zero blocking threats at the configured high-severity threshold. It records five low-severity supply-chain acceptance rows open below that threshold. Current registered-control verification and the external-writer runtime checkpoint cover distinct evidence. [Security audit](03-SECURITY.md)
 
-No newly introduced unresolved debt markers or stub-only implementations were found in the phase source diff. `git diff --check` passed. Empty initial collections in the changed paths are populated by real Git queries, file reads and scan results.
+### Advisory
 
-### Test Quality Audit
-
-| Evidence | Assertion strength | Limit |
-| --- | --- | --- |
-| SSH unit, property and host CLI tests | Values, byte structure, independent OpenSSH results, exit and redaction | The committed fixture uses UTF-8. The added offline control exposed a signer-file encoding gap. |
-| Repo and hook tests | Paths, two permission observations on regular files, Git faults and process exits | Tests exercise individual disk and index faults. The combined case and one unresolved index stage lack a passing acceptance check. |
-| Exit-contract table | Result, expected stderr and independent reachable-set assertion | The tested rows exclude the conjunctions and input variants identified above. |
-| TypeSafe score, request and publication tests | Correlated input and verdict values, request counts, candidate parity and persisted bytes | The snapshots do not exercise request-time changes through the CLI. |
-| Git and I/O fault controls | Fault removal changes exit 2 to the intended success outcome | The missing-files init test does not assert atomic rollback. |
-
-No requirement relies on a disabled test. The existing ignored Gitleaks corpus generator predates Phase 03. Signer fixture expectations come from OpenSSH. The TypeSafe cases use independent canned verdict or digest controls. The coverage and mutation records cannot verify the behavior exercised only by the omitted concurrent fixture.
-
-## Security Audit Reconciliation
-
-The ASVS 1 auditor found source controls for 36 registered threats. After independent review, the audit artifact records 33 closed, three open and one blocking. The blocking threat is T-03-24, and the two below-threshold entries are T-03-09 and T-03-10. Controls for verdict thresholds and exact request-byte scanning exist. The plan register and counting fixtures leave an eligibility-to-request consistency gap and the missing original-policy precondition. These directly affect SEC-05 regardless of the scope of registered tests. [Security audit](03-SECURITY.md) · [Review](03-REVIEW.md)
+No unevidenced new-scope blocker was found in this re-verification. Native Windows and macOS runtime behavior and hardware-backed signing remain outside the executed Linux controls. Windows test compilation completed successfully.
 
 ## Human Verification Required
 
-The verifier has no recorded operator acceptance for the 03-08 behavioral evidence gap. The inert substitutes establish digest and publication-status predicates under separately supplied snapshots. Request-time CLI edit, deletion and override outcomes, including exit, stderr, target preservation and treatment of other files, remain unverified. Native Windows runtime behavior and hardware-backed signing were also unverified. The Linux result and Windows compilation evidence have separate scopes. [Validation](03-VALIDATION.md) · [03-08 substitutions](03-08-SUMMARY.md#approved-verification-substitutions) · [Windows notes](../../WINDOWS.md)
+### 1. Pending-request CLI behavior with a noncooperating external writer
 
-## Gaps Summary
+**Test** Review approved inert evidence for the pending-request CLI edit, deletion and override cases by a writer outside the UDE local push lock, or record an operator decision limiting the supported coordination contract.
 
-CLI-01, CLI-02, CLI-04 and SEC-05 remain blocked. The required fixes are tracked in the frontmatter. The preexisting worktree-init and staged-index review findings remain open for disposition. No later active phase explicitly covers the blocking requirements. This report records no UAT approval or review override.
+**Expected** A detected stale edit, deletion or override leaves the agent template and ancestor unchanged, emits the applicable exit and diagnostic, and preserves ordinary-file behavior. Any narrower accepted coordination scope is recorded explicitly.
+
+**Why human** The tests exercise independent snapshots, final applicability, ledger outcomes and cooperating writers. The final observation and filesystem rename are separate, and the end-to-end timing cases for external noncooperating writers were not exercised.
+
+The operator decision is whether to keep the checkpoint open for additional approved inert evidence or accept the documented cooperating-writer boundary and record that narrower scope. External writers can change a file after the final applicability observation. The report records no override, UAT approval or risk acceptance. [03-14 evidence scope](03-14-SUMMARY.md#evidence-scope) · [03-15 evidence scope](03-15-SUMMARY.md#evidence-scope) · [Validation](03-VALIDATION.md)
 
 _Verifier gsd-verifier_

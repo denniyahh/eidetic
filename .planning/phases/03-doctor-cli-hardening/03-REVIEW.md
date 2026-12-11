@@ -16,12 +16,13 @@ files_reviewed_list:
   - tests/e2e_lifecycle.rs
   - tests/fixtures/allowed_signers_rows.txt
 findings:
-  critical: 9
-  warning: 4
+  critical: 10
+  warning: 5
   info: 0
-  total: 13
+  total: 15
   necessity: 1
 status: issues_found
+rechecked_commit: fc68a3a21fcc10c9be4d9af4af8dac66d036bbd7
 ---
 
 # Phase 03 Code Review Report
@@ -183,3 +184,27 @@ The Phase 03 exit-contract table passed under nextest on Linux. Offline Clippy, 
 ---
 
 _Reviewer: gsd-code-reviewer_
+
+## Repair re-review
+
+The first repair review inspected `7b897e8`. The follow-up review inspected `fc68a3a` and confirmed the three material follow-up fixes. See [the disposition ledger](03-REVIEW-DISPOSITION.md).
+
+- CR-01 is fixed within the documented local and remote publication model. Original, candidate and prepared bytes are bound to approval, uncertain agent override metadata withholds evaluation, and local UDE pushes sharing a template root coordinate through state handling. Concurrent writes by noncooperating external tools remain unverified.
+- CR-03 through CR-07 and CR-09 are fixed. CR-02 and CR-08 remain open as separate init defects.
+- WR-04 is fixed by typed text transformation. WR-01 through WR-03 remain open.
+
+### CR-10: Valid Git index descendants reported as malformed
+
+**Severity** BLOCKER
+
+**File** `src/audit/mod.rs`
+
+The first repair returned the wrong severity for a hook path that was a directory with a tracked descendant. The follow-up validates these records and checks the mode and stage of only the exact hook path. The real-Git fixture verified warning exit 1. Fixed in `aa2c3e9`.
+
+### WR-05: Remote progress can announce success before publication is confirmed
+
+**Severity** WARNING
+
+**File** `src/main.rs` and `src/sync/mod.rs`
+
+Remote output can report success before fetched-base validation or say it opened a proposal after a no-change result. This review finding remains open. Canonical-branch and ancestor-state behavior were verified independently in the proposal and direct-push controls.

@@ -1,18 +1,18 @@
 ---
 phase: "03"
 slug: "doctor-cli-hardening"
-status: pending
-threats_open: 1
+status: verified
+threats_open: 0
 asvs_level: 1
 block_on: high
 register_authored_at_plan_time: true
 created: "2026-12-10"
-audited_commit: 017f869537c0692d019e9f9cf7af43cfbace7b59
+audited_commit: fc68a3a21fcc10c9be4d9af4af8dac66d036bbd7
 ---
 
 # Phase 03 Security
 
-The GSD security auditor found source controls for 36 registered threats. The independent code review found remaining gaps in the TypeSafe and hook checks. The high-severity TypeSafe finding blocks sign-off.
+The final audit verifies 47 distinct mitigations at ASVS level 1. No high-severity threat remains open within the documented controls. The local push lock covers cooperating UDE invocations that share a canonical template root. Noncooperating external writers remain outside that coverage.
 
 ## Trust Boundaries
 
@@ -35,8 +35,8 @@ The GSD security auditor found source controls for 36 registered threats. The in
 | T-03-06 | T | src/audit/mod.rs include_status | medium | mitigate | Git-reported config origins and worktree include controls. [03-03-SUMMARY.md](03-03-SUMMARY.md) | closed |
 | T-03-07 | R | src/audit/mod.rs git calls | medium | mitigate | Bounded Git lookup errors reach the failing audit status. [03-03-SUMMARY.md](03-03-SUMMARY.md) | closed |
 | T-03-08 | T | doctor writing repository state | low | mitigate | Git queries are read-only; fixtures compare config bytes. [03-03-SUMMARY.md](03-03-SUMMARY.md) | closed |
-| T-03-09 | T | src/audit/mod.rs hook_mode_status | medium | mitigate | Mode matrix evaluates disk and index modes; review findings CR-04 and CR-05 track remaining combinations. [03-04-SUMMARY.md](03-04-SUMMARY.md) | open below threshold |
-| T-03-10 | R | src/audit/mod.rs hook_index_modes | medium | mitigate | Index failures are reported when disk checks reach the index query. CR-05 tracks the skipped query for some disk states. [03-04-SUMMARY.md](03-04-SUMMARY.md) | open below threshold |
+| T-03-09 | T | src/audit/mod.rs hook_mode_status | medium | mitigate | Mode and stage checks combine disk and exact index findings at their highest severity. Valid descendant rows do not change the exact hook result. [03-15-SUMMARY.md](03-15-SUMMARY.md) | closed |
+| T-03-10 | R | src/audit/mod.rs hook_index_modes | medium | mitigate | Index failures still produce a failing report when another observation has a disk warning. [03-15-SUMMARY.md](03-15-SUMMARY.md) | closed |
 | T-03-11 | E | src/semantic/mod.rs authorize_benign and verdict_from_response | high | mitigate | Both confidence and margin required for automatic benign approval. [03-05-SUMMARY.md](03-05-SUMMARY.md) | closed |
 | T-03-12 | I | src/semantic/mod.rs error messages | medium | mitigate | Body-free error mapping and loopback diagnostics checks. [03-05-SUMMARY.md](03-05-SUMMARY.md) | closed |
 | T-03-13 | D | src/semantic/mod.rs transport | medium | mitigate | Curl deadline and bounded process runner; timeout refusal test. [03-05-SUMMARY.md](03-05-SUMMARY.md) | closed |
@@ -50,7 +50,7 @@ The GSD security auditor found source controls for 36 registered threats. The in
 | T-03-21 | I | src/semantic/mod.rs curl environment | low | mitigate | Credential environment removal checked through an inert subprocess stub. [03-05-SUMMARY.md](03-05-SUMMARY.md) | closed |
 | T-03-22 | I | src/main.rs typesafe_send_refusal, template logic | medium | mitigate | Logic-template eligibility check in both candidate lookup and staging. [03-06-SUMMARY.md](03-06-SUMMARY.md) | closed |
 | T-03-23 | R | src/main.rs push TypeSafe block, unevaluated outcomes | medium | mitigate | Coverage for missing key, unclassifiable candidate, read failure and skipped deletion. [03-06-SUMMARY.md](03-06-SUMMARY.md) | closed |
-| T-03-24 | T | src/sync/mod.rs push_updates, agent rules staging | high | mitigate | Candidate digest is verified against the exact staged bytes; independent snapshot controls. CR-01 tracks original-policy identity and snapshot consistency. [03-08-SUMMARY.md](03-08-SUMMARY.md) | open |
+| T-03-24 | T | src/sync/mod.rs push_updates, agent rules staging | high | mitigate | Automatic approval binds both raw versions and prepared publication bytes. Guarded replacement rechecks them and remote publication validates the verified fetched base. Local UDE writes under the same template root share a lock. [03-15-SUMMARY.md](03-15-SUMMARY.md) | closed |
 | T-03-25 | I | src/main.rs TypeSafe request text | medium | mitigate | Shared path and line-ending conversion, with a synthetic placeholder check. [03-08-SUMMARY.md](03-08-SUMMARY.md) | closed |
 | T-03-26 | E | src/sync/mod.rs AgentRules::allows_deletion | medium | mitigate | Only explicit force permits deletion; static publication-status controls. [03-08-SUMMARY.md](03-08-SUMMARY.md) | closed |
 | T-03-27 | R | src/main.rs init git steps and set_executable | medium | mitigate | Bounded Git operations and permission errors propagate to exit 2. [03-09-SUMMARY.md](03-09-SUMMARY.md) | closed |
@@ -64,6 +64,20 @@ The GSD security auditor found source controls for 36 registered threats. The in
 | T-03-35 | D | src/main.rs init script materialization | low | mitigate | Only a materialized script undergoes chmod and failures propagate. [03-09-SUMMARY.md](03-09-SUMMARY.md) | closed |
 | T-03-SC | T | Cargo.toml base64ct install | high | mitigate | Locked dependency provenance and pinned audit pass. `serde_json` upgrade clears issue #6. [03-01-SUMMARY.md](03-01-SUMMARY.md) | closed |
 
+| T-03-36 | T/I | src/audit/ssh.rs | high | mitigate | Validate the structural prefix strictly, ignore only actual comment bytes and emit fixed error kinds. [03-11-SUMMARY.md](03-11-SUMMARY.md) | closed |
+| T-03-37 | R/I | src/audit/mod.rs | medium | mitigate | Use bounded, typed, NUL-framed Git reads and retain failures without exposing config contents. [03-11-SUMMARY.md](03-11-SUMMARY.md) | closed |
+| T-03-38 | T/R | src/audit/mod.rs hook observations | high | mitigate | Query both sources and keep index stage and maximum severity. [03-12-SUMMARY.md](03-12-SUMMARY.md) | closed |
+| T-03-39 | T | src/audit/mod.rs hooks_path_status | high | mitigate | Read the NUL-framed typed path and compare based on Git's effective worktree location. [03-12-SUMMARY.md](03-12-SUMMARY.md) | closed |
+| T-03-40 | T/R | src/main.rs Push dispatch | high | mitigate | Require the resolved proposal remote before cache setup, evaluation or template mutation. [03-13-SUMMARY.md](03-13-SUMMARY.md) | closed |
+| T-03-41 | T/I | src/main.rs and src/sync/mod.rs snapshots | high | mitigate | Classify and scan the exact captured versions and bind their byte identities through staging. [03-14-SUMMARY.md](03-14-SUMMARY.md) | closed |
+| T-03-42 | T/R | src/sync/staging.rs guarded write and ancestor state | high | mitigate | Recheck observed original, candidate and eligibility before replacement and record only applied changes. [03-14-SUMMARY.md](03-14-SUMMARY.md) | closed |
+| T-03-43 | T | src/sync/mod.rs remote gate | high | mitigate | Compare the checked original with the verified fetched base while retaining candidate and remote head checks. [03-14-SUMMARY.md](03-14-SUMMARY.md) | closed |
+| T-03-44 | T/R | src/main.rs and src/sync/mod.rs local push | high | mitigate | Hold the safely anchored canonical lock across the snapshot, application and ledger workflow for all local UDE push modes. [03-15-SUMMARY.md](03-15-SUMMARY.md) | closed |
+| T-03-45 | I | src/sync/mod.rs agent override probe | high | mitigate | Require the same fallible metadata observation before evaluation and at the final applicability check. [03-15-SUMMARY.md](03-15-SUMMARY.md) | closed |
+| T-03-46 | R | src/audit/mod.rs hook records | medium | mitigate | Keep strict record framing and restrict mode and stage decisions to exact tracked hook paths. [03-15-SUMMARY.md](03-15-SUMMARY.md) | closed |
+
+Five low-severity supply-chain acceptance rows in Plans 03-11 through 03-15 remain open below the threshold. The original mitigated T-03-SC entry is closed.
+
 ## Accepted Risks Log
 
 No risks were accepted.
@@ -73,12 +87,22 @@ No risks were accepted.
 | Audit Date | Registered | Closed | Open | Blocking |
 |---|---:|---:|---:|---:|
 | 2026-12-10 | 36 | 33 | 3 | 1 |
+| 2026-12-11 | 47 | 47 | 5 below threshold | 0 |
 
 ## Sign-Off
 
 - [x] All threats have a recorded disposition.
-- [ ] Resolve the open high-severity TypeSafe finding before advancement.
+- [x] No blocking threats remain at the configured high-severity threshold.
 
 The review also flagged global Git includes as a trust input for the signer lookup. The lookup is bounded and lookup failures are Critical. Concurrent CLI behavior for the TypeSafe paths and native Windows runtime behavior remain unverified.
 
 [Code review](03-REVIEW.md) · [Review disposition](03-REVIEW-DISPOSITION.md) · [Validation](03-VALIDATION.md)
+
+## Security Audit 2026-12-11
+
+| Metric | Count |
+|---|---|
+| Distinct mitigations | 47 |
+| Closed | 47 |
+| Open below threshold | 5 |
+| Blocking | 0 |

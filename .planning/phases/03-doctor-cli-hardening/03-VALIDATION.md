@@ -17,7 +17,7 @@ created: "2026-11-20"
 
 ---
 
-> Audited at `017f869`. The independent regression run passed 542 unit and 146 integration tests, with one existing ignored test. The map records 22 automated and two partial tasks.
+> Audited at `fc68a3a`. The final saved gate passed 557 unit and 157 integration tests, with one existing ignored test. The map records 35 passing tasks and two partial tasks.
 
 ## Test Infrastructure
 
@@ -68,6 +68,19 @@ created: "2026-11-20"
 | 03-07-01 | 07 | 10 | CLI-04 | T-03-17 | exit-contract table harness with reachable-set self-check (doctor rows) | e2e | `cargo nextest run --test e2e_lifecycle test_exit_contract_table` | Yes | Passed |
 | 03-07-02 | 07 | 10 | CLI-04 | T-03-17 | every command and reachable exit value in the table, with stderr | e2e + source gate | `cargo nextest run --test e2e_lifecycle test_exit_contract_table test_readme_status_example` and the process::exit source gate | Yes | Passed |
 | 03-07-03 | 07 | 10 | CLI-01, CLI-02, CLI-03, CLI-04, SEC-05 | T-03-18, T-03-SC | no missed mutant in the new guards; full gates; coverage recorded | mutation + suite | five scoped `cargo mutants` runs using `test_agent_rules_publication_status_rows` in the sync filter, then `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test && cargo deny check && cargo machete`, then `cargo +nightly llvm-cov --bin ude --branch --summary-only --show-missing-lines` | Yes | Passed |
+| 03-11-01 | 11 | 11 | CLI-01 | T-03-36 | Accept opaque comments and reject malformed signer structure | e2e + unit | `cargo nextest run --no-tests=fail --test e2e_lifecycle test_doctor_accepts_opaque_signer_comments` | Yes | Passed |
+| 03-11-02 | 11 | 11 | CLI-04 | T-03-37 | Read effective, typed global Git signing values | e2e + unit | `cargo nextest run --no-tests=fail --test e2e_lifecycle test_doctor_host_uses_effective_global_signing test_doctor_rejects_malformed_global_git_queries` | Yes | Passed |
+| 03-12-01 | 12 | 12 | CLI-02, CLI-04 | T-03-38 | Combine disk and index outcomes at the highest severity | e2e + unit | `cargo nextest run --no-tests=fail --test e2e_lifecycle test_doctor_hook_reports_both_disk_and_index test_doctor_hook_index_failure_is_fail` | Yes | Passed |
+| 03-12-02 | 12 | 12 | CLI-02 | T-03-38 | Preserve Git index stages and require a resolved stage-zero entry | e2e + unit | `cargo nextest run --no-tests=fail --test e2e_lifecycle test_doctor_hook_requires_stage_zero` and `cargo nextest run --no-tests=fail --bin ude test_hook_index_records_preserve_stages_and_reject_invalid_output` | Yes | Passed |
+| 03-12-03 | 12 | 12 | CLI-03, CLI-04 | T-03-39 | Use Git’s effective hooks path | e2e + unit | `cargo nextest run --no-tests=fail --test e2e_lifecycle test_doctor_uses_git_effective_hooks_path test_doctor_worktree_only_include` | Yes | Passed |
+| 03-13-01 | 13 | 13 | CLI-04 | T-03-40 | Refuse local-only proposal mode before side effects | e2e + unit | `cargo nextest run --no-tests=fail --test e2e_lifecycle test_sync_push_pr_requires_remote test_sync_push_pr_requires_remote_before_side_effects` | Yes | Passed |
+| 03-13-02 | 13 | 13 | CLI-04 | T-03-40 | Keep proposal and direct remote outcomes distinct | e2e + unit | `cargo nextest run --no-tests=fail --test e2e_lifecycle test_typesafe_after_push_line_is_absent_under_pr test_exit_contract_table` | Yes | Passed |
+| 03-14-01 | 14 | 14 | SEC-05 | T-03-41 | Use coherent inputs through evaluation and approval | e2e + unit | `cargo nextest run --no-tests=fail --test e2e_lifecycle test_typesafe_authorisation_is_bound_to_the_evaluated_bytes test_typesafe_evaluates_parameterized_rules` and `cargo nextest run --no-tests=fail --bin ude test_typesafe_request_preparation_uses_classified_snapshot test_agent_rules_approval_requires_matching_snapshots` | Yes | Passed |
+| 03-14-02 | 14 | 14 | SEC-05 | T-03-42, T-03-43 | Check captured versions before replacement and against the fetched base | e2e + unit | `cargo nextest run --no-tests=fail --test e2e_lifecycle test_typesafe_authorised_remote_crlf_bytes test_sync_push_remote_failure_does_not_advance_ancestor_state` and `cargo nextest run --no-tests=fail --bin ude test_checked_agent_write_keeps_stale_target test_push_updates_records_only_applied_agent_write test_push_updates_all_skipped_keeps_existing_ledger test_remote_agent_approval_requires_fetched_original` | Yes | Passed |
+| 03-14-03 | 14 | 14 | CLI-04 | T-03-42 | Report a stale skip without a success claim | e2e + unit | `cargo nextest run --no-tests=fail --test e2e_lifecycle test_exit_contract_table test_typesafe_low_confidence_fails_closed` and `cargo nextest run --no-tests=fail --bin ude test_push_stale_agent_rules_cli_outcome` | Yes | Passed |
+| 03-15-01 | 15 | 15 | SEC-05, CLI-04 | T-03-44 | Serialize cooperating local pushes sharing the same template root | e2e + unit | `cargo nextest run --no-tests=fail --test e2e_lifecycle test_sync_local_push_coordinates_on_template_root` and `cargo nextest run --no-tests=fail --bin ude test_local_template_push_lock_checks_paths test_local_template_push_lock_spans_lifecycle` | Yes | Passed |
+| 03-15-02 | 15 | 15 | SEC-05 | T-03-45 | Stop before evaluation when an agent override cannot be inspected | e2e + unit | `cargo nextest run --no-tests=fail --test e2e_lifecycle test_typesafe_override_metadata_failure_never_reaches_transport` and `cargo nextest run --no-tests=fail --bin ude test_agent_override_probe_reports_metadata_failure` | Yes | Passed |
+| 03-15-03 | 15 | 15 | CLI-02, CLI-04 | T-03-46 | Ignore valid descendant rows when auditing the exact hook path | e2e + unit | `cargo nextest run --no-tests=fail --test e2e_lifecycle test_doctor_hook_index_ignores_tracked_descendants` and `cargo nextest run --no-tests=fail --bin ude test_hook_index_records_preserve_stages_and_reject_invalid_output` | Yes | Passed |
 
 *Passed indicates the recorded checks passed. Partial indicates a remaining coverage gap.*
 
@@ -94,18 +107,19 @@ No separate Wave 0 plan: each scaffold is created in the RED step of the first t
 - Phase 03-08 has one shared coverage gap across two tasks. The concurrent CLI outcomes for edits, deletion and newly added overrides remain unverified. See [03-08-SUMMARY.md](03-08-SUMMARY.md).
 - The OpenSSH binary checks exercised generated Ed25519, RSA and ECDSA keys. Synthetic cases covered both FIDO key layouts. Hardware-backed verification and native Windows runtime behavior remain unverified.
 - The recorded TypeSafe answer passed the offline precondition and its negative control.
-- The SSH mutation scope reproduced one isolated timeout. All five scopes recorded zero missed mutants. See [03-07-SUMMARY.md](03-07-SUMMARY.md).
+- The original broad mutation evidence remains historical. The scoped repair gates found zero missed mutants in their final runs. The signer scope reproduced its isolated timeout, and four request-preparation mutations were unviable. Inert boundary tests cover request preparation. Write-capable application and ledger mutation testing remain unverified. See [03-11-SUMMARY.md](03-11-SUMMARY.md), [03-14-SUMMARY.md](03-14-SUMMARY.md), and [03-15-SUMMARY.md](03-15-SUMMARY.md).
+- Native macOS and Windows runtime were unverified for the repairs. Windows test compilation passed.
 
 ---
 
 ## Validation Sign-Off
 
-- [x] All tasks have `<automated>` verify or Wave 0 dependencies (24 of 24 tasks; every `<automated>` has a `<fails_when>`)
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies (37 of 37 tasks; every `<automated>` has a `<fails_when>`)
 - [x] Sampling continuity: no 3 consecutive tasks without automated verify
 - [x] Wave 0 covers all MISSING references (no task uses a MISSING sentinel)
 - [x] No watch-mode flags
 - [x] Feedback latency: per-task filters, not the full suite, gate each commit
-- [ ] Full automated coverage. Both partial rows remain open.
+- [ ] Full automated coverage. The two 03-08 partial rows share one external-writer coverage gap.
 
 **Audit:** Validated with partial coverage.
 
@@ -116,3 +130,12 @@ No separate Wave 0 plan: each scaffold is created in the RED step of the first t
 | Gaps found | 2 |
 | Resolved | 0 |
 | Escalated | 2 |
+
+## Validation Audit 2026-12-11
+
+| Metric | Count |
+|---|---|
+| Task rows checked | 37 |
+| Passing | 35 |
+| Partial | 2 |
+| Shared open behavior | 1 |

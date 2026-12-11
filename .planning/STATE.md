@@ -3,11 +3,11 @@ gsd_state_version: "1.0"
 current_phase: 4
 current_phase_name: Templates, Archetypes & Manifest Decoupling
 status: planning
-stopped_at: "Phase 03 complete before reboot. Phase 04 is ready to plan. External-writer enhancement tracked in issue #12."
-last_updated: "2026-12-11T13:05:04.027Z"
+stopped_at: Phase 04 context gathered
+last_updated: "2026-12-11T23:44:23.122Z"
 last_activity: 2026-12-11
-last_activity_desc: Phase 03 complete, transitioned to Phase 4
-state_head: 749f2b990173e6bf48135d87ce7ba895a7ec504e
+last_activity_desc: Phase 03 complete, transitioned to Phase 4. Phase 03 learnings extracted.
+state_head: a5809f6064895cf5745f65802b799f51b0bf51ad
 progress:
   total_phases: 4
   completed_phases: 3
@@ -31,7 +31,7 @@ See: `.planning/PROJECT.md` (updated 2026-12-11)
 Phase: 4 — Templates, Archetypes & Manifest Decoupling
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-12-11 — Phase 03 complete, transitioned to Phase 4
+Last activity: 2026-12-11 — Phase 03 complete, transitioned to Phase 4. Phase 03 learnings extracted.
 
 Progress: [████████░░] 75%
 
@@ -283,6 +283,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-11T13:05:03.458Z
-Stopped at: Phase 03 complete before reboot. Phase 04 is ready to plan. External-writer enhancement tracked in issue #12.
-Resume file: None
+Last session: 2026-12-11T23:44:19.165Z
+Stopped at: Phase 04 context gathered
+Resume file: .planning/phases/04-templates-archetypes-manifest-decoupling/04-CONTEXT.md

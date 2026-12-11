@@ -71,11 +71,16 @@ pub fn file_mode_for(rel: &Path, target: &Path) -> u32 {
     }
 }
 
-/// One staged file: its project-relative path, absolute target and temp file.
+/// One staged file: its project-relative path, temp file, and any agent precondition.
 struct StagedWrite {
     rel: PathBuf,
-    target: PathBuf,
     temp: tempfile::NamedTempFile,
+    guard: Option<super::AgentWriteGuard>,
+}
+
+pub(super) struct AppliedWrites {
+    pub applied: Vec<PathBuf>,
+    pub skipped: Vec<PathBuf>,
 }
 
 /// A set of staged file writes under one root, applied together by [`Self::commit`].
@@ -106,6 +111,29 @@ impl StagedTransaction {
     /// targets that are directories. Missing parent directories are created and
     /// recorded so an abort can remove them.
     pub fn stage_write(&mut self, rel: &Path, bytes: &[u8], mode: u32) -> Result<(), String> {
+        self.stage_write_with_guard(rel, bytes, mode, None)
+    }
+
+    pub(super) fn stage_guarded_write(
+        &mut self,
+        rel: &Path,
+        bytes: &[u8],
+        mode: u32,
+        guard: super::AgentWriteGuard,
+    ) -> Result<(), String> {
+        if !guard.matches_staged_bytes(bytes) {
+            return Err("Agent-rule stage bytes differ from TypeSafe approval".into());
+        }
+        self.stage_write_with_guard(rel, bytes, mode, Some(guard))
+    }
+
+    fn stage_write_with_guard(
+        &mut self,
+        rel: &Path,
+        bytes: &[u8],
+        mode: u32,
+        guard: Option<super::AgentWriteGuard>,
+    ) -> Result<(), String> {
         let target = super::validate_safe_write_target(&self.root, rel)?;
         if fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_dir()) {
             return Err(format!("Target path is a directory: {}", target.display()));
@@ -129,8 +157,8 @@ impl StagedTransaction {
         let _ = mode;
         self.writes.push(StagedWrite {
             rel: rel.to_path_buf(),
-            target,
             temp,
+            guard,
         });
         Ok(())
     }
@@ -180,18 +208,27 @@ impl StagedTransaction {
     ///
     /// On an error the temps not yet renamed are deleted; files already renamed or
     /// removed stay so (D-01) and the error names how many writes there were.
-    pub fn commit(mut self) -> Result<Vec<PathBuf>, String> {
+    pub fn commit(self) -> Result<Vec<PathBuf>, String> {
+        self.commit_for_push().map(|writes| writes.applied)
+    }
+
+    pub(super) fn commit_for_push(mut self) -> Result<AppliedWrites, String> {
         let writes = std::mem::take(&mut self.writes);
         let total = writes.len();
         let mut applied = Vec::with_capacity(total);
-        for StagedWrite { rel, target, temp } in writes {
+        let mut skipped = Vec::new();
+        for StagedWrite { rel, temp, guard } in writes {
             let replaced = applied.len();
-            checked_replacement_target(&self.root, &rel).map_err(|reason| {
+            let target = checked_replacement_target(&self.root, &rel, guard.as_ref()).map_err(|reason| {
                 format!(
                     "Refusing to replace {}: {reason} ({replaced} of {total} files were already replaced)",
                     rel.display()
                 )
             })?;
+            let Some(target) = target else {
+                skipped.push(rel);
+                continue;
+            };
             temp.persist(&target).map_err(|e| {
                 format!(
                     "Failed to replace {}: {} ({replaced} of {total} files were already replaced)",
@@ -201,6 +238,7 @@ impl StagedTransaction {
             })?;
             applied.push(rel);
         }
+        let total = applied.len();
         for rel in std::mem::take(&mut self.deletes) {
             let target = super::validate_safe_write_target(&self.root, &rel).map_err(|reason| {
                 format!(
@@ -220,35 +258,100 @@ impl StagedTransaction {
             }
         }
         self.created_dirs.clear();
-        Ok(applied)
+        Ok(AppliedWrites { applied, skipped })
     }
 }
 
-fn checked_replacement_target(root: &Path, rel: &Path) -> Result<PathBuf, String> {
-    super::validate_safe_write_target(root, rel)
+fn checked_replacement_target(
+    root: &Path,
+    rel: &Path,
+    guard: Option<&super::AgentWriteGuard>,
+) -> Result<Option<PathBuf>, String> {
+    let target = super::validate_safe_write_target(root, rel)?;
+    // This observation precedes our replacement. An external writer can still
+    // change a file between the observation and the rename.
+    if let Some(guard) = guard
+        && !guard.still_applies(root, &target)?
+    {
+        return Ok(None);
+    }
+    Ok(Some(target))
 }
 
 #[cfg(test)]
 #[test]
 fn test_checked_agent_write_keeps_stale_target() {
-    let root = tempfile::tempdir().unwrap();
     let rel = Path::new("fixture-rule.txt");
-    let target = root.path().join(rel);
     let approved = b"Approved fixture original.\n";
-    fs::write(&target, approved).unwrap();
-    assert_eq!(
-        checked_replacement_target(root.path(), rel),
-        Ok(target.clone())
-    );
-
     let changed = b"Different fixture original.\n";
-    fs::write(&target, changed).unwrap();
-    let decision = checked_replacement_target(root.path(), rel);
-    assert_eq!(fs::read(&target).unwrap(), changed);
-    assert!(
-        decision.is_err(),
-        "the replacement check must withhold a stale fixture target"
-    );
+    let candidate = b"Approved fixture edit.\n";
+    let super::AgentRules::Authorised(approval) =
+        super::AgentRules::authorise(approved, candidate, candidate)
+    else {
+        unreachable!()
+    };
+    for (original, local, override_path, permitted) in [
+        (
+            Some(approved.as_slice()),
+            Some(candidate.as_slice()),
+            None,
+            true,
+        ),
+        (
+            Some(changed.as_slice()),
+            Some(candidate.as_slice()),
+            None,
+            false,
+        ),
+        (None, Some(candidate.as_slice()), None, false),
+        (
+            Some(approved.as_slice()),
+            Some(b"Approved fixture edit.\r\n".as_slice()),
+            None,
+            false,
+        ),
+        (Some(approved.as_slice()), None, None, false),
+        (
+            Some(approved.as_slice()),
+            Some(candidate.as_slice()),
+            Some(".agents/AGENTS.local.md"),
+            false,
+        ),
+        (
+            Some(approved.as_slice()),
+            Some(candidate.as_slice()),
+            Some(".ude/overrides/.agents/AGENTS.md"),
+            false,
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let target = root.path().join(rel);
+        if let Some(original) = original {
+            fs::write(&target, original).unwrap();
+        }
+        let local_path = project.path().join(super::AGENT_RULE_PATH);
+        fs::create_dir_all(local_path.parent().unwrap()).unwrap();
+        if let Some(local) = local {
+            fs::write(&local_path, local).unwrap();
+        }
+        if let Some(override_path) = override_path {
+            let path = project.path().join(override_path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"Inert fixture override.\n").unwrap();
+        }
+        let guard = super::AgentWriteGuard {
+            local_root: project.path().to_path_buf(),
+            approval: approval.clone(),
+        };
+        let decision = checked_replacement_target(root.path(), rel, Some(&guard)).unwrap();
+        assert_eq!(
+            decision.is_some(),
+            permitted,
+            "{original:?} {local:?} {override_path:?}"
+        );
+        assert_eq!(fs::read(&target).ok().as_deref(), original);
+    }
 }
 
 impl Drop for StagedTransaction {

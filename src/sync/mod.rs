@@ -129,17 +129,33 @@ fn existing_text_eol_style(path: &Path) -> Option<EolStyle> {
 /// `docs/ARCHITECTURE.md`, section 3 ("What the publication gate promises").
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ValidatedBlobs {
-    digests: std::collections::BTreeMap<PathBuf, String>,
-    #[cfg(test)]
-    guarded_originals: std::collections::BTreeMap<PathBuf, String>,
+    digests: std::collections::BTreeMap<PathBuf, BlobApproval>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BlobApproval {
+    candidate: String,
+    /// Original policy at the verified Git base of an applied automatic edit.
+    original: Option<String>,
 }
 
 impl ValidatedBlobs {
     /// Records the fingerprint ([`SyncEngine::fingerprint`]: SHA-256 of LF-normalized
     /// UTF-8, raw bytes otherwise) of the exact bytes published at `path`.
-    fn record(&mut self, path: PathBuf, published: &[u8]) {
+    fn record(&mut self, path: PathBuf, published: &[u8], original: Option<String>) {
+        self.digests.insert(
+            path,
+            BlobApproval {
+                candidate: SyncEngine::fingerprint(published),
+                original,
+            },
+        );
+    }
+
+    fn has_guarded_original(&self) -> bool {
         self.digests
-            .insert(path, SyncEngine::fingerprint(published));
+            .values()
+            .any(|approval| approval.original.is_some())
     }
 
     /// The record keyed relative to `repo`, the way the gates key staged paths
@@ -147,9 +163,9 @@ impl ValidatedBlobs {
     fn relative_to(&self, repo: &Path) -> HashMap<PathBuf, &str> {
         self.digests
             .iter()
-            .map(|(path, digest)| {
+            .map(|(path, approval)| {
                 let rel = path.strip_prefix(repo).unwrap_or(path).to_path_buf();
-                (rel, digest.as_str())
+                (rel, approval.candidate.as_str())
             })
             .collect()
     }
@@ -162,9 +178,7 @@ impl ValidatedBlobs {
         let mut validated = Self::default();
         for path in paths {
             let bytes = fs::read(path).expect("read a validated file");
-            validated
-                .digests
-                .insert(path.clone(), SyncEngine::fingerprint(&bytes));
+            validated.record(path.clone(), &bytes, None);
         }
         validated
     }
@@ -186,6 +200,171 @@ pub struct AgentApproval {
     original: [u8; 32],
     local: [u8; 32],
     published: [u8; 32],
+    original_git_fingerprint: String,
+}
+
+impl AgentApproval {
+    fn matches_current(&self, original: Option<&[u8]>, local: Option<&[u8]>) -> bool {
+        original.zip(local).is_some_and(|(original, local)| {
+            self.original == exact_digest(original) && self.local == exact_digest(local)
+        })
+    }
+}
+
+/// The final worktree check for one automatically approved agent-rule edit.
+struct AgentWriteGuard {
+    local_root: PathBuf,
+    approval: AgentApproval,
+}
+
+type PushRecord = (PathBuf, String, Option<String>);
+
+struct StagedPush {
+    transaction: staging::StagedTransaction,
+    updated_records: Vec<PushRecord>,
+    deleted: Vec<PathBuf>,
+    deleted_templates: Vec<PathBuf>,
+    validated_blobs: ValidatedBlobs,
+}
+
+struct AppliedPush {
+    staged_files: Vec<PathBuf>,
+    updated_records: Vec<PushRecord>,
+    deleted: Vec<PathBuf>,
+    skipped_agent: bool,
+    validated_blobs: ValidatedBlobs,
+}
+
+enum PushApplyError {
+    State(String),
+    Io(String),
+}
+
+impl StagedPush {
+    fn apply(
+        mut self,
+        local_root: &Path,
+        upstream_root: &Path,
+        persist_ancestor_immediately: bool,
+    ) -> Result<AppliedPush, PushApplyError> {
+        let (ordinary_state, including_agent) = if persist_ancestor_immediately {
+            self.stage_ledger_variants(local_root)
+                .map_err(PushApplyError::State)?
+        } else {
+            (None, None)
+        };
+
+        let writes = self
+            .transaction
+            .commit_for_push()
+            .map_err(PushApplyError::Io)?;
+        let skipped_agent = !writes.skipped.is_empty();
+        for skipped in writes.skipped {
+            let target = upstream_root.join(skipped);
+            self.validated_blobs.digests.remove(&target);
+        }
+        let staged_state = if skipped_agent {
+            self.updated_records
+                .retain(|(rel, _, _)| rel != Path::new(AGENT_RULE_PATH));
+            ordinary_state
+        } else {
+            including_agent.or(ordinary_state)
+        };
+        if let Some(staged) = staged_state {
+            staged.commit().map_err(|reason| {
+                PushApplyError::State(format!("Failed to persist state: {reason}"))
+            })?;
+        }
+
+        let mut staged_files: Vec<_> = writes
+            .applied
+            .into_iter()
+            .map(|rel| upstream_root.join(rel))
+            .collect();
+        staged_files.extend(self.deleted_templates);
+        Ok(AppliedPush {
+            staged_files,
+            updated_records: self.updated_records,
+            deleted: self.deleted,
+            skipped_agent,
+            validated_blobs: self.validated_blobs,
+        })
+    }
+
+    /// Stage both possible local ledgers before the first template mutation.
+    fn stage_ledger_variants(
+        &self,
+        local_root: &Path,
+    ) -> Result<(Option<state::StagedState>, Option<state::StagedState>), String> {
+        let Some(mut project_state) = (!self.updated_records.is_empty()
+            || !self.deleted.is_empty())
+        .then(|| ProjectState::load_from_dir(local_root))
+        .transpose()?
+        else {
+            return Ok((None, None));
+        };
+        let mut guarded = None;
+        let mut ordinary = !self.deleted.is_empty();
+        let has_guard = self.validated_blobs.has_guarded_original();
+        for (rel, hash, content) in &self.updated_records {
+            if rel == Path::new(AGENT_RULE_PATH) && has_guard {
+                guarded = Some((rel, hash, content));
+            } else {
+                project_state.record_file(rel, hash.clone(), content.clone());
+                ordinary = true;
+            }
+        }
+        for rel in &self.deleted {
+            project_state.remove_file(rel);
+        }
+        let stage = |state: &ProjectState| {
+            state
+                .stage_to_dir(local_root)
+                .map_err(|reason| format!("Failed to stage state: {reason}"))
+        };
+        let ordinary = ordinary.then(|| stage(&project_state)).transpose()?;
+        let with_agent = if let Some((rel, hash, content)) = guarded {
+            project_state.record_file(rel, hash.clone(), content.clone());
+            Some(stage(&project_state)?)
+        } else {
+            None
+        };
+        Ok((ordinary, with_agent))
+    }
+}
+
+impl AgentWriteGuard {
+    fn matches_staged_bytes(&self, bytes: &[u8]) -> bool {
+        self.approval.published == exact_digest(bytes)
+    }
+
+    fn still_applies(&self, upstream_root: &Path, target: &Path) -> Result<bool, String> {
+        use std::io::ErrorKind;
+        let rel = Path::new(AGENT_RULE_PATH);
+        let local = validate_safe_write_target(&self.local_root, rel)?;
+        for override_rel in [
+            local_override_path(rel),
+            Path::new(".ude/overrides").join(rel),
+        ] {
+            let path = validate_safe_write_target(&self.local_root, &override_rel)?;
+            match fs::symlink_metadata(&path) {
+                Ok(_) => return Ok(false),
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
+                Err(error) => {
+                    return Err(format!(
+                        "Could not inspect override {}: {error}",
+                        path.display()
+                    ));
+                }
+            }
+        }
+        let candidate = read_if_present(&self.local_root, &local)?;
+        let original = read_if_present(upstream_root, target)?;
+        Ok(self
+            .approval
+            .matches_current(original.as_deref(), candidate.as_deref()))
+    }
 }
 
 fn exact_digest(bytes: &[u8]) -> [u8; 32] {
@@ -199,6 +378,7 @@ impl AgentRules {
             original: exact_digest(original),
             local: exact_digest(local),
             published: exact_digest(published),
+            original_git_fingerprint: SyncEngine::fingerprint(original),
         })
     }
 
@@ -218,8 +398,7 @@ impl AgentRules {
             Self::Withheld => false,
             Self::Forced => true,
             Self::Authorised(approval) => {
-                approval.original == exact_digest(original)
-                    && approval.local == exact_digest(local)
+                approval.matches_current(Some(original), Some(local))
                     && approval.published == exact_digest(published)
             }
         }
@@ -2123,14 +2302,36 @@ impl SyncEngine {
                 };
             };
             let mode = staging::file_mode_for(&rel_path, &target_upstream);
-            if let Err(reason) = transaction.stage_write(upstream_rel, &parameterized_bytes, mode) {
+            let approval = match &agent_rules {
+                AgentRules::Authorised(approval) if rel_path == Path::new(AGENT_RULE_PATH) => {
+                    Some(approval)
+                }
+                _ => None,
+            };
+            let written = match approval {
+                Some(approval) => transaction.stage_guarded_write(
+                    upstream_rel,
+                    &parameterized_bytes,
+                    mode,
+                    AgentWriteGuard {
+                        local_root: local_root.to_path_buf(),
+                        approval: approval.clone(),
+                    },
+                ),
+                _ => transaction.stage_write(upstream_rel, &parameterized_bytes, mode),
+            };
+            if let Err(reason) = written {
                 return PushResult::IoFailed {
                     path: rel_path,
                     reason,
                 };
             }
             // The exact bytes gate 4 scanned and gate 5 validated, keyed as staged_files.
-            validated_blobs.record(upstream_root.join(upstream_rel), &parameterized_bytes);
+            validated_blobs.record(
+                upstream_root.join(upstream_rel),
+                &parameterized_bytes,
+                approval.map(|approval| approval.original_git_fingerprint.clone()),
+            );
             updated_records.push((rel_path, Self::fingerprint(&raw_bytes), raw_local_str));
         }
 
@@ -2156,58 +2357,38 @@ impl SyncEngine {
             deleted_templates.push(target_upstream);
         }
 
-        let staged_state = if persist_ancestor_immediately {
-            let mut project_state = match ProjectState::load_from_dir(local_root) {
-                Ok(state) => state,
-                Err(reason) => return state_push_failure(reason),
-            };
-            for (rel, hash, content) in &updated_records {
-                project_state.record_file(rel, hash.clone(), content.clone());
-            }
-            for rel in &deleted {
-                project_state.remove_file(rel);
-            }
-            match project_state.stage_to_dir(local_root) {
-                Ok(staged) => Some(staged),
-                Err(reason) => {
-                    return state_push_failure(format!("Failed to stage state: {reason}"));
-                }
-            }
-        } else {
-            None
+        let staged = StagedPush {
+            transaction,
+            updated_records,
+            deleted,
+            deleted_templates,
+            validated_blobs,
         };
-
-        // Commit phase: templates first, state.json last.
-        let applied = match transaction.commit() {
+        let applied = match staged.apply(local_root, upstream_root, persist_ancestor_immediately) {
             Ok(applied) => applied,
-            Err(reason) => {
+            Err(PushApplyError::State(reason)) => return state_push_failure(reason),
+            Err(PushApplyError::Io(reason)) => {
                 return PushResult::IoFailed {
                     path: upstream_root.to_path_buf(),
                     reason: format!("rename phase failed, state not updated: {reason}"),
                 };
             }
         };
-        if let Some(staged) = staged_state
-            && let Err(e) = staged.commit()
-        {
-            return state_push_failure(format!("Failed to persist state: {e}"));
+        if applied.skipped_agent {
+            skipped_changed.push(PathBuf::from(AGENT_RULE_PATH));
         }
-
-        let mut staged_files: Vec<PathBuf> =
-            applied.iter().map(|rel| upstream_root.join(rel)).collect();
-        staged_files.extend(deleted_templates);
         PushResult::Success {
-            synced_files: staged_files.len(),
-            staged_files,
-            updated_records,
-            deleted,
+            synced_files: applied.staged_files.len(),
+            staged_files: applied.staged_files,
+            updated_records: applied.updated_records,
+            deleted: applied.deleted,
             skipped_conflicts,
             skipped_merged,
             skipped_boundary,
             skipped_changed,
             skipped_templates,
             skipped_missing_upstream,
-            validated_blobs,
+            validated_blobs: applied.validated_blobs,
         }
     }
 
@@ -3100,6 +3281,13 @@ impl SyncEngine {
         // while the push sends both (probed), so each listed blob is read by its own id.
         // Paths and ids are hook-chosen bytes: a refusal below never prints a listed name
         // that has not passed the allowlist.
+        if validated.has_guarded_original() {
+            let base_blobs = tree_listing_blobs(&base_listing).map_err(|_| {
+                "Publication gate violation: could not check the fetched original agent-rule path"
+                    .to_string()
+            })?;
+            self.require_fetched_agent_originals(repo, &base_blobs, validated)?;
+        }
         let changes =
             listing_diff(&base_listing, &listing, budget.deadline).map_err(diff_refusal)?;
         let Some(entries) = raw_diff_entries(&changes) else {
@@ -3242,6 +3430,35 @@ impl SyncEngine {
         })
     }
 
+    fn require_fetched_agent_originals(
+        &self,
+        repo: &Path,
+        listed_blobs: &HashMap<&[u8], &[u8]>,
+        validated: &ValidatedBlobs,
+    ) -> Result<(), String> {
+        let originals = validated
+            .digests
+            .iter()
+            .filter_map(|(path, approval)| {
+                Some((
+                    path.strip_prefix(repo).unwrap_or(path).to_path_buf(),
+                    approval.original.as_deref()?,
+                ))
+            })
+            .collect();
+        match self.first_path_not_held(repo, listed_blobs, &originals) {
+            Some((path, NotHeld::Content)) => Err(format!(
+                "Publication gate violation: fetched original for {} differs from the TypeSafe approval",
+                path.display()
+            )),
+            Some((path, NotHeld::IdMismatch)) => Err(format!(
+                "Publication gate violation: the fetched original object for {} {OBJECT_ID_MISMATCH}",
+                path.display()
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// What an empty `git status` (or an empty `staged_files`) must satisfy before a push
     /// returns "nothing to push": HEAD is `target.fetched_sha`, its tree, read past replace
     /// refs, holds every recorded path with its recorded content, and every staged path
@@ -3337,6 +3554,7 @@ impl SyncEngine {
         let Ok(listed_blobs) = tree_listing_blobs(&listing) else {
             return Err(unparseable());
         };
+        self.require_fetched_agent_originals(repo, &listed_blobs, validated)?;
 
         match self.first_path_not_held(repo, &listed_blobs, &validated_rel) {
             Some((path, NotHeld::Content)) => {
@@ -4459,6 +4677,156 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_push_updates_records_only_applied_agent_write() {
+        let original = b"Approved fixture original.\r\n";
+        let candidate = b"Approved fixture edit.\n";
+        let published = b"Approved fixture edit.\r\n";
+        let changed = b"A separate fixture original.\r\n";
+        let ordinary = b"ordinary fixture edit\n";
+        let agent = Path::new(AGENT_RULE_PATH);
+        let other = Path::new(".gitignore");
+        let AgentRules::Authorised(approval) =
+            AgentRules::authorise(original, candidate, published)
+        else {
+            unreachable!()
+        };
+
+        for (stale, include_ordinary, io_error) in [
+            (false, true, false),
+            (true, true, false),
+            (true, false, false),
+            (false, true, true),
+        ] {
+            let local = tempdir().unwrap();
+            let upstream = tempdir().unwrap();
+            let target = Path::new("fixture-rules.txt");
+            let other_target = Path::new("fixture-ignore.txt");
+            let local_agent = local.path().join(agent);
+            let target_bytes: &[u8] = if stale { changed } else { original };
+            if io_error {
+                fs::create_dir_all(&local_agent).unwrap();
+            } else {
+                fs::create_dir_all(local_agent.parent().unwrap()).unwrap();
+                fs::write(&local_agent, candidate).unwrap();
+            }
+            fs::write(upstream.path().join(target), target_bytes).unwrap();
+            let mut state = ProjectState::default();
+            state.record_file(agent, SyncEngine::fingerprint(original), None);
+            state.record_file(other, "fixture-old-ordinary".into(), None);
+            state.save_to_dir(local.path()).unwrap();
+            let ledger = local.path().join(".ude/state.json");
+            let mut before = fs::read(&ledger).unwrap();
+            before.extend_from_slice(b"\n  \n");
+            fs::write(&ledger, &before).unwrap();
+
+            let mut transaction = staging::StagedTransaction::new(upstream.path());
+            let mut validated_blobs = ValidatedBlobs::default();
+            let mut updated_records = Vec::new();
+            if include_ordinary {
+                transaction
+                    .stage_write(other_target, ordinary, staging::REGULAR_MODE)
+                    .unwrap();
+                validated_blobs.record(upstream.path().join(other_target), ordinary, None);
+                updated_records.push((
+                    other.to_path_buf(),
+                    SyncEngine::fingerprint(ordinary),
+                    None,
+                ));
+            }
+            transaction
+                .stage_guarded_write(
+                    target,
+                    published,
+                    staging::REGULAR_MODE,
+                    AgentWriteGuard {
+                        local_root: local.path().to_path_buf(),
+                        approval: approval.clone(),
+                    },
+                )
+                .unwrap();
+            let target_path = upstream.path().join(target);
+            validated_blobs.record(
+                target_path.clone(),
+                published,
+                Some(approval.original_git_fingerprint.clone()),
+            );
+            updated_records.push((
+                agent.to_path_buf(),
+                SyncEngine::fingerprint(candidate),
+                None,
+            ));
+            let staged = StagedPush {
+                transaction,
+                updated_records,
+                deleted: Vec::new(),
+                deleted_templates: Vec::new(),
+                validated_blobs,
+            };
+
+            let outcome = staged.apply(local.path(), upstream.path(), true);
+            if io_error {
+                let Err(PushApplyError::Io(reason)) = outcome else {
+                    panic!("a read failure must stay a partial-commit error");
+                };
+                assert!(
+                    reason.contains("1 of 2 files were already replaced"),
+                    "{reason}"
+                );
+                assert_eq!(
+                    fs::read(upstream.path().join(other_target)).unwrap(),
+                    ordinary
+                );
+                assert_eq!(fs::read(ledger).unwrap(), before);
+                assert_eq!(fs::read(&target_path).unwrap(), target_bytes);
+                continue;
+            }
+            let Ok(applied) = outcome else {
+                panic!("staged fixture should apply or skip")
+            };
+            let writes = usize::from(include_ordinary) + usize::from(!stale);
+            assert_eq!(applied.staged_files.len(), writes);
+            assert_eq!(applied.updated_records.len(), writes);
+            assert_eq!(applied.validated_blobs.digests.len(), writes);
+            assert_eq!(applied.skipped_agent, stale);
+            assert_eq!(applied.staged_files.contains(&target_path), !stale);
+            assert_eq!(
+                applied.validated_blobs.digests.contains_key(&target_path),
+                !stale
+            );
+            assert_eq!(
+                applied
+                    .validated_blobs
+                    .digests
+                    .get(&target_path)
+                    .is_some_and(|entry| entry.original.is_some()),
+                !stale
+            );
+            let expected: &[u8] = if stale { target_bytes } else { published };
+            assert_eq!(fs::read(&target_path).unwrap(), expected);
+            let after = ProjectState::load_from_dir(local.path()).unwrap();
+            if stale {
+                assert_eq!(
+                    after.get_ancestor_hash(agent),
+                    state.get_ancestor_hash(agent)
+                );
+            } else {
+                assert_eq!(
+                    after.get_ancestor_hash(agent),
+                    Some(SyncEngine::fingerprint(candidate).as_str())
+                );
+            }
+            if include_ordinary {
+                assert_eq!(
+                    after.get_ancestor_hash(other),
+                    Some(SyncEngine::fingerprint(ordinary).as_str())
+                );
+            } else {
+                assert_eq!(fs::read(ledger).unwrap(), before);
+            }
+        }
+    }
+
+    #[test]
     fn test_push_updates_all_skipped_keeps_existing_ledger() {
         let engine = SyncEngine::new();
         let local = tempdir().unwrap();
@@ -4537,18 +4905,20 @@ mod tests {
         };
         let staged = std::slice::from_ref(&file);
         let mut record = ValidatedBlobs::from_files(staged);
-        record.guarded_originals.insert(
+        record.record(
             file.clone(),
-            SyncEngine::fingerprint(b"Fixture original.\r\n"),
+            base,
+            Some(SyncEngine::fingerprint(b"Fixture original.\r\n")),
         );
         assert!(
             engine
                 .require_fetched_head_holds(&target, staged, &record)
                 .is_ok()
         );
-        record.guarded_originals.insert(
+        record.record(
             file.clone(),
-            SyncEngine::fingerprint(b"Different fixture original.\n"),
+            base,
+            Some(SyncEngine::fingerprint(b"Different fixture original.\n")),
         );
         assert!(
             engine
@@ -10023,12 +10393,18 @@ mod tests {
             String::from_utf8_lossy(&published)
         );
         assert_eq!(
-            validated_blobs.digests.get(&staged_files[0]),
+            validated_blobs
+                .digests
+                .get(&staged_files[0])
+                .map(|entry| &entry.candidate),
             Some(&SyncEngine::fingerprint(&published))
         );
         // The record is the published text, not the local text.
         assert_ne!(
-            validated_blobs.digests.get(&staged_files[0]),
+            validated_blobs
+                .digests
+                .get(&staged_files[0])
+                .map(|entry| &entry.candidate),
             Some(&SyncEngine::fingerprint(local.as_bytes()))
         );
     }
@@ -14859,7 +15235,7 @@ git replace -f "$C" "$TG"
     fn templates_record(repo: &Path, entries: &[(&str, &[u8])]) -> ValidatedBlobs {
         let mut validated = ValidatedBlobs::default();
         for (name, bytes) in entries {
-            validated.record(repo.join("templates").join(name), bytes);
+            validated.record(repo.join("templates").join(name), bytes, None);
         }
         validated
     }

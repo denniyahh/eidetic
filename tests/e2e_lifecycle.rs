@@ -1926,6 +1926,60 @@ fn test_doctor_hook_reports_both_disk_and_index() {
 
 #[cfg(unix)]
 #[test]
+fn test_doctor_hook_index_ignores_tracked_descendants() {
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let (home, project) = doctor_hook_fixture(temp.path(), &git);
+    let hook = "scripts/hooks/pre-commit";
+    let report_name = "Hook: pre-commit";
+    let (installed, installed_report) = doctor_hook_report(&home, &project);
+    assert_eq!(installed.status.code(), Some(0), "{}", outputs(&installed));
+    assert_eq!(
+        repo_report_status(&installed_report, report_name)["status"],
+        "Pass"
+    );
+
+    git.run(&project, &["update-index", "--force-remove", "--", hook]);
+    let hook_path = project.join(hook);
+    fs::remove_file(&hook_path).unwrap();
+    fs::create_dir(&hook_path).unwrap();
+    let descendant = "scripts/hooks/pre-commit/fixture.txt";
+    fs::write(project.join(descendant), b"Inert tracked descendant.\n").unwrap();
+    git.run(&project, &["add", "--", descendant]);
+    let listed = run_checked(
+        git.cmd(&project),
+        &["ls-files", "--stage", "-z", "--", hook],
+    );
+    assert!(
+        listed
+            .stdout
+            .ends_with(format!("\t{descendant}\0").as_bytes())
+    );
+    assert_eq!(listed.stdout.iter().filter(|&&byte| byte == 0).count(), 1);
+
+    let (out, report) = doctor_hook_report(&home, &project);
+    let hook = repo_report_status(&report, report_name);
+    assert_eq!(
+        hook["status"], "Warning",
+        "tracked descendant must leave a disk warning: {hook}"
+    );
+    let message = hook["message"].as_str().unwrap();
+    assert!(message.contains("is not a regular file"), "{message}");
+    assert!(!message.contains("malformed index"), "{message}");
+    assert_eq!(out.status.code(), Some(1), "{}", outputs(&out));
+    assert_eq!(
+        report["repo"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["name"] == report_name)
+            .count(),
+        1
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn test_doctor_hook_requires_stage_zero() {
     use std::io::Write as _;
 

@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 03
-current_phase_name: Doctor & CLI Hardening
-status: verifying
-stopped_at: Phase 03 repairs executed; verification remains open
-last_updated: "2026-12-11T12:04:43.381Z"
+current_phase: 4
+current_phase_name: Templates, Archetypes & Manifest Decoupling
+status: planning
+stopped_at: "Phase 03 complete before reboot. Phase 04 is ready to plan. External-writer enhancement tracked in issue #12."
+last_updated: "2026-12-11T13:05:04.027Z"
 last_activity: 2026-12-11
-last_activity_desc: Phase 03 gap repairs and regression gate passed
-state_head: fc68a3a21fcc10c9be4d9af4af8dac66d036bbd7
+last_activity_desc: Phase 03 complete, transitioned to Phase 4
+state_head: 749f2b990173e6bf48135d87ce7ba895a7ec504e
 progress:
   total_phases: 4
-  completed_phases: 2
+  completed_phases: 3
   total_plans: 54
   completed_plans: 54
-  percent: 50
+  percent: 75
 milestone: null
 ---
 
@@ -21,24 +21,24 @@ milestone: null
 
 ## Project Reference
 
-See: `.planning/PROJECT.md` (updated 2026-10-22)
+See: `.planning/PROJECT.md` (updated 2026-12-11)
 
 **Core value:** Reliable, hermetic, bidirectional developer environment and agent baseline synchronization with cryptographic ancestor state tracking and zero credential leakage.
-**Current focus:** Phase 02 — Sanitizer, Boundaries & Security Hardening
+**Current focus:** Phase 4 — Templates, Archetypes & Manifest Decoupling
 
 ## Current Position
 
-Phase: 03 (Doctor & CLI Hardening) — READY TO EXECUTE
-Plan: 15 of 15
-Status: Verifying
-Last activity: 2026-12-11 — Phase 03 gap repairs and regression gate passed
+Phase: 4 — Templates, Archetypes & Manifest Decoupling
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-11 — Phase 03 complete, transitioned to Phase 4
 
-Progress: [█████░░░░░] 50%
+Progress: [████████░░] 75%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 39
+- Total plans completed: 54
 - Average duration: 0 min
 - Total execution time: 0.0 hours
 
@@ -52,6 +52,7 @@ Progress: [█████░░░░░] 50%
 | Phase 4: Templates, Archetypes & Manifest Decoupling | 0/3 | - | - |
 | 1 | 11 | - | - |
 | 02 | 28 | - | - |
+| 03 | 15 | - | - |
 
 **Recent Trend:**
 - Trend: Stable
@@ -282,6 +283,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-11T12:04:27.449Z
-Stopped at: Phase 03 repairs executed; verification remains open
-Resume file: .planning/phases/03-doctor-cli-hardening/03-VERIFICATION.md
+Last session: 2026-12-11T13:05:03.458Z
+Stopped at: Phase 03 complete before reboot. Phase 04 is ready to plan. External-writer enhancement tracked in issue #12.
+Resume file: None

@@ -1,7 +1,7 @@
 ---
 phase: 03-doctor-cli-hardening
 verified: 2026-12-11T12:05:45Z
-status: human_needed
+status: passed
 score: 46/47 must-haves verified
 behavior_unverified: 1
 overrides_applied: 0
@@ -130,7 +130,7 @@ human_verification:
 
 # Phase 3 Doctor & CLI Hardening Verification Report
 
-- **Status** `human_needed`
+- **Status** Accepted scope. The technical evidence still covers 46 of 47 checks.
 - **Verified revision** `fc68a3a21fcc10c9be4d9af4af8dac66d036bbd7`
 - **Verified at** 2026-12-11T12:05:45Z
 - **Verification mode** Re-verification after Plans 03-11 through 03-15
@@ -283,7 +283,7 @@ The current ASVS 1 audit records zero blocking threats at the configured high-se
 
 No unevidenced new-scope blocker was found in this re-verification. Native Windows and macOS runtime behavior and hardware-backed signing remain outside the executed Linux controls. Windows test compilation completed successfully.
 
-## Human Verification Required
+## Operator Acceptance
 
 ### 1. Pending-request CLI behavior with a noncooperating external writer
 
@@ -293,6 +293,6 @@ No unevidenced new-scope blocker was found in this re-verification. Native Windo
 
 **Why human** The tests exercise independent snapshots, final applicability, ledger outcomes and cooperating writers. The final observation and filesystem rename are separate, and the end-to-end timing cases for external noncooperating writers were not exercised.
 
-The operator decision is whether to keep the checkpoint open for additional approved inert evidence or accept the documented cooperating-writer boundary and record that narrower scope. External writers can change a file after the final applicability observation. The report records no override, UAT approval or risk acceptance. [03-14 evidence scope](03-14-SUMMARY.md#evidence-scope) · [03-15 evidence scope](03-15-SUMMARY.md#evidence-scope) · [Validation](03-VALIDATION.md)
+The operator accepted the documented coordination scope at 2026-12-11T13:04:13Z. The accepted guarantee covers cooperating UDE pushes sharing a canonical template root. Concurrent writes outside that lock remain unverified and are tracked in [future enhancement #12](https://github.com/denniyahhco/universal-dev-env/issues/12). The UAT result records this scope decision. [Acceptance record](03-UAT.md)
 
 _Verifier gsd-verifier_

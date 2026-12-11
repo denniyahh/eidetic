@@ -8,7 +8,7 @@ Systematic execution of the 4-track remediation plan derived from external adver
 
 - [x] **Phase 1: Sync Engine & State Hermeticity** - Deletion tombstones, 2-phase shadow materialization, CRLF normalization, Myers diff conflicts, and bounded subprocess timeouts. (completed 2026-10-22)
 - [x] **Phase 2: Sanitizer, Boundaries & Security Hardening** - Shannon entropy analysis, expanded Gitleaks-equivalent regex screening, boundary-safe path parameterization, and reversible token verification. (completed 2026-11-04)
-- [ ] **Phase 3: Doctor & CLI Hardening** - Strict OpenSSH public key parsing, dual disk/git-index hook mode audits, canonical relative include resolution against `.git/`, and strict POSIX exit codes.
+- [x] **Phase 3: Doctor & CLI Hardening** - Strict OpenSSH public key parsing, dual disk/git-index hook mode audits, canonical relative include resolution against `.git/`, and strict POSIX exit codes. (completed 2026-12-11)
 - [ ] **Phase 4: Templates, Archetypes & Manifest Decoupling** - Parameterized `.ude.toml` manifest variables, safe re-initialization with backup semantics, strict Minijinja undefined checks, and config precedence.
 
 ## Phase Details
@@ -164,7 +164,7 @@ Plans:
   4. All CLI invocations return POSIX exit code `0` on clean success, `1` on non-critical warning/drift, and `2` on critical security/system failures.
   5. TypeSafe drift verdicts with confidence < 0.85 or a top-two margin < 0.20 fail closed (never authorize publication); both local and upstream texts are secret-scanned and local-only/overridden files are never transmitted to the API.
 
-**Plans**: 15/15 plans executed
+**Plans**: 15/15 plans complete
 
 Plans:
 - [x] 03-15-PLAN.md
@@ -230,7 +230,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 |-------|----------------|--------|-----------|
 | 1. Sync Engine & State Hermeticity | 11/11 | Complete    | 2026-10-22 |
 | 2. Sanitizer, Boundaries & Security Hardening | 28/28 | Complete    | 2026-11-04 |
-| 3. Doctor & CLI Hardening | 15/15 | In Progress | - |
+| 3. Doctor & CLI Hardening | 15/15 | Complete    | 2026-12-11 |
 | 4. Templates, Archetypes & Manifest Decoupling | 0/3 | Not started | - |
 
 ## Backlog

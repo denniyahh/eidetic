@@ -22,14 +22,14 @@ Requirements for initial release, mapping directly to remediation tracks from [`
 - [x] **SEC-02**: Outbound content screening expands regex token patterns to cover full Gitleaks secret categories before git staging.
 - [x] **SEC-03**: Path parameterization enforces strict word and punctuation boundaries (`\b` and path delimiters) to prevent partial substring corruption.
 - [x] **SEC-04**: Sanitizer verifies token substitution reversibility between templated placeholders and local machine environments.
-- [ ] **SEC-05**: TypeSafe semantic drift evaluation fails closed below 0.85 confidence or 0.20 top-two margin, and never transmits unscanned or local-only content.
+- [x] **SEC-05**: TypeSafe semantic drift evaluation fails closed below 0.85 confidence or 0.20 top-two margin, and never transmits unscanned or local-only content.
 
 ### Doctor & CLI Hardening (Track 3)
 
-- [ ] **CLI-01**: Host doctor implements strict OpenSSH public key parser validating `ssh-ed25519` key structures; the comment after the key is free text and is accepted as is, as OpenSSH does.
-- [ ] **CLI-02**: Doctor audits both filesystem executable permissions and Git index mode flags (`100755` vs `100644`) for all repository hooks.
-- [ ] **CLI-03**: Repo doctor canonicalizes relative include paths relative to the Git repository root (`.git/`) to prevent false warnings in subdirectories.
-- [ ] **CLI-04**: All CLI subcommands enforce the strict POSIX exit code contract (`0` = clean, `1` = warning/drift, `2` = critical failure).
+- [x] **CLI-01**: Host doctor implements strict OpenSSH public key parser validating `ssh-ed25519` key structures; the comment after the key is free text and is accepted as is, as OpenSSH does.
+- [x] **CLI-02**: Doctor audits both filesystem executable permissions and Git index mode flags (`100755` vs `100644`) for all repository hooks.
+- [x] **CLI-03**: Repo doctor canonicalizes relative include paths relative to the Git repository root (`.git/`) to prevent false warnings in subdirectories.
+- [x] **CLI-04**: All CLI subcommands enforce the strict POSIX exit code contract (`0` = clean, `1` = warning/drift, `2` = critical failure).
 
 ### Templates, Archetypes & Manifest (Track 4)
 
@@ -78,11 +78,11 @@ Which phases cover which requirements. Updated during roadmap creation.
 | SEC-02 | Phase 2 | Complete |
 | SEC-03 | Phase 2 | Complete |
 | SEC-04 | Phase 2 | Complete |
-| CLI-01 | Phase 3 | Gaps Found |
-| CLI-02 | Phase 3 | Gaps Found |
-| CLI-03 | Phase 3 | Gaps Found |
-| CLI-04 | Phase 3 | Gaps Found |
-| SEC-05 | Phase 3 | Gaps Found |
+| CLI-01 | Phase 3 | Complete |
+| CLI-02 | Phase 3 | Complete |
+| CLI-03 | Phase 3 | Complete |
+| CLI-04 | Phase 3 | Complete |
+| SEC-05 | Phase 3 | Complete |
 | TMPL-01 | Phase 4 | Pending |
 | TMPL-02 | Phase 4 | Pending |
 | TMPL-03 | Phase 4 | Pending |

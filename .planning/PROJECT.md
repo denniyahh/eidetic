@@ -21,10 +21,11 @@ Reliable, hermetic, bidirectional developer environment and agent baseline synch
 - ✓ **Track 1: Sync Engine & State Hermeticity** — Deletion tombstones, two-phase staged materialization, push continuity checks, CRLF normalization, diff3 `.conflict` sidecars with `ude sync resolve`, and bounded subprocess timeouts. — Phase 1 (re-verified 18/18 on Linux 2026-10-22 after two code reviews and an adversarial review; Windows runtime checks deferred to Phase 999.1)
 - ✓ **Jinja Archetype Scaffolding** — Project initialization across Rust, Node, and Polyglot archetypes using Minijinja with embedded hooks and agent guidelines. (`src/template/mod.rs`, `src/manifest/mod.rs`)
 
+- ✓ **Track 3: Doctor & CLI Hardening** — Strict OpenSSH signer validation, Git-aware hook and include audits, standard exit codes, and snapshot-bound TypeSafe approval. Phase 3 complete under the accepted cooperating-writer scope.
+
 ### Active
 
 - [ ] **Track 2: Sanitizer, Boundaries & Security** — Implement Shannon entropy and Base64 credential screening, and strict word and punctuation boundary matching for path parameterization. (TypeSafe System One confidence guardrails moved to Phase 3 as SEC-05, 2026-10-23.)
-- [ ] **Track 3: Doctor & CLI Hardening** — Implement strict OpenSSH public key parsing, dual disk/git-index executable bit auditing for hooks, relative include path resolution against repository roots, and strict exit code contracts (1 for warnings, 2 for critical errors).
 - [ ] **Track 4: Templates, Archetypes & Manifest** — Decouple personal repository URLs into parameterized manifest variables, implement safe re-initialization with backup semantics, enforce strict Minijinja undefined variable checking, and wire `.ude.toml` policy loading.
 
 ### Out of Scope
@@ -59,6 +60,7 @@ Reliable, hermetic, bidirectional developer environment and agent baseline synch
 | Push never deletes a shared template that contains logic (D-14 amended) | A local deletion of a rendered file such as mise.toml would remove the template every project renders from | ✓ Good (Phase 1, operator) |
 | With a remote, pull deletes a file only when the remote's history shows its template was deleted (D-12 amended); a template the remote never had is "Missing upstream" and kept | A missing template alone cannot tell a deletion from a remote that never carried it; deleting on that guess loses data | ✓ Good (Phase 1, operator) |
 | Supply-chain advisories block pushes (pre-push and CI); Dependabot alerts only until git flow | A known-vulnerable dependency should not ship; security-fix PRs would bypass a future `develop` branch | — Pending |
+| Local pushes sharing a canonical template root use the same advisory lock | Coordinate cooperating UDE processes through classification, publication and state handling | Accepted in Phase 3. External-writer coordination is tracked in [#12](https://github.com/denniyahhco/universal-dev-env/issues/12). |
 
 ## Evolution
 
@@ -78,4 +80,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-10-22 after Phase 1 re-verification*
+*Last updated 2026-12-11 after Phase 3 completion*

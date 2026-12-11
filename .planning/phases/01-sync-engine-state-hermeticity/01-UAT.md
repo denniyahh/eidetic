@@ -1,14 +1,19 @@
 ---
-status: complete
+status: testing
 phase: 01-sync-engine-state-hermeticity
 source: [01-VERIFICATION.md]
 started: 2026-10-20T01:19:56Z
-updated: 2026-10-20T15:35:32.947Z
+updated: 2026-12-11T20:18:49Z
 ---
 
 ## Current Test
 
-[testing complete]
+number: 4
+name: Whole-command remote cache contention
+expected: |
+  The second sync command waits to access the shared cache until the first releases its lock.
+  The approved prefetch head read may occur before lock acquisition.
+awaiting: user response
 
 ## Tests
 
@@ -31,12 +36,24 @@ result: skipped
 reason: "Deferred follow-up: waive windows for now but make sure to backlog it"
 resolution: waived for now by the operator on 2026-10-20 ("waive windows for now but make sure to backlog it"); backlogged as Phase 999.1 in ROADMAP.md
 
+### 4. Run two UDE CLI commands against the same disposable local remote and branch. Hold the first after it acquires the cache lock.
+expected: The second command waits to access the shared cache until the first releases its lock. The approved prefetch head read may occur before lock acquisition.
+result: pending
+
+### 5. In a disposable project, stop pull between staged preparation and its first persist, terminate the process, and compare targets and state.json with the before snapshot.
+expected: Managed targets and the existing ledger retain their bytes. Staging files may remain after process termination.
+result: pending
+
+### 6. Induce a ledger persist failure after successful sidecar removal in a disposable project with an open conflict, then run pull after restoring access.
+expected: Resolve exits 2, the prior conflict record stays open, and the next pull recreates the sidecar.
+result: pending
+
 ## Summary
 
-total: 3
+total: 6
 passed: 0
 issues: 0
-pending: 0
+pending: 3
 skipped: 3
 blocked: 0
 

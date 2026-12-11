@@ -1,11 +1,11 @@
 ---
 phase: 01-sync-engine-state-hermeticity
-verified: 2026-12-10T19:23:37Z
-status: passed
-score: 18/18 must-haves verified
-covered_files: [".config/nextest.toml", ".planning/phases/01-sync-engine-state-hermeticity/01-01-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-01-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-02-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-02-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-03-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-03-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-04-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-04-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-05-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-05-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-06-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-06-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-07-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-07-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-08-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-08-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-09-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-09-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-10-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-10-SUMMARY.md", ".planning/phases/01-sync-engine-state-hermeticity/01-11-PLAN.md", ".planning/phases/01-sync-engine-state-hermeticity/01-11-SUMMARY.md", "Cargo.lock", "Cargo.toml", "deny.toml", "scripts/hooks/pre-push", "src/audit/mod.rs", "src/cli/mod.rs", "src/main.rs", "src/process.rs", "src/sanitizer/mod.rs", "src/semantic/mod.rs", "src/sync/merge.rs", "src/sync/mod.rs", "src/sync/staging.rs", "src/sync/state.rs", "src/template/mod.rs", "templates/projects/generic/gitignore.repo", "tests/e2e_lifecycle.rs"]
-covered_digest: "v4:sha256:1b29a578dba596022ef6a597fe0c0595052d17efd16ec550f098e6a2851df197"
-behavior_unverified: 0
+verified: 2026-12-11T20:18:49Z
+status: human_needed
+score: 25/28 must-haves verified
+covered_files: [".config/nextest.toml",".planning/phases/01-sync-engine-state-hermeticity/01-01-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-01-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-02-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-02-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-03-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-03-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-04-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-04-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-05-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-05-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-06-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-06-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-07-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-07-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-08-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-08-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-09-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-09-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-10-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-10-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-11-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-11-SUMMARY.md","Cargo.lock","Cargo.toml","deny.toml","scripts/hooks/pre-push","src/audit/mod.rs","src/cli/mod.rs","src/main.rs","src/process.rs","src/sanitizer/mod.rs","src/semantic/mod.rs","src/sync/merge.rs","src/sync/mod.rs","src/sync/staging.rs","src/sync/state.rs","src/template/mod.rs","templates/projects/generic/gitignore.repo","tests/e2e_lifecycle.rs"]
+covered_digest: "v4:sha256:5404fa200101e75ffad52552af4e7fcb57795e85d7737dc992308d1e2c985deb"
+behavior_unverified: 3
 overrides_applied: 1
 overrides:
   - must_have: "01-01 backstop: deadline boundary is inclusive (elapsed >= timeout kills the group; a child that exits before the poll observes the deadline returns its real status; POLL_INTERVAL = 10 ms)"
@@ -15,8 +15,8 @@ overrides:
 re_verification:
   previous_status: passed
   previous_score: 18/18
-  previous_head: 6797e2c
-  current_head: 07be2c22564400554508e957c6125ce1d1e8ad89
+  previous_head: 07be2c22564400554508e957c6125ce1d1e8ad89
+  current_head: c44fde4a76fd65dec35e9d1c5628636d6e9c89df
   gaps_closed: []
   gaps_remaining: []
   regressions: []
@@ -25,167 +25,138 @@ re_verification:
 deferred:
   - truth: "Windows runtime behaviour of the bounded runner (JobObject kill), the remote cache lock (release on process death) and staged state.json replace"
     addressed_in: "Phase 999.1 (backlog)"
-    evidence: "ROADMAP.md:207 and 01-UAT.md record the operator waiver of 2026-10-20. Windows-target clippy last ran at 1e058a9 (compile check only). This run was on Linux."
+    evidence: "ROADMAP.md Phase 999.1 and 01-UAT.md record the operator waiver of 2026-10-20. UAT records a compile-only Windows cross-check at b75c186. Current evidence is Linux."
   - truth: "A file that ude init kept must not be publishable by a plain push (an uncommitted own .gitignore with no gitignore template reads Locally Modified and push publishes it)"
     addressed_in: "Phase 4"
-    evidence: "Phase 4 goal (ROADMAP.md:177): '... safe re-initialization protections.' Operator accepted for phase 01 on 2026-10-19"
+    evidence: "Phase 4 goal (ROADMAP.md): '... safe re-initialization protections.' Operator accepted for phase 01 on 2026-10-19"
   - truth: "Re-init side effects (01-REVIEW-REINIT WR-02, WR-03, IN-01): explicit --type change not applied to mise.toml; update-index stages an uncommitted hook edit; lost exec bit not restored"
     addressed_in: "Phase 4"
     evidence: "deferred-items.md ('candidate for Phase 4, safe re-initialization'); Phase 4 SC2 covers re-init on an existing workspace"
   - truth: "Init judges 'no shared template' against the local templates, not the remote that sync uses (01-REVIEW IN-04, unverified)"
     addressed_in: "Phase 4"
-    evidence: "01-REVIEW-DISPOSITION.md IN-04 deferred; Phase 4 SC4 (ROADMAP.md:184) '.ude.toml is parsed and establishes deterministic precedence'"
+    evidence: "01-REVIEW-DISPOSITION.md IN-04 deferred; Phase 4 SC4 (ROADMAP.md) '.ude.toml is parsed and establishes deterministic precedence'"
+behavior_unverified_items:
+  - truth: "01-06 backstop: remote sync commands serialize access to the same cache from lock acquisition through command completion."
+    test: "Run two UDE CLI commands against the same disposable local remote and branch. Hold the first after it acquires the cache lock."
+    expected: "The second does not access the cache until the first releases the lock. The approved prefetch head read may occur before acquisition."
+    why_human: "The active tests exercise guard contention, holder death and descriptor inheritance. They do not observe two UDE CLI processes through the command lifecycle."
+  - truth: "01-06: killing pull before its first replacement leaves managed targets and the ledger byte-identical."
+    test: "In a disposable project, stop pull between staged preparation and its first persist, terminate the process, and compare targets and state.json with the before snapshot."
+    expected: "Managed targets and the existing ledger retain their bytes. Staging files may remain after process termination."
+    why_human: "The active staging-failure test returns a handled error and exercises cleanup. It does not terminate a process at this boundary."
+  - truth: "01-10: if resolve removes a sidecar but cannot persist state, the open conflict remains and pull regenerates the sidecar."
+    test: "Induce a ledger persist failure after successful sidecar removal in a disposable project with an open conflict, then run pull after restoring access."
+    expected: "Resolve exits 2, the prior conflict record stays open, and the next pull recreates the sidecar."
+    why_human: "The active failure test fails sidecar removal before commit. The later persist failure and subsequent recovery were not jointly exercised."
+human_verification:
+  - test: "Run two UDE CLI commands against the same disposable local remote and branch. Hold the first after it acquires the cache lock."
+    expected: "The second does not access the cache until the first releases the lock. The approved prefetch head read may occur before acquisition."
+    why_human: "The active tests exercise guard contention, holder death and descriptor inheritance. They do not observe two UDE CLI processes through the command lifecycle."
+  - test: "In a disposable project, stop pull between staged preparation and its first persist, terminate the process, and compare targets and state.json with the before snapshot."
+    expected: "Managed targets and the existing ledger retain their bytes. Staging files may remain after process termination."
+    why_human: "The active staging-failure test returns a handled error and exercises cleanup. It does not terminate a process at this boundary."
+  - test: "Induce a ledger persist failure after successful sidecar removal in a disposable project with an open conflict, then run pull after restoring access."
+    expected: "Resolve exits 2, the prior conflict record stays open, and the next pull recreates the sidecar."
+    why_human: "The active failure test fails sidecar removal before commit. The later persist failure and subsequent recovery were not jointly exercised."
 ---
 
 # Phase 1: Sync Engine & State Hermeticity Verification Report
 
-**Phase Goal:** Ensure bidirectional synchronization is hermetic, crash-resilient, and atomic without phantom drift or zombie file resurrections.
-**Verified:** 2026-12-10T19:23:37Z at `07be2c22564400554508e957c6125ce1d1e8ad89` on branch `gsd/phase-02-sanitizer-boundaries-security-hardening` (Linux).
-**Status:** passed. Windows runtime stays deferred to backlog Phase 999.1 under the operator's waiver.
-**Re-verification:** The previous report passed 18/18 at `6797e2c`. The covered implementation delta is 101 added lines in the `#[cfg(test)]` module in `src/sync/mod.rs` from `5538a14`. The production sync implementation, CLI, e2e tests and lockfile match the previous verified revision. The Linux host run supplied current behavioral evidence for all six roadmap criteria.
+**Phase goal** — Ensure bidirectional synchronization is hermetic, crash-resilient, and atomic without phantom drift or zombie file resurrections.
 
-## Evidence limits
+**Verdict** — `human_needed`. All six roadmap criteria are supported on Linux within the Phase 01 acceptances. Three plan-specific runtime assertions need evidence or an explicit operator disposition. No Phase 01 implementation blocker was established.
 
-1. The revert controls A–E and probes P1, P1b, P7r and P8 are historical evidence from `1e058a9` and `8853a50`. The current suite reran their associated tests. The effect of repeating those production reverts at this revision remains unverified.
-2. **The push scan-failure test still runs in local mode** (carried forward). `test_scan_failure_is_not_reported_as_a_state_file_error` loops over `status`, `pull`, `push` without `--remote`. By reading: src/sync/mod.rs:979 propagates a history-lookup error with `?` from `scan_project`, and src/main.rs:1342 has push's `ScanFailed` arm.
-3. **One symlinked managed file still stops every sync command** (01-REVIEW WR-01, carried forward, operator deferred). Fails closed with exit 2.
+**Source** — `c44fde4a76fd65dec35e9d1c5628636d6e9c89df` on `gsd/phase-03-doctor-cli-hardening`, checked 2026-12-11. Later phases changed CLI dispatch, staging, sync and lifecycle tests. This verification checks their current behavior against Phase 01's contract.
 
-4. The staging guarantee covers failures before commit. The accepted D-01 design can leave earlier replacements in place after a later rename fails. The error reports the applied count and the file transaction returns before updating the ancestor ledger. See `01-SECURITY.md` AR-01-02 and `src/sync/staging.rs:188`.
-5. `cargo deny` failed the dependency gate on `serde_json` 1.0.151. This result is independent of the sync behavior score. The three advisory IDs are recorded below.
+## Goal achievement
 
-## Goal Achievement
+The six roadmap criteria come first. The remaining rows group overlapping clauses from 11 plans and retain earlier re-init and deletion acceptance checks. Named tests below are active in the successful source-matched host run unless marked historical.
 
-### Observable Truths
+| # | Observable truth | Status | Evidence |
+|---|---|---|---|
+| 1 | SC1. Upstream deletion becomes a tombstone and a subsequent push does not resurrect the file. | Verified | Pull stages deletions and records tombstones. `test_pull_upstream_deletion`, `test_tombstone_prevents_republish`, `test_fresh_clone_does_not_resurrect_template_deleted_upstream`. |
+| 2 | SC2. Multi-file sync stages before replacement; a staging failure preserves the tree and ledger. | Verified within D-01/D-05 | Pull prepares outputs and ledger before replacing any target; push shares the transaction. `test_pull_staging_failure_no_partial_writes`, `test_push_staging_failure_no_partial_writes`, `test_state_save_atomic`. |
+| 3 | SC3. Git and gh subprocesses have bounded deadlines and terminate hung processes. | Verified on Linux | Local and network tiers use 30 s and 60 s. `test_timeout_kills_group`, `test_push_timeout_hanging_hook`, `test_env_scrub`. |
+| 4 | SC4. CRLF-normalized SHA-256 fingerprints avoid false drift. | Verified on Linux with LF and CRLF inputs | `test_fingerprint`, `test_fingerprint_crlf_lf_equivalence_prop`, `test_scan_crlf_only_difference_in_sync`, `test_sync_status_crlf_only_change_in_sync`. |
+| 5 | SC5. Divergence writes structured diff3 sidecars and preserves users' local bytes. | Verified | `test_pull_multiple_conflicts_sidecars` checks both local files, both sidecars, state records and a clean update. `test_sync_pull_conflict_exits_1_and_writes_sidecar` exercises the CLI. |
+| 6 | SC6. Push verifies branch continuity and refuses divergent candidates safely. | Verified | `test_direct_push_aborts_when_upstream_moved`, `test_push_continuity_violation_is_hard_failure`, `test_force_does_not_bypass_upstream_moved`, `test_sync_push_remote_failure_does_not_advance_ancestor_state`. |
+| 7 | 01-01. The deadline boundary is inclusive with a 10 ms poll. | Passed by existing override | `spawn_prepared` checks child exit before the timeout arm. The operator's 2026-10-21 override covers the exact scheduling edge. |
+| 8 | 01-06 backstop: remote sync commands serialize access to the same cache from lock acquisition through command completion. | Present, behavior unverified | Cache access is guarded in `ensure_remote_repo`; main retains `RemoteCache` through status, pull and push. The three `test_remote_lock_*` cases prove guard behavior. The separate prefetch remote read is operator-approved in Phase 02 plan 02-17. |
+| 9 | 01-06: killing pull before its first replacement leaves managed targets and the ledger byte-identical. | Present, behavior unverified | `src/sync/mod.rs:2020–2116` stages ahead of replacement. The existing staging-error control exercises an ordinary error return. |
+| 10 | 01-04. Unreadable, corrupt or unsupported state fails closed; missing state defaults. | Verified | `test_load_corrupt_state_errors`, `test_load_unreadable_state_errors`, `test_load_future_version_errors` (also checks zero), `test_project_state_load_nonexistent_returns_default`, `test_sync_corrupt_state_fails_loudly`. |
+| 11 | 01-04/06. State replacement uses staging, modes are preserved under path policy, and unsafe targets are refused. | Verified | `test_state_save_atomic`, `test_state_save_mode`, `test_state_save_refuses_symlinked_ude_dir`, `test_staged_write_modes`, `test_staging_abort_removes_created_dirs`, `test_commit_revalidates_symlink_before_rename`. |
+| 12 | 01-01. Independent readers handle both streams, silent children and bounded pipe cleanup. | Verified on Linux | `test_drains_large_output` checks both streams and silent success. `test_spawn_failure_names_label`, `test_background_process_without_pipes_survives`, `test_pipe_holder_outside_group_timeout_path`, `test_pipe_holder_outside_group_post_exit_path`. |
+| 13 | 01-02/03. Fixtures and runtime use scrubbed Git environments and surface command failures. | Verified | `test_git_fixture_scrubs_local_env`, `test_sync_ignores_inherited_git_dir`, and source inspection of the e2e Git builder. No `set_var` or `remove_var` in production or tests. |
+| 14 | 01-05. Ancestor writers normalize text, v1 migrates conservatively, and materialization retains existing EOL. | Verified | `test_ancestor_writers_record_fingerprint_and_lf_content`, the `test_migrate_v1_*` cases, `test_pull_preserves_eol_style`, `test_pull_merged_crlf_keeps_crlf`, `test_push_preserves_upstream_eol_style`. |
+| 15 | 01-07. Local, upstream, both-side and absent deletions follow the state table; eligible local deletions publish. | Verified | `test_sync_status_deletions`, `test_pull_keeps_local_deletion`, `test_both_deleted`, `test_push_to_remote_deletion`, `test_unmanaged_and_tombstone_clear`. |
+| 16 | Amended D-12. Remote history distinguishes deleted from missing upstream, including merge resolutions. | Verified for the named history cases | `test_pull_deletes_only_templates_the_remote_history_deleted`, `test_pull_confirms_a_deletion_made_while_resolving_a_merge`, `test_edited_file_with_template_the_remote_never_had_is_missing_upstream`. History lookup errors propagate in source; the current CLI suite did not inject this specific remote failure. |
+| 17 | 01-08. Diffy diff3 provides exact conflict labels, adjacent edit handling and text, deletion and binary sidecars. | Verified | Pinned diffy 0.5.2. `test_adjacent_edits_conflict`, `test_relabel_conflict_markers`, `test_render_conflict_sidecar_text`, `test_render_conflict_sidecar_deleted_upstream`, `test_render_conflict_sidecar_binary`. |
+| 18 | 01-09. Pull regenerates pending conflicts, clears converged state and sidecars, and checks modes and symlinks. | Verified | `test_pull_conflict_regenerates_sidecar`, `test_conflict_auto_clears_on_convergence`, `test_conflict_both_absent_converges`, `test_sidecar_mode_follows_local`, `test_pull_refuses_symlinked_conflict_sidecar`. The generic gitignore has `*.conflict`. |
+| 19 | 01-10. Resolve runs offline, uses the recorded upstream version, and refuses invalid targets or a sidecar removal error. | Verified | `test_sync_resolve_end_to_end`, `test_resolve_deletion_conflicts`, `test_resolve_sidecar_failure_keeps_conflict`, `test_resolve_rejects_invalid_targets`. |
+| 20 | 01-10: if resolve removes a sidecar but cannot persist state, the open conflict remains and pull regenerates the sidecar. | Present, behavior unverified | `resolve_conflict` stages state, removes the sidecar and then commits state. Removal failure and regeneration pass in separate fixtures. |
+| 21 | 01-10. Conflict and merged-but-unpulled content is skipped even if the sidecar is removed or force requested; eligible paths still publish. | Verified | `test_resolve`, `test_push_skips_conflicts_and_merged`, `test_sync_push_skips_unresolved_conflict_exit_1`. |
+| 22 | 01-11. Direct push never force-pushes and proposal mode publishes to a dedicated branch. | Verified for local remotes | The direct and PR refspecs are non-forced. `test_force_does_not_bypass_upstream_moved`, `test_cli_direct_push_reports_upstream_moved_during_fetch`, `test_pr_push_publishes_deletion`. Phase 02 plan 02-17 records the operator-approved fetch check. Live GitHub PR creation was outside the run. |
+| 23 | Re-init preserves prior records, tombstones and open conflicts. | Verified | `test_reinit_keeps_ancestor_of_unedited_gitignore`, `test_reinit_keeps_record_of_file_whose_template_is_missing`, `test_open_conflict_survives_reinit`, `test_tombstones_survive_reinit`. |
+| 24 | Kept files without a shared template stay local within the recorded exception. | Verified within the Phase 4 disposition | `test_init_keeps_committed_gitignore_when_template_is_absent`, `test_init_leaves_uncommitted_file_without_template_unmanaged`. The uncommitted own-gitignore exception remains deferred. |
+| 25 | Missing or foreign template roots cannot masquerade as upstream. | Verified | `test_sync_refuses_a_remote_that_is_not_a_template_repo`, `test_sync_ignores_a_project_templates_dir_that_is_not_ude`, three `test_first_ude_templates_*` cases. |
+| 26 | Init fails closed on required reads and records its project type and integration options. | Verified | `test_init_refuses_corrupt_prior_state`, `test_init_fails_when_state_cannot_be_saved`, `test_init_fails_when_parent_repo_index_is_unreadable`, `test_init_records_the_detected_type_for_generic`, `test_init_rejects_an_unknown_type`, `test_init_can_skip_mempalace_and_graphify`. |
+| 27 | Amended D-14. Push protects templates with logic and reports the shared path it evaluates. | Verified | `test_push_never_deletes_a_template_with_logic`, `test_push_names_the_shared_template_in_remote_mode`. |
+| 28 | Status, pull, push and resolve agree on a managed file that the remote never held. | Verified with the integrated resolve leg historical | `test_edited_file_with_template_the_remote_never_had_is_missing_upstream` covers status, pull and push. `test_resolve_rejects_invalid_targets` exercises no-open-conflict and ledger preservation separately. Integrated resolve was covered by P1 at `1e058a9`. |
 
-The Linux host suite passed 602 tests, with the Phase 2 corpus writer `test_dump_parity_corpus` skipped at `src/sanitizer/gitleaks.rs:1084`. Each named behavior test below was matched against an individual PASS in the host output. A separate nextest run with a nonexistent exact name returned exit 4 under `--no-tests=fail`.
+Score is **25/28** grouped truths, including one existing override and three behavior-unverified truths.
 
-| # | Truth | Status | Evidence |
-|---|-------|--------|----------|
-| 1 | SC1: an upstream template deletion propagates locally on pull via tombstones and does not come back on later pushes | ✓ VERIFIED | `test_pull_upstream_deletion`, `test_push_local_deletion`, `test_both_deleted`, `test_fresh_clone_does_not_resurrect_template_deleted_upstream`, `test_pull_deletes_only_templates_the_remote_history_deleted`, `test_pull_confirms_a_deletion_made_while_resolving_a_merge` pass |
-| 2 | SC2: all updates stage before replacement, so a staging failure leaves the workspace unchanged | ✓ VERIFIED | `test_pull_staging_failure_no_partial_writes`, `test_push_staging_failure_no_partial_writes` and `test_state_save_atomic` pass. Pull stages files and ledger before commit and persists the ledger last (`src/sync/mod.rs:1555`, `:1638–1660`). D-01 accepts the late rename failure noted above. |
-| 3 | SC3: git/gh calls have bounded timeouts and a hung child is killed | ✓ VERIFIED (Linux) | `test_timeout_kills_group`, `test_push_timeout_hanging_hook`, `test_drains_large_output`, `test_env_scrub` pass. src/process.rs:12 `LOCAL_TIMEOUT` 30 s, :15 `NETWORK_TIMEOUT` 60 s. No `.output()`/`.status()`/`.spawn()` outside process.rs in production code except src/semantic/mod.rs:152 (curl to the semantic API, not git/gh; unchanged). Windows deferred to 999.1 |
-| 4 | SC4: CRLF-normalized fingerprints give no false drift | ✓ VERIFIED | `test_sync_status_crlf_only_change_in_sync`, `test_fingerprint_crlf_lf_equivalence_prop`, `test_scan_crlf_only_difference_in_sync` and `test_pull_preserves_eol_style` pass. |
-| 5 | SC5: divergent edits produce `.conflict` files and keep local changes | ✓ VERIFIED | `test_sync_pull_conflict_exits_1_and_writes_sidecar`, `test_sync_resolve_end_to_end`, `test_pull_deletion_conflicts_write_sidecars`, `test_sidecar_mode_follows_local` pass |
-| 6 | SC6: push verifies branch continuity and rejects divergent candidates | ✓ VERIFIED | `test_direct_push_aborts_when_upstream_moved`, `test_push_continuity_violation_is_hard_failure`, `test_force_does_not_bypass_upstream_moved`, `test_push_skips_conflicts_and_merged`, `test_sync_push_skips_unresolved_conflict_exit_1` pass |
-| 7 | 01-06 backstop: in remote mode the cache lock serializes commands for the whole command | ✓ VERIFIED (Linux) | `test_remote_lock_concurrency_serialization_and_timeout`, `test_remote_lock_released_when_holder_killed`, `test_remote_lock_not_inherited_by_children` pass |
-| 8 | 01-01 backstop: the deadline boundary is inclusive, with a 10 ms poll | PASSED (override) | Current `src/process.rs:18` sets `POLL_INTERVAL = Duration::from_millis(10)`. The poll at `:199–208` returns the real status from `try_wait()` before the deadline kill arm. The operator's accepted override covers exact-boundary test evidence. |
-| 9 | Re-init keeps every prior record (files, tombstones, open conflicts) | ✓ VERIFIED | All 10 `test_reinit_*` e2e tests pass |
-| 10 | A committed file that init keeps with no template is never deleted by pull or published by push | ✓ VERIFIED | `test_init_keeps_committed_gitignore_when_template_is_absent`, `test_fresh_clone_does_not_resurrect_template_deleted_upstream` pass |
-| 11 | A user's own uncommitted file with no template is left Unmanaged, and status says "no shared template" | ✓ VERIFIED (except `.gitignore`, deferred to Phase 4) | `test_init_leaves_uncommitted_file_without_template_unmanaged` passes |
-| 12 | A missing or foreign template root is never treated as upstream | ✓ VERIFIED | `test_sync_refuses_a_remote_that_is_not_a_template_repo`, `test_sync_ignores_a_project_templates_dir_that_is_not_ude`, the three `test_first_ude_templates_*` unit tests pass |
-| 13 | Init fails closed on unreadable or unsaveable state and on a parent repo git recognises but cannot read | ✓ VERIFIED | `test_init_fails_when_parent_repo_index_is_unreadable` and the other `test_init_*` tests pass |
-| 14 | Init records the rendered project type; `--type` is validated; `--mempalace=false` and `--graphify=false` work | ✓ VERIFIED | `test_init_rejects_an_unknown_type` and the other `test_init_*` tests pass |
-| 15 | Hermetic tests and runtime: no `set_var`/`remove_var`; fixtures use scrubbed builders; inherited `GIT_DIR` ignored; git discovery fenced | ✓ VERIFIED | `rg 'set_var\|remove_var' src tests`: no match, exit 1 (control: `fn map_to_upstream` matches 1 in src/sync/mod.rs). `test_sync_ignores_inherited_git_dir` passes. Production pushes strip inherited git test env (`remove_git_test_env`, src/sync/mod.rs:2316, :2470) |
-| 16 | D-14 amended: push never deletes a `.jinja` template that has template logic, and the commands agree on which shared template to edit | ✓ VERIFIED | `test_push_never_deletes_a_template_with_logic` and `test_push_names_the_shared_template_in_remote_mode` pass. Both push messages call `shared_template_path` (`src/main.rs:1235` and `:1245`). See Evidence limits for historical revert controls. |
-| 17 | D-12 amended: with a remote, status and pull treat a template as deleted only when the cache checkout's history shows its deletion, including one made in a merge; one the remote never had reads Missing upstream and pull keeps the file and its record; failure to confirm fails closed | ✓ VERIFIED | `test_pull_deletes_only_templates_the_remote_history_deleted`, `test_pull_confirms_a_deletion_made_while_resolving_a_merge`, `test_edited_file_with_template_the_remote_never_had_is_missing_upstream` pass. src/sync/mod.rs:979 reclassifies to `MissingUpstream` and propagates lookup failure with `?` |
-| 18 | An edited file whose template the remote never had is handled consistently by status, pull, push and resolve | ✓ VERIFIED | `test_edited_file_with_template_the_remote_never_had_is_missing_upstream` covers status, pull and push. `test_resolve_rejects_invalid_targets` exercises the same no-open-conflict branch on a managed file and checks ledger bytes. Probe P1 exercised the combined case at `1e058a9`. The integrated resolve leg remains historical. |
+### Accepted scope and evidence limits
 
-**Score:** 18/18 truths verified (1 by override; 0 present-but-behavior-unverified; 0 failed)
+- D-01/D-05 cover per-file atomic replacement and failure before commit. The rename loop can leave earlier replacements in place after a later failure, reports the applied count, and returns before updating the ledger. D-01 also accepts the absence of power-loss recovery and a project-level resolve lock. See `01-CONTEXT.md` and `01-SECURITY.md` AR-01-02.
+- The operator's 2026-10-20 waiver defers Windows runtime checks for Job Object termination, lock release after death, and existing ledger replacement to Phase 999.1. `01-UAT.md` records all three and the earlier compile-only check.
+- The Phase 4 re-init deferrals remain in frontmatter. W2 remains covered by `test_path_boundary_table`, `test_push_parameterizes_punctuation_delimited_home_paths`, and `test_cli_push_parameterizes_trailing_separator_home`.
+- Revert controls A–E, probes P1/P1b/P7r/P8 and the special full sync-suite invocation with a decoy Git environment are historical. The current suite exercises the committed inherited-`GIT_DIR` CLI fixture. The existing scan-failure CLI test uses local templates.
+- The advisory review stopped at the reviewer service's automated filter and produced no fresh report. The earlier Phase 02 fixture advisory is historical and supplies no Phase 01 evidence.
 
-### Deferred Items
+### Required artifacts and wiring
 
-| # | Item | Addressed In | Evidence |
-|---|------|-------------|----------|
-| 1 | Windows runtime: JobObject kill, cache-lock release, state.json replace | Phase 999.1 (backlog) | ROADMAP.md:207; operator waiver 2026-10-20 |
-| 2 | Kept files publishable by a plain push (`.gitignore` without a template) | Phase 4 | Operator-accepted 2026-10-19 |
-| 3 | Re-init side effects (REINIT WR-02, WR-03, IN-01) | Phase 4 | deferred-items.md |
-| 4 | "No shared template" judged against local, not remote, templates (IN-04) | Phase 4 | 01-REVIEW-DISPOSITION.md |
+All 32 plan artifact entries passed `verify.artifacts`. All 26 links were traced in source. The GSD link query matched six directly and rejected qualified source labels in the remaining entries. The current implementation trace covers equivalent paths where later phases changed a call site.
 
-Phase 2 closed W2 before this run. The current suite passed `test_path_boundary_table`, `test_push_parameterizes_punctuation_delimited_home_paths` and `test_cli_push_parameterizes_trailing_separator_home`.
+| Artifacts | Substantive implementation and use |
+|---|---|
+| `src/process.rs`, `src/main.rs`, `src/template/mod.rs`, `src/audit/mod.rs` | Production git/gh calls reach the bounded runner. Main maps drift to 1 and hard failures to 2; resolve dispatches without opening a cache. |
+| `src/sync/mod.rs`, `src/sync/state.rs` | Scan consumes actual ledger, local and template bytes. Remote deletion looks at Git history. Pull commits file changes before the ledger, and successful direct publication precedes push ledger updates. |
+| `src/sync/staging.rs` | Pull uses `commit` and push uses `commit_for_push`. Both materialize beside the target, validate at staging and replacement, and keep ledger persistence separate. The later guarded-write path preserves the ordinary staging path. |
+| `src/sync/merge.rs`, `Cargo.toml`, `Cargo.lock` | The fingerprint classifier invokes pinned diffy and pull calls the sidecar renderer. Cargo resolves the process wrapper and merge library used by these paths. |
+| `src/sync/mod.rs` publication links | The staged gate parses `git diff --cached --name-status --no-renames`; the committed gate now computes the equivalent change set from verified tree listings. The Phase 02 substitution preserves the deletion allowlist and validation of non-deleted content. |
+| `src/cli/mod.rs`, `templates/projects/generic/gitignore.repo`, `tests/e2e_lifecycle.rs`, `.config/nextest.toml` | Resolve and push inputs reach dispatch, the generic init template ignores sidecars, fixture tests invoke production entry points, and nextest has a JUnit configuration. |
 
-### Advisory (New Scope, Unevidenced)
+The local Graphify lookup exposed several method-call misses. Direct source corroborated the call sites for `stage_to_dir`, `record_tombstone`, `resolve_conflict` and `push_to_remote`. CLI data flow was traced from on-disk and Git inputs to user output and exit status.
 
-The Phase 02 test delta has one advisory review warning. The shallow-state fixture can acknowledge after a rendezvous timeout or failed write (`src/sync/mod.rs:10193`), so the marker at `:11855` gives incomplete evidence that setup succeeded. This is a static finding. A failing control for this fixture remains unverified. Phase 01 behavior does not rely on this fixture.
+### Behavioral checks and gates
 
-### Required Artifacts
+| Check | Evidence | Result |
+|---|---|---|
+| Linux host suite | `head`, `nextest-host.log` and `nextest-host.status` in `target/phase01-reverification/c44fde4/` | Nextest run `71b94718-c7ce-4a22-8c3f-d09f3b809085`, exit 0, **714 passed** and one ignored corpus writer. Two sandbox tests failed at loopback bind and both passed in the host run. |
+| Exact named spot checks | Staging failure, conflict convergence, CRLF-only CLI status and inherited Git directory | Each binary invocation ran one passing test. A nonexistent name matched zero. |
+| Formatting, Clippy, dependency use and hook parsing | Saved fmt, clippy and machete status files; `bash -n scripts/hooks/pre-push` | Exit 0 for all four. |
+| Dependency policy | Pinned cargo-deny 0.20.2 with offline cached advisories | Exit 0. Advisories, bans, licenses and sources passed; duplicate syn and yanked serde-family warnings remain. The prior serde_json advisory failure is historical. |
+| Validation and TDD | Saved test list, Phase 01 validation map and recorded GSD TDD result | 30/30 rows map to active tests. All 10 applicable TDD plans passed. |
+| Decision and security gates | GSD decision coverage and Phase 01 security register | 18/18 trackable decisions accounted for. The historical security register remains 43 closed and zero open. |
+| Shell probes | Phase plans and repository scripts | No runnable `probe-*.sh` was declared or found. |
 
-`verify.artifacts` passed all 32 checks across the 11 plans on `07be2c2`.
+The tests inspected assert bytes, reference values, ledger contents and exit codes and include controls. No unresolved debt marker was found in the Phase 01 implementation under review. A symlinked managed file still fails closed, as recorded in the earlier disposition.
 
-| Artifact | Expected | Status | Details |
-|----------|----------|--------|---------|
-| `src/process.rs` | Bounded runner, env scrub, redaction | ✓ VERIFIED | Changed by Phase 2 (additive); deadline loop :197-214 |
-| `src/sync/staging.rs` | Stage, validate, commit | ✓ VERIFIED | Unchanged since 8853a50 |
-| `src/sync/state.rs` | v2 schema, tombstones, conflicts, staged save | ✓ VERIFIED | Unchanged since 8853a50 |
-| `src/sync/merge.rs` | diffy diff3, sidecar renderer | ✓ VERIFIED | Unchanged since 8853a50 |
-| `src/sync/mod.rs` | Deletion states, conflicts, resolve, push skips, continuity, lock, history-confirmed deletion | ✓ VERIFIED | Production code ends at `:4217`. Both covered diff hunks are below the test marker at `:4218`. |
-| `src/main.rs` | Dispatch, exit codes, status/pull/push wording | ✓ VERIFIED | Changed by Phase 2 |
-| `tests/e2e_lifecycle.rs` | Hermetic e2e coverage | ✓ VERIFIED | 114 e2e tests |
+### Requirements coverage
 
-### Key Link Verification
+| Requirement | Source plans | Status | Evidence |
+|---|---|---|---|
+| SYNC-01 | 01-07 | Satisfied | Rows 1, 15–16, 24, 27–28. |
+| SYNC-02 | 01-04, 01-06 | Satisfied within D-01/D-05 | Rows 2, 10–11. Plan-only process termination and cache-lifecycle checks are pending. |
+| SYNC-03 | 01-01, 01-02, 01-03 | Satisfied on Linux | Rows 3, 7, 12–13. Windows deferred. |
+| SYNC-04 | 01-05 | Satisfied | Rows 4 and 14. |
+| SYNC-05 | 01-08, 01-09, 01-10 | Satisfied | Rows 5, 17–19, 21. The late resolve persist failure is pending separately. |
+| SYNC-06 | 01-10, 01-11 | Satisfied | Rows 6 and 21–22. |
 
-`verify.key-links` passed all three Plan 01-01 links. Plans 01-02 through 01-11 returned the existing source-path parser error because metadata puts qualifiers such as `scan_project` inside `from`. The fallback verified all 26 declared patterns by resolving file qualifiers and the three symbol-only source references to their actual files. A made-up pattern returned no match. The runtime tests in the table above supply the behavior evidence.
+No Phase 01 requirement was orphaned. The five test-tier prohibitions have active enforcement evidence. `test_staged_write_modes` and `test_state_save_mode` cover mode policy, `test_pull_deletion_conflicts_write_sidecars` covers local byte preservation, `test_sidecar_mode_follows_local` covers sidecar mode, `test_push_skips_conflicts_and_merged` and `test_sync_push_skips_unresolved_conflict_exit_1` cover push filtering, and `test_force_does_not_bypass_upstream_moved` and the production refspecs cover no force push. No judgment-tier prohibition is declared.
 
-### Data-Flow Trace (Level 4)
+### Human verification required
 
-Not applicable: a CLI with no rendered UI.
-
-### Behavioral Spot-Checks
-
-| Behavior | Command | Result | Status |
-|----------|---------|--------|--------|
-| Full Linux suite | `CARGO_NET_OFFLINE=true timeout 600s cargo nextest run --workspace --all-targets --locked --no-fail-fast` | Run `460e0c75-f449-4518-b8ce-8ff3925f8384`, exit 0, 602 passed and 1 skipped in 205.469 s. The loopback curl test passed with host permissions after the sandbox denied its bind. | ✓ PASS |
-| Staging failure and name-filter control | `cargo nextest run --locked --config-file /dev/null --bin ude --no-tests=fail -E 'test(=sync::tests::test_pull_staging_failure_no_partial_writes)'` | One exact test passed. A nonexistent exact name returned exit 4. | ✓ PASS |
-| Rust lint and dependency usage | `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo machete` | Both exit 0. | ✓ PASS |
-| Pre-push hook syntax | `bash -n scripts/hooks/pre-push` | Exit 0. | ✓ PASS |
-| Dependency policy | Pinned `cargo-deny` 0.20.2, offline, with a writable copy of the cached advisory DB | Exit 1. Bans, licenses and sources passed. Advisories RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659 affect locked `serde_json` 1.0.151. | ✗ FAIL |
-| TDD gate | GSD review checkpoint | 10/10 TDD plans passed. | ✓ PASS |
-
-#### Prior behavioral evidence at `6797e2c`
-
-| Behavior | Command | Result | Status |
-|----------|---------|--------|--------|
-| Test enumeration | `cargo test --workspace -- --list` | 599 tests; every test named above present once; made-up name 0 | ✓ PASS |
-| Phase 1 named tests | one `cargo test --workspace -- <filters>` run, each name matched as `ok` in the log | exit 0; 38 + 51 passed, 0 failed | ✓ PASS |
-| W2 closure | `cargo nextest run --no-tests=fail -E 'test(=…) \| …'` | 3 run, 3 passed | ✓ PASS |
-| Full suite (regression gate, not this agent) | `cargo test` on this branch | 598 passed, 0 failed, 1 ignored | cited |
-| No force push in production | `rg '"--force\|"-f"\|force-with-lease\|\+refs' src` | only test-module hits (src/sync/mod.rs:14434, :18019, :18035, all after :4218); production push refspecs at :2300 and :2455 carry no `+` | ✓ PASS |
-| pre-push hook syntax | `bash -n scripts/hooks/pre-push` | exit 0; Phase 2's change adds a personal-artifact check before the unchanged cargo-deny steps | ✓ PASS |
-| Revert controls A-E, probes P1/P1b/P7r/P8 | not re-run | from 1e058a9/8853a50 | carried forward |
-
-### Probe Execution
-
-No `scripts/*/tests/probe-*.sh` exist and no plan declares one, so Step 7c does not apply.
-
-### Requirements Coverage
-
-| Requirement | Source Plan | Description | Status | Evidence |
-|-------------|-------------|-------------|--------|----------|
-| SYNC-01 | 01-07 | Tombstones; deletions propagate without resurrection | ✓ SATISFIED | Truths 1, 10, 11, 12, 16, 17, 18 |
-| SYNC-02 | 01-04, 01-06 | Two-phase staging | ✓ SATISFIED | Truths 2, 7 |
-| SYNC-03 | 01-01, 01-02, 01-03 | Bounded git/gh timeouts (30-60 s) | ✓ SATISFIED (Linux) | Truths 3, 8, 15; Windows deferred to 999.1 |
-| SYNC-04 | 01-05 | CRLF-normalized fingerprints | ✓ SATISFIED | Truth 4 |
-| SYNC-05 | 01-08, 01-09, 01-10 | `.conflict` files; local edits preserved | ✓ SATISFIED | Truth 5 |
-| SYNC-06 | 01-10, 01-11 | Safe push candidates; continuity | ✓ SATISFIED | Truths 6, 18 |
-
-All six plan requirement IDs agree with their summary and the Phase 1 traceability rows in `REQUIREMENTS.md:71–76`. The validation record reports Nyquist compliance and the security register records zero open blocking threats.
-
-**Prohibitions.** The five test-tier items are `status: resolved` and each enforcement test passed on `07be2c2`.
-- **Never widen a synced file's mode:** `test_staged_write_modes`, `test_state_save_mode`.
-- **Never destroy local edits without resolve:** `test_pull_deletion_conflicts_write_sidecars`.
-- **A sidecar is never wider than its file:** `test_sidecar_mode_follows_local`.
-- **Never publish unresolved or merged-unpulled content:** `test_push_skips_conflicts_and_merged`, `test_sync_push_skips_unresolved_conflict_exit_1`.
-- **Never force-push:** `test_force_does_not_bypass_upstream_moved`; production refspecs carry no `+` (src/sync/mod.rs:2300, :2455).
-
-### Anti-Patterns Found
-
-Debt markers: `rg '\b(TBD|FIXME|XXX)\b'` over the covered source files and the hook: no match (exit 1). `TODO`/`HACK`: no match.
-
-| File | Line | Pattern | Severity | Impact |
-|------|------|---------|----------|--------|
-| src/sync/mod.rs | 882 `scan_project` | One symlinked managed file fails every sync command (01-REVIEW WR-01) | ⚠️ Warning | Fails closed, exit 2. Carried forward; operator deferred |
-| src/sync/mod.rs | 992 `never_deleted_upstream` | A template added and deleted only on a side branch reads Deleted upstream | ℹ️ Info | Carried forward |
-| src/sync/mod.rs | 992 `never_deleted_upstream` | One full-history `git log` per missing template, serial | ℹ️ Info | Carried forward; not timed |
-| (plans) | files_modified | `.cargo/mutants.toml` is listed by plans 01-05/07/08/11 but not tracked | ℹ️ Info | Carried forward; no must-have depends on it |
-
-### Human Verification Required
-
-None. No truth is behavior-unverified or abstained. The Windows checks are operator-waived and backlogged as Phase 999.1.
-
-### Gaps Summary
-
-All six Phase 01 requirements remain verified on Linux, with the exact deadline boundary covered by the existing override. The dependency policy failure and the Phase 02 fixture warning are recorded above. Windows runtime checks remain in Phase 999.1.
-
----
-
-_Verified: 2026-12-10T19:23:37Z_
-_Verifier: Codex (gsd-verifier)_
+1. **Whole-command remote cache contention**. Run two UDE CLI commands against the same disposable local remote and branch. Hold the first after it acquires the cache lock. The second does not access the cache until the first releases the lock. The approved prefetch head read may occur before acquisition. The active tests exercise guard contention, holder death and descriptor inheritance. They do not observe two UDE CLI processes through the command lifecycle.
+2. **Pre-replacement pull termination**. In a disposable project, stop pull between staged preparation and its first persist, terminate the process, and compare targets and state.json with the before snapshot. Managed targets and the existing ledger retain their bytes. Staging files may remain after process termination. The active staging-failure test returns a handled error and exercises cleanup. It does not terminate a process at this boundary.
+3. **Late resolve ledger failure**. Induce a ledger persist failure after successful sidecar removal in a disposable project with an open conflict, then run pull after restoring access. Resolve exits 2, the prior conflict record stays open, and the next pull recreates the sidecar. The active failure test fails sidecar removal before commit. The later persist failure and subsequent recovery were not jointly exercised.

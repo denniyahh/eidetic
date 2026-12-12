@@ -363,10 +363,10 @@ fn missing_template(root: &Path, template: &Path, rel: &Path) -> String {
 /// A managed path is skipped when recorded (D-07), kept when committed or when it is
 /// an existing `.gitignore`, kept unmanaged when it exists with no template, written
 /// when absent or identical, and backed up then written when it differs (D-08). A
-/// file init must write whose template is missing is an error. A kept committed file
-/// is marked a project-only override only when it differs from the render or has no
-/// template (D-25): a fresh clone's committed files that equal the render stay
-/// publishable.
+/// file init must write whose template is missing is an error. A kept file (committed,
+/// or the existing `.gitignore`) is marked a project-only override only when it
+/// differs from the render or has no template (D-25): a fresh clone's committed files
+/// that equal the render stay publishable.
 pub fn plan_init(inputs: &InitInputs) -> Result<InitPlan, String> {
     let InitInputs {
         project,
@@ -462,7 +462,7 @@ pub fn plan_init(inputs: &InitInputs) -> Result<InitPlan, String> {
                 .windows(GRAPHIFY_MARKER.len())
                 .any(|window| window == GRAPHIFY_MARKER))
             .then(|| {
-                let mut updated = existing;
+                let mut updated = existing.clone();
                 if !updated.ends_with(b"\n") {
                     updated.push(b'\n');
                 }
@@ -471,10 +471,16 @@ pub fn plan_init(inputs: &InitInputs) -> Result<InitPlan, String> {
             });
             // The template is the ancestor, so kept rules read as a local edit; with no
             // template an uncommitted kept .gitignore records nothing.
+            // What init leaves on disk is an override only when it differs from the
+            // render or has no template (D-25): a template-absent .gitignore stays
+            // marked, so push never creates the shared template from it.
+            let kept = append.as_deref().unwrap_or(&existing);
+            if kept_differs(kept, template.as_deref()) {
+                overrides.push(rel.clone());
+            }
             if let Some(bytes) = template {
                 records.push((rel.clone(), ancestor_record(&bytes)));
             }
-            overrides.push(rel.clone());
             actions.push((rel.clone(), InitAction::KeepGitignore { append }));
             continue;
         }

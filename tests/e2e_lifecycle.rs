@@ -8678,6 +8678,85 @@ fn test_first_init_on_fresh_clone_keeps_committed_edits() {
     );
 }
 
+/// CR-01 (D-25, D-31): a fresh clone's first init marks no committed file that equals
+/// the render, so an ordinary edit in the clone publishes. The original checkout is the
+/// control, and neither run may write into this repository's own `templates/`.
+#[test]
+fn test_clone_init_edit_push_publishes() {
+    let source_templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+    let source_before = snapshot_tree(&source_templates);
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let ude = sync_cli(temp.path());
+    let machine_a = project_with_local_templates(temp.path(), "machine_a");
+    git.run(temp.path(), &["init", "-q", &machine_a.to_string_lossy()]);
+    reinit_rust(&ude, &machine_a);
+    git.run(&machine_a, &["add", "-A"]);
+    commit_without_project_hooks(&git, &machine_a, "chore: init");
+
+    let machine_b = temp.path().join("machine_b");
+    git.run(
+        temp.path(),
+        &[
+            "clone",
+            "-q",
+            &machine_a.to_string_lossy(),
+            &machine_b.to_string_lossy(),
+        ],
+    );
+    // B carries its own template store (committed in A), and has no records yet.
+    assert!(
+        machine_b.join("templates/projects/generic").is_dir(),
+        "precondition: the clone has its own template store"
+    );
+    assert!(!machine_b.join(".ude/state.json").exists());
+    let init = init_output(&ude, &machine_b);
+
+    // Every kept file equals the render, so none is a project-only override.
+    let state = state_json(&machine_b);
+    assert!(
+        state["project_overrides"]
+            .as_array()
+            .is_none_or(|keys| keys.is_empty()),
+        "init marked files equal to the render as overrides: {state}\n{init}"
+    );
+
+    append_to(
+        &machine_b.join("scripts/check-in-container.sh"),
+        "# clone edit\n",
+    );
+    let push_b = ude(&machine_b, &["sync", "push"]);
+    let out_b = outputs(&push_b);
+    assert_eq!(push_b.status.code(), Some(0), "{out_b}");
+    assert!(!out_b.contains("project-only override"), "{out_b}");
+    let published_b = fs::read_to_string(machine_b.join(CONTAINER_TEMPLATE)).unwrap();
+    assert!(
+        published_b.ends_with("# clone edit\n"),
+        "{out_b}\n{published_b}"
+    );
+
+    // Control: the same kind of edit in the original checkout publishes too.
+    append_to(
+        &machine_a.join("scripts/check-in-container.sh"),
+        "# origin edit\n",
+    );
+    let push_a = ude(&machine_a, &["sync", "push"]);
+    let out_a = outputs(&push_a);
+    assert_eq!(push_a.status.code(), Some(0), "{out_a}");
+    let published_a = fs::read_to_string(machine_a.join(CONTAINER_TEMPLATE)).unwrap();
+    assert!(
+        published_a.ends_with("# origin edit\n"),
+        "{out_a}\n{published_a}"
+    );
+
+    // Neither project wrote into this repository's own templates/ (issue #16).
+    assert_eq!(
+        snapshot_tree(&source_templates),
+        source_before,
+        "a test run changed CARGO_MANIFEST_DIR/templates"
+    );
+}
+
 #[test]
 fn test_first_init_in_monorepo_subdir_keeps_committed_edits() {
     let temp = tempdir().unwrap();

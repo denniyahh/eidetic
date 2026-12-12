@@ -297,8 +297,10 @@ fn main() {
                         );
                         match opened {
                             Ok((templates, _checkout, cache)) => (templates, cache),
+                            // Before plan_init and before the project directory
+                            // exists (D-10); the message already redacts userinfo.
                             Err(e) => {
-                                eprintln!("  {} {e}", "✗".red());
+                                eprintln!("  {} Initialization failed: {e}", "✗".red());
                                 std::process::exit(EXIT_HARD_FAILURE);
                             }
                         }

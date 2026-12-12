@@ -338,10 +338,18 @@ impl ProjectState {
             || self.conflicts.contains_key(&key)
     }
 
-    /// Marks `rel_path` as a project-only override: a file init kept over the shared
-    /// template, which push never publishes (D-13). Independent of the other records.
+    /// Marks `rel_path` as a project-only override: a file that differs from the shared
+    /// render and is this project's own, which push never publishes (D-13). Init sets it
+    /// for a kept file that differs (D-25); it can also be set by hand. Independent of
+    /// the other records.
     pub fn mark_project_override(&mut self, rel_path: &Path) {
         self.project_overrides.insert(state_key(rel_path));
+    }
+
+    /// Removes the project-only mark of `rel_path` and returns whether there was one. A
+    /// mark lasts only while the file differs from the shared render (D-26).
+    pub fn clear_project_override(&mut self, rel_path: &Path) -> bool {
+        self.project_overrides.remove(&state_key(rel_path))
     }
 
     /// Whether `rel_path` is a project-only override (D-13).

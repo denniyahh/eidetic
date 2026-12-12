@@ -484,6 +484,9 @@ pub struct PullReport {
     pub converged: Vec<PathBuf>,
     /// Files kept because their template is missing from a remote that never deleted it.
     pub missing_upstream: Vec<PathBuf>,
+    /// Project-only overrides whose mark this pull cleared because it left the file
+    /// equal to the shared render: In Sync, or overwritten with the render (D-26).
+    pub cleared_overrides: Vec<PathBuf>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -2040,6 +2043,18 @@ impl SyncEngine {
             }
         }
 
+        // A mark lasts only while the file differs from the shared render (D-26). In
+        // Sync files already equal it and Upstream Modified files are about to be
+        // overwritten with it; every other status keeps the mark.
+        let clears: Vec<PathBuf> = states
+            .iter()
+            .filter(|s| {
+                s.project_override
+                    && matches!(s.status, SyncStatus::InSync | SyncStatus::UpstreamModified)
+            })
+            .map(|s| s.relative_path.clone())
+            .collect();
+
         // Nothing to write, delete or record: skip staging but keep the report built so far.
         if candidates_to_write.is_empty()
             && converged_to_record.is_empty()
@@ -2047,6 +2062,7 @@ impl SyncEngine {
             && both_deleted.is_empty()
             && conflicted.is_empty()
             && converged.is_empty()
+            && clears.is_empty()
         {
             return PullResult::Success(report);
         }
@@ -2139,6 +2155,13 @@ impl SyncEngine {
             project_state.remove_file(&rel);
             project_state.record_tombstone(&rel, ancestor, false);
             report.deleted.push(rel);
+        }
+
+        // Cleared in the staged state, committed after the files (D-05): a failed pull
+        // clears nothing.
+        for rel in clears {
+            project_state.clear_project_override(&rel);
+            report.cleared_overrides.push(rel);
         }
 
         let staged_state = match project_state.stage_to_dir(local_root) {

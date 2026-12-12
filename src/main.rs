@@ -701,6 +701,13 @@ fn main() {
                                     report.applied.len()
                                 );
                             }
+                            for file in &report.cleared_overrides {
+                                println!(
+                                    "  {} {}: matches the shared template again; no longer a project-only override",
+                                    "✓".green(),
+                                    file.display()
+                                );
+                            }
                             for file in &report.deleted {
                                 println!(
                                     "  {} Removed {} (deleted upstream)",

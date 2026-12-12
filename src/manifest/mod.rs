@@ -1,12 +1,16 @@
 use serde::{Deserialize, Serialize};
+use std::fs;
 use std::path::Path;
 
-/// Top-level UDE configuration manifest (.ude.toml or ~/.config/ude/config.toml)
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// Top-level UDE configuration manifest (.ude.toml or ~/.config/ude/config.toml).
+///
+/// Every table is optional: an omitted one takes its [`Default`] value. An unknown
+/// key is an error, never ignored (D-19, D-20).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, default)]
 pub struct UdeManifest {
     pub environment: EnvironmentConfig,
     pub matrix: MatrixConfig,
-    #[serde(default)]
     pub sync: SyncConfig,
 }
 
@@ -16,7 +20,7 @@ pub struct EnvironmentConfig {
     pub profile: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MatrixConfig {
     pub universal: UniversalConfig,
     pub project: ProjectConfig,
@@ -38,6 +42,7 @@ pub struct ProjectConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, default)]
 pub struct SyncConfig {
     #[serde(default = "default_strategy")]
     pub strategy: String,
@@ -83,33 +88,38 @@ fn default_true() -> bool {
     true
 }
 
-impl Default for UdeManifest {
+impl Default for EnvironmentConfig {
     fn default() -> Self {
         Self {
-            environment: EnvironmentConfig {
-                version: "1.0.0".to_string(),
-                profile: "default".to_string(),
-            },
-            matrix: MatrixConfig {
-                universal: UniversalConfig {
-                    generic: true,
-                    agents: vec![
-                        "claude".to_string(),
-                        "codex".to_string(),
-                        "antigravity".to_string(),
-                    ],
-                },
-                project: ProjectConfig {
-                    project_type: "rust".to_string(),
-                    features: vec![
-                        "mempalace".to_string(),
-                        "graphify".to_string(),
-                        "worktrees".to_string(),
-                        "container-parity".to_string(),
-                    ],
-                },
-            },
-            sync: SyncConfig::default(),
+            version: "1.0.0".to_string(),
+            profile: "default".to_string(),
+        }
+    }
+}
+
+impl Default for UniversalConfig {
+    fn default() -> Self {
+        Self {
+            generic: true,
+            agents: vec![
+                "claude".to_string(),
+                "codex".to_string(),
+                "antigravity".to_string(),
+            ],
+        }
+    }
+}
+
+impl Default for ProjectConfig {
+    fn default() -> Self {
+        Self {
+            project_type: "rust".to_string(),
+            features: vec![
+                "mempalace".to_string(),
+                "graphify".to_string(),
+                "worktrees".to_string(),
+                "container-parity".to_string(),
+            ],
         }
     }
 }
@@ -124,19 +134,62 @@ impl UdeManifest {
     }
 }
 
-/// Reads one configuration layer file. A missing file is `Ok(None)`.
+/// Reads and validates one configuration layer file.
+///
+/// A missing file is `Ok(None)` (D-18). Symlinks are followed, because dotfile
+/// managers commonly link the global config; a dangling symlink is an error, so a
+/// broken link never silently becomes the built-in defaults (D-20). Any other read
+/// error, malformed TOML, a wrong-typed value or an unknown key is an error of the form
+/// `<path>:<line>: <message>` that never echoes the offending source line.
 pub fn load_layer(path: &Path) -> Result<Option<toml::Table>, String> {
-    let _ = path;
-    Ok(None)
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if fs::symlink_metadata(path).is_ok() {
+                return Err(format!("{}: symlink target is missing", path.display()));
+            }
+            return Ok(None);
+        }
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    UdeManifest::parse_str(&text).map_err(|e| describe_toml_error(path, &text, &e))?;
+    let table = text
+        .parse::<toml::Table>()
+        .map_err(|e| describe_toml_error(path, &text, &e))?;
+    Ok(Some(table))
 }
 
-/// Loads the effective configuration for `project_dir`.
+/// `<path>:<line>: <message>` for a toml error in `text`, read from `path`.
+///
+/// Built from `message()` and `span()`, never the error's Display, which prints the
+/// offending source line.
+fn describe_toml_error(path: &Path, text: &str, err: &toml::de::Error) -> String {
+    let message = err.message().trim_end();
+    match err.span().and_then(|span| text.get(..span.start)) {
+        Some(head) => format!(
+            "{}:{}: {message}",
+            path.display(),
+            head.matches('\n').count() + 1
+        ),
+        None => format!("{}: {message}", path.display()),
+    }
+}
+
+/// Loads the effective configuration for `project_dir`: the built-in defaults
+/// overlaid with `<project_dir>/.ude.toml`. An invalid layer is an error naming the
+/// file and line; it never falls back to the defaults (D-20).
 pub fn load_effective_config(
     project_dir: &Path,
     global_config_dir: Option<&Path>,
 ) -> Result<UdeManifest, String> {
-    let _ = (project_dir, global_config_dir);
-    Ok(UdeManifest::default())
+    let _ = global_config_dir;
+    let path = project_dir.join(".ude.toml");
+    match load_layer(&path)? {
+        Some(table) => toml::Value::Table(table)
+            .try_into::<UdeManifest>()
+            .map_err(|_| format!("{}: invalid configuration", path.display())),
+        None => Ok(UdeManifest::default()),
+    }
 }
 
 #[cfg(test)]

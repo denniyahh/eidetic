@@ -752,23 +752,24 @@ fn main() {
                 .map(|b| b.cache_dir().join("ude"))
                 .unwrap_or_else(|| PathBuf::from(format!("{user_home}/.cache/ude")));
 
-            // Check if .ude.toml exists in current directory or user config
-            let local_manifest = std::fs::read_to_string(".ude.toml")
-                .ok()
-                .and_then(|c| manifest::UdeManifest::parse_str(&c).ok());
+            // Every action, Resolve included, validates the config before any work: an
+            // invalid file exits 2 instead of falling back to defaults (D-20). The
+            // loader reads local files only, so Resolve stays offline.
+            let config = match manifest::load_effective_config(Path::new("."), None) {
+                Ok(config) => config,
+                Err(e) => {
+                    eprintln!("  {} Invalid configuration: {e}", "✗".red());
+                    std::process::exit(EXIT_HARD_FAILURE);
+                }
+            };
 
-            let remote_url = sync_args.remote.or_else(|| {
-                local_manifest
-                    .as_ref()
-                    .and_then(|m| m.sync.central_repo.clone())
-            });
-
-            let branch = sync_args.branch.unwrap_or_else(|| {
-                local_manifest
-                    .as_ref()
-                    .map(|m| m.sync.branch.clone())
-                    .unwrap_or_else(|| "main".to_string())
-            });
+            // CLI flags are the top layer (D-17).
+            let remote_url = sync_args
+                .remote
+                .or_else(|| config.sync.central_repo.clone());
+            let branch = sync_args
+                .branch
+                .unwrap_or_else(|| config.sync.branch.clone());
 
             let local_project = PathBuf::from(".");
 

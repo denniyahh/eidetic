@@ -8882,6 +8882,49 @@ fn test_push_skips_init_kept_override() {
     assert!(out.contains(KEPT_OVERRIDE_LINE), "{out}");
 }
 
+#[test]
+fn test_pull_merges_into_kept_override() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    fs::write(project.join(".gitignore"), "custom_rule_one/\n").unwrap();
+    reinit_rust(&ude, &project);
+    assert!(
+        state_json(&project)["project_overrides"]
+            .as_array()
+            .is_some_and(|keys| keys.iter().any(|k| k == ".gitignore")),
+        "precondition: init recorded the kept .gitignore as an override: {}",
+        state_json(&project)
+    );
+    let template = project.join(GITIGNORE_TEMPLATE);
+    let new_template = append_to(&template, "upstream_rule_two/\n");
+
+    let pull = ude(&project, &["sync", "pull"]);
+    let out = outputs(&pull);
+    let local = fs::read_to_string(project.join(".gitignore")).unwrap();
+    assert_ne!(
+        local, new_template,
+        "pull replaced the kept override with the new template: {out}"
+    );
+    assert!(
+        local.contains("custom_rule_one/"),
+        "pull lost the kept rule: {out}\n{local}"
+    );
+    let sidecar = project.join(".gitignore.conflict");
+    assert!(
+        local.contains("upstream_rule_two/") || sidecar.exists(),
+        "pull neither merged the upstream line nor wrote a conflict sidecar: {out}\n{local}"
+    );
+    // The override marker survives the pull, so a later push still skips the file.
+    assert!(
+        state_json(&project)["project_overrides"]
+            .as_array()
+            .is_some_and(|keys| keys.iter().any(|k| k == ".gitignore")),
+        "pull dropped the override marker: {}",
+        state_json(&project)
+    );
+}
+
 const CONTAINER_TEMPLATE: &str = "templates/projects/generic/container/check-in-container.sh";
 
 #[test]

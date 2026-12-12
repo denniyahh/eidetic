@@ -486,6 +486,87 @@ mod tests {
         assert_eq!(loaded.version, CURRENT_STATE_VERSION);
     }
 
+    #[test]
+    fn test_state_v2_loads_as_v3() {
+        let dir = tempdir().unwrap();
+        let v2 = serde_json::json!({
+            "version": 2,
+            "project_type": "rust",
+            "files": {
+                ".gitconfig": {
+                    "ancestor_hash": "fp-gitconfig",
+                    "last_synced_at": "1700000000",
+                    "ancestor_content": "a\n"
+                }
+            },
+            "tombstones": {
+                "scripts/hooks/commit-msg": {
+                    "deleted_hash": "fp-commit-msg",
+                    "deleted_at": "1700000001",
+                    "kept_unmanaged": false
+                }
+            },
+            "conflicts": {
+                "mise.toml": {
+                    "upstream_hash": "fp-up",
+                    "upstream_content": "u\n",
+                    "detected_at": "1700000002"
+                }
+            }
+        });
+        let path = write_state_file(dir.path(), v2.to_string().as_bytes());
+        let before = fs::read(&path).unwrap();
+
+        let loaded = ProjectState::load_from_dir(dir.path()).unwrap();
+        assert_eq!(
+            loaded.version, 3,
+            "a version 2 file migrates to version 3 on load"
+        );
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            before,
+            "a load rewrote state.json"
+        );
+        assert_eq!(loaded.project_type.as_deref(), Some("rust"));
+        assert_eq!(
+            loaded.files.get(".gitconfig"),
+            Some(&FileStateRecord {
+                ancestor_hash: "fp-gitconfig".to_string(),
+                last_synced_at: Some("1700000000".to_string()),
+                ancestor_content: Some("a\n".to_string()),
+            }),
+            "a version 2 files record must load unchanged"
+        );
+        assert_eq!(
+            loaded.tombstones.get("scripts/hooks/commit-msg"),
+            Some(&Tombstone {
+                deleted_hash: "fp-commit-msg".to_string(),
+                deleted_at: Some("1700000001".to_string()),
+                kept_unmanaged: false,
+            })
+        );
+        assert_eq!(
+            loaded.conflicts.get("mise.toml"),
+            Some(&ConflictRecord {
+                upstream_hash: Some("fp-up".to_string()),
+                upstream_content: Some("u\n".to_string()),
+                detected_at: Some("1700000002".to_string()),
+            })
+        );
+        assert!(loaded.project_overrides.is_empty());
+
+        loaded.save_to_dir(dir.path()).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            saved["version"], 3,
+            "the next save writes version 3: {saved}"
+        );
+        // Negative control: the saved version 3 file loads back as itself.
+        let reloaded = ProjectState::load_from_dir(dir.path()).unwrap();
+        assert_eq!(reloaded, loaded);
+    }
+
     /// Writes a version 1 state.json holding `(key, ancestor_hash, ancestor_content)` records.
     fn write_v1_state(dir: &Path, records: &[(&str, &str, Option<&str>)]) -> PathBuf {
         let mut files = serde_json::Map::new();
@@ -516,7 +597,7 @@ mod tests {
             "a content record is re-hashed from its stored content"
         );
         assert_eq!(loaded.get_ancestor_content(rel), Some("a\nb\n"));
-        assert_eq!(loaded.version, 2);
+        assert_eq!(loaded.version, 3);
         assert_eq!(
             fs::read(&path).unwrap(),
             before,
@@ -541,7 +622,7 @@ mod tests {
             "a hash-only record matching the local file adopts its fingerprint"
         );
         assert_eq!(loaded.get_ancestor_content(rel), None);
-        assert_eq!(loaded.version, 2);
+        assert_eq!(loaded.version, 3);
     }
 
     #[test]
@@ -557,7 +638,7 @@ mod tests {
             Some(old_hash.as_str()),
             "a record that does not match the local file must keep its old hash"
         );
-        assert_eq!(loaded.version, 2);
+        assert_eq!(loaded.version, 3);
     }
 
     #[test]
@@ -589,7 +670,7 @@ mod tests {
         );
 
         let loaded = ProjectState::load_from_dir(&project).unwrap();
-        assert_eq!(loaded.version, 2);
+        assert_eq!(loaded.version, 3);
         for key in ["../outside.txt", absolute_key.as_str()] {
             assert_eq!(
                 loaded.get_ancestor_hash(Path::new(key)),

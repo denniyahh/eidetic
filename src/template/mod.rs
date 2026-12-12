@@ -132,6 +132,7 @@ impl TemplateContext {
     /// Detects host defaults for a specific project directory: [`Self::build`] with
     /// the host roots, empty vars and the legacy type fallback (a "generic" or empty
     /// type falls back to the recorded type, then Cargo.toml, then package.json).
+    #[cfg(test)]
     pub fn detect_for_project(
         project_dir: &Path,
         project_name: &str,

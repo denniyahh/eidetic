@@ -129,8 +129,8 @@ fn is_trailing_boundary(rest: &str) -> bool {
 /// Whether `path` names a real directory to parameterize: absolute, with at least
 /// one normal component.
 ///
-/// This rejects the empty string, `.` (the fallback `src/main.rs` and
-/// `TemplateContext::detect_for_project` use when no home is found), a relative
+/// This rejects the empty string, `.` (the fallback `ContextRoots::from_host` uses
+/// when no home is found), a relative
 /// path, and `/` or `//` (`HOME=/` in a container), any of which would rewrite
 /// text that is not the pusher's home.
 fn is_parameterizable_root(path: &str) -> bool {
@@ -152,8 +152,8 @@ fn is_parameterizable_root(path: &str) -> bool {
 ///
 /// A root made only of separators (`/`, `//`) is returned as is, so
 /// `is_parameterizable_root` still rejects it instead of seeing the empty string.
-/// `push_updates`, `Sanitizer::parameterize_paths` and
-/// `TemplateContext::detect_for_project` share this helper, so rendering and
+/// `Sanitizer::parameterize_paths` and `TemplateContext::build` (whose context
+/// `push_updates` uses) share this helper, so rendering and
 /// parameterization use one spelling of each root. Only trailing separators are
 /// normalized: no `.` components, no repeated inner separators, no symlink
 /// resolution.

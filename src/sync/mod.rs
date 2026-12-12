@@ -2211,38 +2211,31 @@ impl SyncEngine {
     /// Operates atomically: verifies that ALL candidate files pass read integrity and
     /// secret scanning before performing any upstream modifications. Files inside the
     /// publish boundary are skipped and reported, not published (CR-01).
+    ///
+    /// `ctx` is the caller's render context (D-06): the scan, gate 3's
+    /// parameterization and gate 5's render-back check all use it, so a home that
+    /// differs from the host's is never read as drift. `TemplateContext::build`
+    /// already normalized its home and XDG config roots (CR-01).
     pub fn push_updates(
         &self,
         local_root: &Path,
         upstream_root: &Path,
-        user_home: &str,
-        xdg_config: &str,
+        ctx: &crate::template::TemplateContext,
         agent_rules: AgentRules,
         persist_ancestor_immediately: bool,
     ) -> PushResult {
-        // Gate 3 and gate 5's render context must use one spelling of each root,
-        // and callers pass BaseDirs values that may end in a separator (CR-01).
-        let user_home = crate::sanitizer::normalize_root(user_home);
-        let xdg_config = crate::sanitizer::normalize_root(xdg_config);
-        let dummy_ctx =
-            crate::template::TemplateContext::detect_for_project(local_root, "project", "generic");
+        let user_home = ctx.user_home.as_str();
+        let xdg_config = ctx.xdg_config.as_str();
         let automatic = matches!(agent_rules, AgentRules::Authorised(_));
         let (states, rule_snapshot) = match self.scan_project_capturing_rules(
             local_root,
             upstream_root,
-            Some(&dummy_ctx),
+            Some(ctx),
             automatic,
         ) {
             Ok(scan) => scan,
             Err(reason) => return PushResult::ScanFailed { reason },
         };
-        // Gate 5 renders with the push's own home and XDG config, the values Gate 3
-        // parameterized with, not the host-derived context above.
-        let mut render_ctx = dummy_ctx.clone();
-        render_ctx.user.home = user_home.to_string();
-        render_ctx.user_home = user_home.to_string();
-        render_ctx.user.xdg_config = xdg_config.to_string();
-        render_ctx.xdg_config = xdg_config.to_string();
         let renderer = crate::template::TemplateRenderer::new();
         let mut candidates_to_write = Vec::new();
         let mut deletions = Vec::new();
@@ -2416,13 +2409,9 @@ impl SyncEngine {
                     (raw_local_str.as_deref(), upstream_target.as_deref())
                 {
                     let published_text = String::from_utf8_lossy(&published);
-                    if let Err(reason) = Self::check_render_back(
-                        &renderer,
-                        &render_ctx,
-                        target,
-                        &published_text,
-                        local_lf,
-                    ) {
+                    if let Err(reason) =
+                        Self::check_render_back(&renderer, ctx, target, &published_text, local_lf)
+                    {
                         return PushResult::ReversibilityBlocked {
                             path: state.relative_path.clone(),
                             reason,
@@ -5154,8 +5143,7 @@ mod tests {
         let result = engine.push_updates(
             local.path(),
             upstream.path(),
-            "/home/fixture",
-            "/home/fixture/.config",
+            &push_ctx(local.path(), "/home/fixture", "/home/fixture/.config"),
             approval,
             true,
         );
@@ -5255,8 +5243,7 @@ mod tests {
         let result = engine.push_updates(
             local.path(),
             upstream.path(),
-            home,
-            xdg,
+            &push_ctx(local.path(), home, xdg),
             AgentRules::authorise(original, raw, &published),
             true,
         );
@@ -6117,8 +6104,7 @@ mod tests {
         let res = engine.push_updates(
             local_dir.path(),
             upstream_dir.path(),
-            "/home/alice",
-            "/home/alice/.config",
+            &push_ctx(local_dir.path(), "/home/alice", "/home/alice/.config"),
             AgentRules::Withheld,
             true,
         );
@@ -6214,8 +6200,7 @@ mod tests {
         let res = engine.push_updates(
             local.path(),
             upstream.path(),
-            "/home/alice",
-            "/home/alice/.config",
+            &push_ctx(local.path(), "/home/alice", "/home/alice/.config"),
             AgentRules::Withheld,
             true,
         );
@@ -7617,12 +7602,29 @@ mod tests {
         assert_eq!(visited, 256);
     }
 
+    /// The push context tests pass: [`TemplateContext::build`] with `home` and
+    /// `xdg_config` as the roots, project `p`, type `rust` and empty vars.
+    ///
+    /// [`TemplateContext::build`]: crate::template::TemplateContext::build
+    fn push_ctx(local: &Path, home: &str, xdg_config: &str) -> crate::template::TemplateContext {
+        crate::template::TemplateContext::build(
+            local,
+            &crate::template::ContextRoots {
+                home: home.to_string(),
+                xdg_config: xdg_config.to_string(),
+                xdg_data: format!("{home}/.local/share"),
+            },
+            "p",
+            "rust",
+            std::collections::BTreeMap::new(),
+        )
+    }
+
     fn push_dirs(engine: &SyncEngine, local: &Path, upstream: &Path) -> PushResult {
         engine.push_updates(
             local,
             upstream,
-            "/home/alice",
-            "/home/alice/.config",
+            &push_ctx(local, "/home/alice", "/home/alice/.config"),
             AgentRules::Withheld,
             true,
         )
@@ -7652,8 +7654,7 @@ mod tests {
             engine.push_updates(
                 local.path(),
                 upstream.path(),
-                &fake_home,
-                &fake_config,
+                &push_ctx(local.path(), &fake_home, &fake_config),
                 AgentRules::Withheld,
                 true,
             )
@@ -8001,7 +8002,8 @@ mod tests {
         template_text: &str,
     ) -> (crate::template::TemplateContext, String) {
         write_upstream_gitconfig(upstream, template_text.as_bytes());
-        let ctx = crate::template::TemplateContext::detect_for_project(local, "project", "generic");
+        // The context push_dirs passes, so the recorded rendering is what push scans.
+        let ctx = push_ctx(local, "/home/alice", "/home/alice/.config");
         let rendered = crate::template::TemplateRenderer::new()
             .render_str(template_text, &ctx)
             .unwrap();
@@ -8190,8 +8192,8 @@ mod tests {
 
         let result = push_dirs(&engine, local.path(), upstream.path());
 
-        // Gate 2's decision only: the placeholder line depends on the host home that
-        // push's own scan renders with (the e2e control asserts that it survives).
+        // Gate 2's decision only: the placeholder line renders with the home push_dirs
+        // passes (the e2e control asserts that it survives).
         let PushResult::Success {
             synced_files,
             skipped_templates,
@@ -8864,8 +8866,11 @@ mod tests {
         let res = engine.push_updates(
             local_dir.path(),
             upstream_dir.path(),
-            "/home/denniyahh",
-            "/home/denniyahh/.config",
+            &push_ctx(
+                local_dir.path(),
+                "/home/denniyahh",
+                "/home/denniyahh/.config",
+            ),
             AgentRules::Withheld,
             true,
         );
@@ -8897,8 +8902,7 @@ mod tests {
         let res = engine.push_updates(
             local_dir.path(),
             upstream_dir.path(),
-            home,
-            xdg,
+            &push_ctx(local_dir.path(), home, xdg),
             AgentRules::Withheld,
             true,
         );
@@ -8957,8 +8961,7 @@ mod tests {
         let res = engine.push_updates(
             local_dir.path(),
             upstream_dir.path(),
-            home,
-            xdg,
+            &push_ctx(local_dir.path(), home, xdg),
             AgentRules::Withheld,
             true,
         );
@@ -9033,8 +9036,11 @@ mod tests {
         let res = engine.push_updates(
             local_dir.path(),
             upstream_dir.path(),
-            "/home/denniyahh",
-            "/home/denniyahh/.config",
+            &push_ctx(
+                local_dir.path(),
+                "/home/denniyahh",
+                "/home/denniyahh/.config",
+            ),
             AgentRules::Withheld,
             true,
         );
@@ -9074,8 +9080,7 @@ mod tests {
         let res = engine.push_updates(
             local_dir.path(),
             upstream_dir.path(),
-            "/home/alice",
-            "/home/alice/.config",
+            &push_ctx(local_dir.path(), "/home/alice", "/home/alice/.config"),
             AgentRules::Withheld,
             true,
         );
@@ -9322,8 +9327,11 @@ mod tests {
         engine.push_updates(
             local_dir.path(),
             upstream_dir.path(),
-            "/home/denniyahh",
-            "/home/denniyahh/.config",
+            &push_ctx(
+                local_dir.path(),
+                "/home/denniyahh",
+                "/home/denniyahh/.config",
+            ),
             AgentRules::Withheld,
             true,
         )
@@ -9370,8 +9378,11 @@ mod tests {
         engine.push_updates(
             local_dir.path(),
             upstream_dir.path(),
-            "/home/denniyahh",
-            "/home/denniyahh/.config",
+            &push_ctx(
+                local_dir.path(),
+                "/home/denniyahh",
+                "/home/denniyahh/.config",
+            ),
             AgentRules::Withheld,
             true,
         )
@@ -9415,8 +9426,11 @@ mod tests {
         let res = engine.push_updates(
             local_dir.path(),
             upstream_dir.path(),
-            "/home/denniyahh",
-            "/home/denniyahh/.config",
+            &push_ctx(
+                local_dir.path(),
+                "/home/denniyahh",
+                "/home/denniyahh/.config",
+            ),
             AgentRules::Withheld,
             true,
         );
@@ -9490,8 +9504,7 @@ mod tests {
         let res = engine.push_updates(
             local_dir.path(),
             upstream_dir.path(),
-            "/home/alice",
-            "/home/alice/.config",
+            &push_ctx(local_dir.path(), "/home/alice", "/home/alice/.config"),
             AgentRules::Withheld,
             true,
         );
@@ -9568,8 +9581,7 @@ mod tests {
         let res = engine.push_updates(
             local_dir.path(),
             upstream_dir.path(),
-            "/home/alice",
-            "/home/alice/.config",
+            &push_ctx(local_dir.path(), "/home/alice", "/home/alice/.config"),
             AgentRules::Withheld,
             true,
         );
@@ -9634,8 +9646,7 @@ mod tests {
             engine.push_updates(
                 local,
                 upstream,
-                "/home/alice",
-                "/home/alice/.config",
+                &push_ctx(local, "/home/alice", "/home/alice/.config"),
                 AgentRules::Withheld,
                 true,
             )
@@ -9692,8 +9703,11 @@ mod tests {
         let res = engine.push_updates(
             local_dir.path(),
             upstream_dir.path(),
-            "/home/denniyahh",
-            "/home/denniyahh/.config",
+            &push_ctx(
+                local_dir.path(),
+                "/home/denniyahh",
+                "/home/denniyahh/.config",
+            ),
             AgentRules::Withheld,
             true,
         );
@@ -9737,8 +9751,11 @@ mod tests {
         let res = engine.push_updates(
             local_dir.path(),
             upstream_dir.path(),
-            "/home/denniyahh",
-            "/home/denniyahh/.config",
+            &push_ctx(
+                local_dir.path(),
+                "/home/denniyahh",
+                "/home/denniyahh/.config",
+            ),
             AgentRules::Withheld,
             true,
         );
@@ -10031,8 +10048,7 @@ mod tests {
                 let outcome = engine.push_updates(
                     project.path(),
                     root,
-                    "/home/fixture",
-                    "/home/fixture/.config",
+                    &push_ctx(project.path(), "/home/fixture", "/home/fixture/.config"),
                     AgentRules::Withheld,
                     true,
                 );
@@ -10304,8 +10320,7 @@ mod tests {
         let push_res = engine.push_updates(
             local_dir.path(),
             upstream_dir.path(),
-            "/home/alice",
-            "/home/alice/.config",
+            &push_ctx(local_dir.path(), "/home/alice", "/home/alice/.config"),
             AgentRules::Withheld,
             false, // Remote push in progress; do not commit ancestor yet!
         );
@@ -10417,8 +10432,7 @@ mod tests {
         let push_res = engine.push_updates(
             local_dir.path(),
             upstream_dir.path(),
-            user_home,
-            "/home/fixture/.config",
+            &push_ctx(local_dir.path(), user_home, "/home/fixture/.config"),
             AgentRules::Withheld,
             true,
         );

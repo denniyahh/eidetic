@@ -773,10 +773,6 @@ fn main() {
                 .as_ref()
                 .map(|b| b.home_dir().to_string_lossy().to_string())
                 .unwrap_or_else(|| std::env::var("HOME").unwrap_or_else(|_| ".".to_string()));
-            let xdg_config = base_dirs
-                .as_ref()
-                .map(|b| b.config_dir().to_string_lossy().to_string())
-                .unwrap_or_else(|| format!("{user_home}/.config"));
             let cache_dir = base_dirs
                 .as_ref()
                 .map(|b| b.cache_dir().join("ude"))
@@ -1132,8 +1128,7 @@ fn main() {
                         match engine.push_updates(
                             &local_project,
                             root_template_dir,
-                            &user_home,
-                            &xdg_config,
+                            &push_ctx,
                             agent_rules,
                             persist_immediately,
                         ) {

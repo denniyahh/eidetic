@@ -9168,8 +9168,7 @@ fn test_init_keeps_uncommitted_gitignore_when_template_is_absent() {
 }
 
 /// What push prints for the kept `.gitignore` it never publishes (D-13).
-const KEPT_OVERRIDE_LINE: &str =
-    ".gitignore: kept by init as a project-only override, never published";
+const KEPT_OVERRIDE_LINE: &str = ".gitignore: project-only override, not published";
 
 #[test]
 fn test_push_skips_init_kept_override() {

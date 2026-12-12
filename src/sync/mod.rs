@@ -557,6 +557,21 @@ pub enum ResolveOutcome {
     DroppedDeleted,
 }
 
+/// What `ude sync resolve <file> --project-only` or `--publish` did to the file's
+/// project-only mark (D-27).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverrideMark {
+    /// The file was marked. `unchanged_locally` is true when the local file still
+    /// equals its recorded ancestor, so the next pull or re-init clears the mark (D-26).
+    Marked { unchanged_locally: bool },
+    /// The file was already marked; nothing was written.
+    AlreadyMarked,
+    /// The mark was removed; push publishes the file again.
+    Unmarked,
+    /// The file was not marked; nothing was written.
+    NotMarked,
+}
+
 /// Interval between attempts to take a contended remote cache lock.
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -1628,6 +1643,43 @@ impl SyncEngine {
         Ok(outcome)
     }
 
+    /// Marks (`project_only`) or unmarks the managed file `rel` as a project-only
+    /// override by hand (D-27): push never publishes a marked file. Offline: reads only
+    /// `state.json` and the local file. The open conflict record, if any, is never read
+    /// or changed. A no-op (`AlreadyMarked`, `NotMarked`) writes nothing.
+    pub fn set_project_override(
+        &self,
+        local_root: &Path,
+        rel: &Path,
+        project_only: bool,
+    ) -> Result<OverrideMark, String> {
+        let rel = managed_resolve_target(rel)?;
+        require_state_file(local_root)?;
+        let mut state = ProjectState::load_from_dir(local_root)?;
+        let outcome = if project_only {
+            let Some(ancestor) = state.get_ancestor_hash(rel).map(String::from) else {
+                return Err(format!(
+                    "{} is not tracked; run ude init or ude sync pull first",
+                    rel.display()
+                ));
+            };
+            if state.is_project_override(rel) {
+                return Ok(OverrideMark::AlreadyMarked);
+            }
+            let unchanged_locally = read_resolve_local(local_root, rel)?
+                .is_some_and(|bytes| Self::fingerprint(&bytes) == ancestor);
+            state.mark_project_override(rel);
+            OverrideMark::Marked { unchanged_locally }
+        } else {
+            if !state.clear_project_override(rel) {
+                return Ok(OverrideMark::NotMarked);
+            }
+            OverrideMark::Unmarked
+        };
+        state.stage_to_dir(local_root)?.commit()?;
+        Ok(outcome)
+    }
+
     /// Ensures a remote git repository is cached locally and updated.
     /// Serializes concurrent access via an advisory lockfile (`.lock`).
     pub fn ensure_remote_repo(
@@ -2354,9 +2406,10 @@ impl SyncEngine {
                 _ => {}
             }
 
-            // A file init kept over the shared template is this project's own: an edit,
-            // a new file or a deletion of it never reaches the template every project
-            // shares (D-13). Skipped and reported; the rest is still published.
+            // A project-only override (marked by init or by hand) is this project's own:
+            // an edit, a new file or a deletion of it never reaches the template every
+            // project shares (D-13, D-27). Skipped and reported; the rest is still
+            // published.
             if state.project_override
                 && matches!(
                     state.status,
@@ -4727,6 +4780,18 @@ fn validate_safe_write_target(local_root: &Path, rel_path: &Path) -> Result<Path
     }
 
     Ok(target)
+}
+
+/// Refuses a project with no `.ude/state.json`: [`ProjectState::load_from_dir`] reads a
+/// missing file as an empty state, which must not be created by a mark or take.
+fn require_state_file(local_root: &Path) -> Result<(), String> {
+    if fs::symlink_metadata(local_root.join(STATE_FILE_REL)).is_err() {
+        return Err(format!(
+            "No {STATE_FILE_REL} in {}; run ude init first",
+            local_root.display()
+        ));
+    }
+    Ok(())
 }
 
 /// The [`MANAGED_FILES`] entry `rel` names. Refuses absolute paths, `..` and every

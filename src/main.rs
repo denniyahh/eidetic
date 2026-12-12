@@ -507,8 +507,16 @@ fn main() {
             match sync_args.action {
                 // Resolve is offline: it reads only state.json and the local file, so it
                 // runs before (and without) any remote cache access or lock.
-                cli::SyncAction::Resolve { file } => {
-                    run_sync_resolve(&engine, &local_project, &file);
+                cli::SyncAction::Resolve {
+                    file,
+                    project_only,
+                    publish,
+                } => {
+                    if project_only || publish {
+                        run_sync_mark(&engine, &local_project, &file, project_only);
+                    } else {
+                        run_sync_resolve(&engine, &local_project, &file);
+                    }
                 }
                 cli::SyncAction::Status => {
                     let (root_template_dir, _remote_checkout_root, remote_cache) =
@@ -952,7 +960,7 @@ fn main() {
                                 }
                                 for file in &skipped_overrides {
                                     eprintln!(
-                                        "  {} {}: kept by init as a project-only override, never published",
+                                        "  {} {}: project-only override, not published",
                                         "!".yellow(),
                                         file.display()
                                     );
@@ -1815,6 +1823,48 @@ fn run_sync_resolve(engine: &sync::SyncEngine, local_project: &Path, file: &Path
                 sync::ResolveOutcome::DroppedDeleted => "deletion accepted; tracking removed",
             };
             println!("  {} Resolved {}: {meaning}", "✓".green(), file.display());
+        }
+        Err(e) => {
+            eprintln!("  {} {e}", "✗".red());
+            std::process::exit(EXIT_HARD_FAILURE);
+        }
+    }
+}
+
+/// `ude sync resolve <file> --project-only` (`project_only`) or `--publish`: prints what
+/// changed, or the error to stderr with exit [`EXIT_HARD_FAILURE`] (D-27). Offline.
+fn run_sync_mark(engine: &sync::SyncEngine, local_project: &Path, file: &Path, project_only: bool) {
+    let shown = file.display();
+    match engine.set_project_override(local_project, file, project_only) {
+        Ok(sync::OverrideMark::Marked { unchanged_locally }) => {
+            println!(
+                "  {} Marked {shown} as a project-only override: push never publishes it (ude sync resolve {shown} --publish makes your version publishable again)",
+                "✓".green()
+            );
+            if unchanged_locally {
+                println!(
+                    "  {} {shown} has no local change, so the next ude sync pull clears this mark, and so does a re-run of ude init while the file matches the shared template",
+                    "ℹ".blue()
+                );
+            }
+        }
+        Ok(sync::OverrideMark::AlreadyMarked) => {
+            println!(
+                "  {} {shown} is already a project-only override",
+                "✓".green()
+            );
+        }
+        Ok(sync::OverrideMark::Unmarked) => {
+            println!(
+                "  {} {shown} is publishable again: the next ude sync push publishes your local version over the shared template",
+                "✓".green()
+            );
+        }
+        Ok(sync::OverrideMark::NotMarked) => {
+            println!(
+                "  {} {shown} is not a project-only override; nothing to change",
+                "✓".green()
+            );
         }
         Err(e) => {
             eprintln!("  {} {e}", "✗".red());

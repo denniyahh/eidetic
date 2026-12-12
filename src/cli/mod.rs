@@ -116,9 +116,18 @@ pub enum SyncAction {
         #[arg(long)]
         pr: bool,
     },
-    /// Mark a conflicted file as resolved using its current local state
+    /// Resolve a conflicted file with its current local state, or mark or unmark it as
+    /// project-only
     Resolve {
         /// Managed file path relative to the project root
         file: PathBuf,
+
+        /// Keep this file out of the shared template store: push never publishes it
+        #[arg(long, conflicts_with = "publish")]
+        project_only: bool,
+
+        /// Make a project-only file publishable again
+        #[arg(long)]
+        publish: bool,
     },
 }

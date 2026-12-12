@@ -8928,6 +8928,76 @@ fn test_stale_clone_override_clears_after_pull() {
     );
 }
 
+/// D-26: re-running init clears the mark of a recorded file once it matches the render
+/// again, so an ordinary edit to it then publishes. Re-init before the file matches
+/// keeps the mark (control).
+#[test]
+fn test_reinit_clears_override_once_file_matches() {
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let ude = sync_cli(temp.path());
+    let machine_a = project_with_local_templates(temp.path(), "machine_a");
+    git.run(temp.path(), &["init", "-q", &machine_a.to_string_lossy()]);
+    reinit_rust(&ude, &machine_a);
+    git.run(&machine_a, &["add", "-A"]);
+    commit_without_project_hooks(&git, &machine_a, "chore: init");
+    append_to(&machine_a.join(".gitconfig"), "[alias]\n\tco = checkout\n");
+    git.run(&machine_a, &["add", ".gitconfig"]);
+    commit_without_project_hooks(&git, &machine_a, "chore: team gitconfig");
+
+    let machine_b = temp.path().join("machine_b");
+    git.run(
+        temp.path(),
+        &[
+            "clone",
+            "-q",
+            &machine_a.to_string_lossy(),
+            &machine_b.to_string_lossy(),
+        ],
+    );
+    let init = init_output(&ude, &machine_b);
+    assert_eq!(
+        state_json(&machine_b)["project_overrides"],
+        serde_json::json!([".gitconfig"]),
+        "precondition: the differing committed .gitconfig is marked: {init}"
+    );
+    let cleared_line =
+        ".gitconfig: matches the shared template again; no longer a project-only override";
+
+    // Control: re-init while the file still differs keeps the mark.
+    let again = init_output(&ude, &machine_b);
+    assert!(!again.contains(cleared_line), "{again}");
+    assert_eq!(
+        state_json(&machine_b)["project_overrides"],
+        serde_json::json!([".gitconfig"]),
+        "re-init cleared the mark of a file that still differs: {again}"
+    );
+
+    // GITCONFIG_TEMPLATE has no logic, so its bytes are the render.
+    let store = machine_b.join(GITCONFIG_TEMPLATE);
+    fs::write(machine_b.join(".gitconfig"), fs::read(&store).unwrap()).unwrap();
+    let reinit = init_output(&ude, &machine_b);
+    assert!(reinit.contains(cleared_line), "{reinit}");
+    let state = state_json(&machine_b);
+    assert!(
+        state["project_overrides"]
+            .as_array()
+            .is_none_or(|keys| keys.is_empty()),
+        "re-init left the mark on a file equal to the render: {state}\n{reinit}"
+    );
+
+    append_to(&machine_b.join(".gitconfig"), "# team note\n");
+    let push = ude(&machine_b, &["sync", "push"]);
+    let out = outputs(&push);
+    assert_eq!(push.status.code(), Some(0), "{out}");
+    assert!(
+        fs::read_to_string(&store)
+            .unwrap()
+            .ends_with("# team note\n"),
+        "{out}"
+    );
+}
+
 #[test]
 fn test_first_init_in_monorepo_subdir_keeps_committed_edits() {
     let temp = tempdir().unwrap();

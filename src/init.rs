@@ -206,6 +206,9 @@ pub struct InitReport {
     pub unmanaged_local: Vec<PathBuf>,
     /// Tracked files that are missing, with what sync sees for each (D-15).
     pub missing: Vec<(PathBuf, Option<sync::SyncStatus>)>,
+    /// Recorded files whose project-only mark this init cleared because their bytes
+    /// match the render again (D-26), in managed-path order.
+    pub cleared_overrides: Vec<PathBuf>,
 }
 
 /// An explicit `--type` that differs from the recorded type (D-12 WR-02).
@@ -1055,6 +1058,80 @@ mod tests {
                 }
                 _ => assert!(marked, "{row}: a differing .gitignore was not marked"),
             }
+        }
+    }
+
+    /// D-26: re-init clears the mark of a recorded file whose bytes match the render
+    /// (CRLF-insensitive) and keeps it when they differ, when the template is gone or
+    /// when the file is absent. Re-init still writes nothing for a recorded file.
+    #[test]
+    fn test_plan_init_clears_matching_override() {
+        let gitignore = Path::new(".gitignore");
+        // (row, local bytes: None = absent, Some(None) = the render, remove the template)
+        type Row = (&'static str, Option<Option<&'static [u8]>>, bool, bool);
+        let rows: [Row; 5] = [
+            ("a: equal to the render", Some(None), false, true),
+            ("b: the render with CRLF", Some(None), false, true),
+            ("c: differs", Some(Some(b"secrets/\n")), false, false),
+            ("d: template removed", Some(None), true, false),
+            ("e: file absent", None, false, false),
+        ];
+        for (row, local, remove_template, clears) in rows {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().join("templates");
+            copy_templates(&root);
+            let project = temp.path().join("project");
+            fs::create_dir_all(&project).unwrap();
+            let ctx = fixture_ctx(temp.path(), &project, "rust");
+            let renderer = template::TemplateRenderer::new();
+            let render = crate::kept_ancestor(&renderer, Some(&root), gitignore, &ctx)
+                .unwrap()
+                .unwrap();
+            if remove_template {
+                fs::remove_file(root.join("projects/generic/gitignore.repo")).unwrap();
+            }
+            if let Some(bytes) = local {
+                let bytes = match bytes {
+                    Some(bytes) => bytes.to_vec(),
+                    None if row.starts_with('b') => String::from_utf8(render.clone())
+                        .unwrap()
+                        .replace('\n', "\r\n")
+                        .into_bytes(),
+                    None => render.clone(),
+                };
+                fs::write(project.join(".gitignore"), bytes).unwrap();
+            }
+            let mut prior = sync::ProjectState::default();
+            prior.record_file(
+                gitignore,
+                sync::SyncEngine::fingerprint(&render),
+                Some(String::from_utf8(render.clone()).unwrap()),
+            );
+            prior.mark_project_override(gitignore);
+            let plan = plan_init(&InitInputs {
+                project: &project,
+                prior_state: &prior,
+                ctx: &ctx,
+                renderer: &renderer,
+                template_root: &root,
+                mempalace: false,
+                graphify: false,
+                backup_stamp: "20000229T000000Z",
+                explicit_type: Some("rust"),
+            })
+            .unwrap();
+            assert_eq!(action_for(&plan, ".gitignore"), &InitAction::Skip, "{row}");
+            assert_eq!(
+                plan.state.is_project_override(gitignore),
+                !clears,
+                "{row}: wrong mark after re-init"
+            );
+            let expected: Vec<PathBuf> = if clears {
+                vec![PathBuf::from(".gitignore")]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(plan.report.cleared_overrides, expected, "{row}");
         }
     }
 

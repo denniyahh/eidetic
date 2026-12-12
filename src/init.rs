@@ -952,6 +952,107 @@ mod tests {
     }
 
     #[test]
+    fn test_kept_differs_rows() {
+        let template: &[u8] = b"line one\nline two\n";
+        for (kept, template, expected, row) in [
+            (template, Some(template), false, "identical bytes"),
+            (
+                &b"line one\r\nline two\r\n"[..],
+                Some(template),
+                false,
+                "CRLF against an LF template",
+            ),
+            (
+                &b"line one\nline 2\n"[..],
+                Some(template),
+                true,
+                "one changed line",
+            ),
+            (template, None, true, "no template"),
+            (&b""[..], Some(template), true, "empty kept bytes"),
+        ] {
+            assert_eq!(kept_differs(kept, template), expected, "{row}");
+        }
+    }
+
+    #[test]
+    fn test_plan_init_marks_only_differing_gitignore() {
+        let rendered = |root: &Path, ctx: &template::TemplateContext| {
+            crate::kept_ancestor(
+                &template::TemplateRenderer::new(),
+                Some(root),
+                Path::new(".gitignore"),
+                ctx,
+            )
+            .unwrap()
+        };
+        // (row, existing .gitignore or None for the render, remove the template)
+        let rows: [(&str, Option<&[u8]>, bool); 4] = [
+            ("a: equal to the render", None, false),
+            ("b: own rules", Some(b"secrets/\n"), false),
+            ("c: no template", Some(b"secrets/\n"), true),
+            ("d: Graphify block appended", Some(b"target/\n"), false),
+        ];
+        for (row, existing, remove_template) in rows {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().join("templates");
+            copy_templates(&root);
+            if remove_template {
+                fs::remove_file(root.join("projects/generic/gitignore.repo")).unwrap();
+            }
+            let project = temp.path().join("project");
+            fs::create_dir_all(&project).unwrap();
+            let ctx = fixture_ctx(temp.path(), &project, "rust");
+            let render = rendered(&root, &ctx);
+            assert_eq!(render.is_none(), remove_template, "{row}");
+            let bytes = existing.map_or_else(|| render.clone().unwrap(), <[u8]>::to_vec);
+            fs::write(project.join(".gitignore"), &bytes).unwrap();
+            let renderer = template::TemplateRenderer::new();
+            let prior = sync::ProjectState::default();
+            let plan = plan_init(&InitInputs {
+                project: &project,
+                prior_state: &prior,
+                ctx: &ctx,
+                renderer: &renderer,
+                template_root: &root,
+                mempalace: false,
+                graphify: false,
+                backup_stamp: "20000229T000000Z",
+                explicit_type: Some("rust"),
+            })
+            .unwrap();
+            let marked = plan.state.is_project_override(Path::new(".gitignore"));
+            match row.chars().next() {
+                Some('a') => {
+                    assert_eq!(
+                        action_for(&plan, ".gitignore"),
+                        &InitAction::KeepGitignore { append: None },
+                        "{row}"
+                    );
+                    assert!(
+                        !marked,
+                        "{row}: a .gitignore equal to the render was marked"
+                    );
+                }
+                Some('d') => {
+                    let InitAction::KeepGitignore {
+                        append: Some(appended),
+                    } = action_for(&plan, ".gitignore")
+                    else {
+                        panic!("{row}: expected the Graphify block appended");
+                    };
+                    assert_ne!(Some(appended), render.as_ref(), "{row}");
+                    assert!(
+                        marked,
+                        "{row}: a differing appended .gitignore was not marked"
+                    );
+                }
+                _ => assert!(marked, "{row}: a differing .gitignore was not marked"),
+            }
+        }
+    }
+
+    #[test]
     fn test_utc_backup_stamp_rows() {
         for (secs, expected) in [
             (0, "19700101T000000Z"),

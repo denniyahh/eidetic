@@ -8757,6 +8757,66 @@ fn test_clone_init_edit_push_publishes() {
     );
 }
 
+/// D-25 positive control: a committed team edit that differs from the render is still
+/// marked in a fresh clone, and push from the clone skips it while publishing an
+/// ordinary edit in the same push.
+#[test]
+fn test_fresh_clone_marks_only_differing_committed_files() {
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let ude = sync_cli(temp.path());
+    let machine_a = project_with_local_templates(temp.path(), "machine_a");
+    git.run(temp.path(), &["init", "-q", &machine_a.to_string_lossy()]);
+    reinit_rust(&ude, &machine_a);
+    git.run(&machine_a, &["add", "-A"]);
+    commit_without_project_hooks(&git, &machine_a, "chore: init");
+    append_to(&machine_a.join(".gitconfig"), "[alias]\n\tco = checkout\n");
+    git.run(&machine_a, &["add", ".gitconfig"]);
+    commit_without_project_hooks(&git, &machine_a, "chore: team gitconfig");
+
+    let machine_b = temp.path().join("machine_b");
+    git.run(
+        temp.path(),
+        &[
+            "clone",
+            "-q",
+            &machine_a.to_string_lossy(),
+            &machine_b.to_string_lossy(),
+        ],
+    );
+    assert!(!machine_b.join(".ude/state.json").exists());
+    let init = init_output(&ude, &machine_b);
+    let state = state_json(&machine_b);
+    assert_eq!(
+        state["project_overrides"],
+        serde_json::json!([".gitconfig"]),
+        "only the committed file that differs from the render is an override: {init}"
+    );
+
+    let store = machine_b.join(GITCONFIG_TEMPLATE);
+    let store_before = fs::read(&store).unwrap();
+    append_to(&machine_b.join(".gitconfig"), "# team note\n");
+    append_to(
+        &machine_b.join("scripts/check-in-container.sh"),
+        "# clone edit\n",
+    );
+    let push = ude(&machine_b, &["sync", "push"]);
+    let out = outputs(&push);
+    assert_eq!(push.status.code(), Some(1), "{out}");
+    assert!(
+        line_with(&out, ".gitconfig:").contains("project-only override"),
+        "{out}"
+    );
+    assert_eq!(
+        fs::read(&store).unwrap(),
+        store_before,
+        "push published the kept .gitconfig: {out}"
+    );
+    // Negative control: the ordinary edit in the same push still publishes.
+    let published = fs::read_to_string(machine_b.join(CONTAINER_TEMPLATE)).unwrap();
+    assert!(published.ends_with("# clone edit\n"), "{out}\n{published}");
+}
+
 #[test]
 fn test_first_init_in_monorepo_subdir_keeps_committed_edits() {
     let temp = tempdir().unwrap();

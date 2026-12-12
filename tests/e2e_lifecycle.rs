@@ -8495,6 +8495,191 @@ fn test_typesafe_http_status_gate() {
     }
 }
 
+/// D-28 / WR-03: a project-only `.agents/AGENTS.md` is never sent to TypeSafe, and
+/// neither a verdict nor a local secret finding in it can stop the push of other files.
+/// Every row runs against the loopback fixture only; unmarked controls show the same
+/// edits do reach the endpoint or stop at the Security Gate.
+#[cfg(unix)]
+#[test]
+fn test_typesafe_skips_project_only_agent_rules() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// Answers every request with HTTP 200 and `body`; the handle returns the number
+    /// of accepted connections once `stop` is signalled.
+    fn serve(
+        listener: TcpListener,
+        body: String,
+    ) -> (mpsc::Sender<()>, std::thread::JoinHandle<usize>) {
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (done, stop) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let mut connections = 0;
+            loop {
+                let (stream, _) = match listener.accept() {
+                    Ok(connection) => connection,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if !matches!(
+                            stop.recv_timeout(Duration::from_millis(10)),
+                            Err(mpsc::RecvTimeoutError::Timeout)
+                        ) {
+                            break;
+                        }
+                        continue;
+                    }
+                    Err(error) => panic!("loopback accept failed: {error}"),
+                };
+                connections += 1;
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                stream
+                    .set_write_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = BufReader::new(stream);
+                let mut line = String::new();
+                let mut length = 0;
+                loop {
+                    line.clear();
+                    if request.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse::<usize>().unwrap_or(0);
+                    }
+                }
+                let mut payload = vec![0; length.min(1024 * 1024)];
+                let _ = request.read_exact(&mut payload);
+                let _ = request.get_mut().write_all(response.as_bytes());
+            }
+            connections
+        });
+        (done, server)
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Row {
+        Marked,
+        UnmarkedControl,
+        MarkedSecret,
+        UnmarkedSecretControl,
+        UnreadableState,
+    }
+    let body = typesafe_choice_reply("policy_shift", 0.95, [0.025, 0.025, 0.95]).to_string();
+    let scanner_fixture = cli_token();
+    for row in [
+        Row::Marked,
+        Row::UnmarkedControl,
+        Row::MarkedSecret,
+        Row::UnmarkedSecretControl,
+        Row::UnreadableState,
+    ] {
+        let temp = tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let ude = typesafe_loopback_cli(temp.path(), listener.local_addr().unwrap().port());
+        let project = project_with_plain_agents(temp.path(), "project");
+        reinit_rust(&ude, &project);
+        let agents = project.join(".agents/AGENTS.md");
+        append_to(&agents, &format!("\n{TYPESAFE_OUTBOUND_EDIT}\n"));
+        append_to(&project.join(".gitconfig"), "# Ordinary local edit\n");
+        if matches!(row, Row::MarkedSecret | Row::UnmarkedSecretControl) {
+            append_to(&agents, &format!("\nexport TOKEN={scanner_fixture}\n"));
+        }
+        if matches!(row, Row::Marked | Row::MarkedSecret) {
+            let mark = ude(
+                &project,
+                &["sync", "resolve", ".agents/AGENTS.md", "--project-only"],
+            );
+            assert_eq!(mark.status.code(), Some(0), "{row:?}: {}", outputs(&mark));
+        }
+        if row == Row::UnreadableState {
+            fs::write(project.join(".ude/state.json"), "{").unwrap();
+        }
+        let agents_template = project.join(AGENTS_TEMPLATE);
+        let gitconfig_template = project.join(GITCONFIG_TEMPLATE);
+        let agents_before = fs::read(&agents_template).unwrap();
+        let gitconfig_before = fs::read(&gitconfig_template).unwrap();
+
+        let (done, server) = serve(listener, body.clone());
+        let push = ude(&project, &["sync", "push"]);
+        done.send(()).unwrap();
+        let connections = server.join().unwrap();
+        let output = outputs(&push);
+        let stdout = String::from_utf8_lossy(&push.stdout);
+        let stderr = String::from_utf8_lossy(&push.stderr);
+        let gitconfig_published = fs::read_to_string(&gitconfig_template)
+            .unwrap()
+            .contains("# Ordinary local edit");
+
+        assert!(
+            !output.contains(&scanner_fixture),
+            "{row:?}: fixture marker reached diagnostics"
+        );
+        match row {
+            Row::Marked | Row::MarkedSecret => {
+                assert_eq!(connections, 0, "{row:?}: TypeSafe was contacted: {output}");
+                assert!(
+                    stdout.contains(
+                        "TypeSafe check not needed: .agents/AGENTS.md is a project-only override; push never publishes it"
+                    ),
+                    "{row:?}: {output}"
+                );
+                assert!(
+                    output.contains(".agents/AGENTS.md: project-only override, not published"),
+                    "{row:?}: {output}"
+                );
+                assert!(
+                    !output.contains("Security Gate: Secret detected"),
+                    "{row:?}: {output}"
+                );
+                assert!(
+                    gitconfig_published,
+                    "{row:?}: the ordinary file was not published: {output}"
+                );
+                assert_eq!(
+                    fs::read(&agents_template).unwrap(),
+                    agents_before,
+                    "{row:?}: {output}"
+                );
+                assert_eq!(push.status.code(), Some(1), "{row:?}: {output}");
+            }
+            Row::UnmarkedControl => {
+                assert!(connections >= 1, "control never reached TypeSafe: {output}");
+                assert!(stderr.contains("[policy_shift]"), "{output}");
+                assert_eq!(fs::read(&gitconfig_template).unwrap(), gitconfig_before);
+                assert_eq!(push.status.code(), Some(1), "{output}");
+            }
+            Row::UnmarkedSecretControl => {
+                assert_eq!(connections, 0, "{output}");
+                assert!(
+                    stderr.contains(".agents/AGENTS.md")
+                        && stderr.contains("GitHub Personal Access Token"),
+                    "{output}"
+                );
+                assert_eq!(fs::read(&gitconfig_template).unwrap(), gitconfig_before);
+                assert_eq!(push.status.code(), Some(1), "{output}");
+            }
+            Row::UnreadableState => {
+                assert_eq!(connections, 0, "{row:?}: TypeSafe was contacted: {output}");
+                assert_ne!(push.status.code(), Some(0), "{output}");
+                assert!(
+                    stderr.contains("TypeSafe check skipped: could not read .ude/state.json"),
+                    "{output}"
+                );
+            }
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn test_typesafe_key_is_not_passed_on_the_curl_command_line() {

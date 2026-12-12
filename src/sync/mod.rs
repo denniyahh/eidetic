@@ -1355,15 +1355,28 @@ impl SyncEngine {
             let raw_text = original
                 .as_deref()
                 .and_then(|b| std::str::from_utf8(b).ok());
+            // A template that fails to render stops the scan (D-15): comparing against
+            // its raw text could call the file In Sync or publishable on the wrong basis.
+            // Raw text is compared only for a file that is not a template (or a scan
+            // without a render context, which only tests make).
             let rendered = match (raw_text, upstream_path.as_deref(), ctx) {
                 (Some(text), Some(path), Some(ctx))
                     if crate::template::should_render(path, text) =>
                 {
-                    renderer.render_str(text, ctx).ok()
+                    Some(renderer.render_str_checked(text, ctx).map_err(|failure| {
+                        format!(
+                            "cannot render shared template {}: {}",
+                            shared_template_display(upstream_root, path),
+                            failure.describe()
+                        )
+                    })?)
                 }
                 _ => None,
             };
-            let upstream_content = rendered.as_deref().or(raw_text);
+            let upstream_content = match rendered.as_deref() {
+                Some(text) => Some(text),
+                None => raw_text,
+            };
             let upstream_hash = upstream_content
                 .map(str::as_bytes)
                 .or(original.as_deref())
@@ -4771,6 +4784,16 @@ pub(crate) fn template_bytes_have_logic(template: &Path, bytes: &[u8]) -> bool {
     ["{{", "{%", "{#"]
         .iter()
         .any(|marker| text.contains(marker))
+}
+
+/// `path` as a shared template path (`projects/...`) relative to `upstream_root`,
+/// never the absolute cache path; the file name when it is not below the root.
+pub fn shared_template_display(upstream_root: &Path, path: &Path) -> String {
+    path.strip_prefix(upstream_root)
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|_| path.file_name().map(PathBuf::from).unwrap_or_default())
+        .display()
+        .to_string()
 }
 
 /// Upstream template path for the managed project path `rel`, or `None` when `rel`

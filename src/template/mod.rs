@@ -1,5 +1,5 @@
 use directories::BaseDirs;
-use minijinja::Environment;
+use minijinja::{Environment, ErrorKind, UndefinedBehavior};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -234,18 +234,58 @@ pub struct RenderFailure {
     pub category: String,
     /// The 1-based line the engine reported, when it reported one.
     pub line: Option<usize>,
-    /// The undefined variable's name, only when it is safe to show.
+    /// The undefined variable's name, set only for an `undefined value` error and only
+    /// when it is a plain identifier path of at most 64 characters, one of the
+    /// template's undeclared variables, and clean under the sanitizer's secret scan
+    /// (D-16).
     pub variable: Option<String>,
 }
 
 impl RenderFailure {
-    /// `{category} at line {n}`, or `{category} at an unknown line`.
+    /// `{category} at line {n}`, or `{category} at an unknown line`, followed by
+    /// followed by ` (variable ` and the name in backticks, then `)`, when a safe name is known.
     pub fn describe(&self) -> String {
-        match self.line {
+        let base = match self.line {
             Some(line) => format!("{} at line {line}", self.category),
             None => format!("{} at an unknown line", self.category),
+        };
+        match &self.variable {
+            Some(name) => format!("{base} (variable `{name}`)"),
+            None => base,
         }
     }
+}
+
+/// True when `text` matches `[A-Za-z_][A-Za-z0-9_.]*` and has at most 64 characters.
+fn is_plain_identifier_path(text: &str) -> bool {
+    let mut chars = text.chars();
+    text.len() <= 64
+        && chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+}
+
+/// The undefined variable named by `error`, when it passes the D-16 gates: the text
+/// the error's range covers is a plain identifier path, it is one of `template`'s
+/// undeclared variables (so a filter name such as `upper` is never reported), and the
+/// sanitizer finds no secret in it.
+fn safe_variable_name(
+    template_str: &str,
+    error: &minijinja::Error,
+    template: &minijinja::Template<'_, '_>,
+) -> Option<String> {
+    let name = template_str.get(error.range()?)?;
+    if !is_plain_identifier_path(name) || !template.undeclared_variables(true).contains(name) {
+        return None;
+    }
+    if crate::sanitizer::Sanitizer::new()
+        .scan_bytes(name.as_bytes(), Path::new(""))
+        .is_some()
+    {
+        return None;
+    }
+    Some(name.to_string())
 }
 
 pub struct TemplateRenderer {
@@ -262,6 +302,9 @@ impl TemplateRenderer {
     pub fn new() -> Self {
         let mut env = Environment::new();
         env.set_keep_trailing_newline(true);
+        // D-14: printing, iterating, concatenating or testing an undefined value is an
+        // error; `is defined`, `is undefined` and `default(..)` still work.
+        env.set_undefined_behavior(UndefinedBehavior::Strict);
         Self { env }
     }
 
@@ -285,8 +328,9 @@ impl TemplateRenderer {
         template_str: &str,
         ctx: &TemplateContext,
     ) -> Result<String, RenderFailure> {
-        // Only the error kind (a fixed description) and the line leave this function;
-        // the error's own Display and detail quote template text.
+        // Only the error kind (a fixed description), the line and a gated variable name
+        // leave this function; the error's own Display and detail quote template text.
+        // Compilation has no template yet, so a syntax error never carries a name.
         let reduce = |e: minijinja::Error| RenderFailure {
             category: e.kind().to_string(),
             line: e.line(),
@@ -295,7 +339,13 @@ impl TemplateRenderer {
         let mut env = self.env.clone();
         env.add_template("template", template_str).map_err(reduce)?;
         let tmpl = env.get_template("template").map_err(reduce)?;
-        tmpl.render(ctx).map_err(reduce)
+        tmpl.render(ctx).map_err(|e| RenderFailure {
+            category: e.kind().to_string(),
+            line: e.line(),
+            variable: (e.kind() == ErrorKind::UndefinedError)
+                .then(|| safe_variable_name(template_str, &e, &tmpl))
+                .flatten(),
+        })
     }
 }
 

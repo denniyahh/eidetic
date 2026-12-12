@@ -2627,6 +2627,79 @@ fn test_sync_push_pr_requires_remote() {
     }
 }
 
+#[test]
+fn test_auto_pr_plain_push_requires_remote() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    reinit_rust(&ude, &project);
+    let manifest = project.join(".ude.toml");
+    fs::write(&manifest, "[sync]\nauto_pr = true\n").unwrap();
+    let state = project.join(".ude/state.json");
+    let state_before = fs::read(&state).unwrap();
+    let tree_before = snapshot_tree(&project);
+
+    // No --pr flag: the config alone sends the push down the PR path, so it needs a remote.
+    let refused = ude(&project, &["sync", "push"]);
+    let text = outputs(&refused);
+    assert_eq!(refused.status.code(), Some(2), "{text}");
+    assert!(text.contains("requires a remote"), "{text}");
+    assert!(text.contains("sync.auto_pr"), "{text}");
+    assert!(!text.contains("Running Sanitization Gate"), "{text}");
+    assert_eq!(fs::read(&state).unwrap(), state_before);
+    assert_eq!(snapshot_tree(&project), tree_before);
+
+    // Negative control: the same project with auto_pr = false pushes directly.
+    fs::write(&manifest, "[sync]\nauto_pr = false\n").unwrap();
+    let direct = ude(&project, &["sync", "push"]);
+    assert_eq!(direct.status.code(), Some(0), "{}", outputs(&direct));
+}
+
+#[test]
+fn test_auto_pr_plain_push_takes_pr_path() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = temp.path().join("local_proj");
+    fs::create_dir_all(&project).unwrap();
+    reinit_rust(&ude, &project);
+    fs::write(project.join(".ude.toml"), "[sync]\nauto_pr = true\n").unwrap();
+
+    let state_file = project.join(".ude/state.json");
+    let ancestor = || {
+        let state: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&state_file).unwrap()).unwrap();
+        state["files"]["mise.toml"]["ancestor_hash"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mise_hash_before = ancestor();
+    let loc_mise = project.join("mise.toml");
+    let init_content = fs::read_to_string(&loc_mise).unwrap();
+    fs::write(&loc_mise, format!("{init_content}\n# Custom edit\n")).unwrap();
+
+    let git = GitFixture::new();
+    let remote_dir = temp.path().join("remote_dir");
+    git.run(temp.path(), &["init", "-b", "main", "remote_dir"]);
+    let tdir = remote_dir.join("templates/projects/agents");
+    fs::create_dir_all(&tdir).unwrap();
+    fs::write(tdir.join("mise.toml.jinja"), &init_content).unwrap();
+    git.run(&remote_dir, &["add", "-A"]);
+    git.run(&remote_dir, &["commit", "-m", "base commit"]);
+
+    // A plain push (no --pr) with auto_pr = true has the observables of --pr.
+    let remote = remote_dir.to_string_lossy();
+    let out = ude(&project, &["sync", "push", "--remote", &remote]);
+    let text = outputs(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("Proposed changes pushed to branch"), "{text}");
+    assert_eq!(
+        ancestor(),
+        mise_hash_before,
+        "an auto_pr push must not advance the ancestor state before the PR merges"
+    );
+}
+
 #[cfg(unix)]
 fn write_push_fixture_manifest(project: &Path, remote: &str) {
     let value = toml::Value::String(remote.into());

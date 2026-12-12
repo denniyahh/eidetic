@@ -5743,6 +5743,52 @@ fn test_template_vars_render_same_for_init_and_status() {
     assert_status_exit(&drift, 1, ".agents/AGENTS.md: Upstream Updated");
 }
 
+#[test]
+fn test_init_manifest_type_notice() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let recorded_type = |project: &Path| -> String {
+        let state = fs::read_to_string(project.join(".ude/state.json")).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&state).unwrap();
+        json["project_type"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+
+    let project = project_with_local_templates(temp.path(), "project");
+    let path = project.to_string_lossy().to_string();
+    let first = ude(&project, &["init", "--path", &path, "--type", "node"]);
+    assert_eq!(first.status.code(), Some(0), "{}", outputs(&first));
+    fs::write(
+        project.join(".ude.toml"),
+        "[matrix.project]\ntype = \"rust\"\n",
+    )
+    .unwrap();
+    let rerun = ude(&project, &["init", "--path", &path]);
+    let text = outputs(&rerun);
+    assert_eq!(rerun.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("matrix.project.type = rust") && text.contains("recorded type node"),
+        "{text}"
+    );
+    assert_eq!(recorded_type(&project), "node", "{text}");
+
+    // Negative control: with no manifest type the re-run prints no notice.
+    let control = project_with_local_templates(temp.path(), "control");
+    let control_path = control.to_string_lossy().to_string();
+    let first = ude(
+        &control,
+        &["init", "--path", &control_path, "--type", "node"],
+    );
+    assert_eq!(first.status.code(), Some(0), "{}", outputs(&first));
+    let rerun = ude(&control, &["init", "--path", &control_path]);
+    let text = outputs(&rerun);
+    assert_eq!(rerun.status.code(), Some(0), "{text}");
+    assert!(!text.contains("matrix.project.type"), "{text}");
+    assert_eq!(recorded_type(&control), "node", "{text}");
+}
+
 /// A `[vars]` value renders outward only: a push never writes it into the shared
 /// template store (TMPL-01 prohibition, T-04-06).
 #[test]

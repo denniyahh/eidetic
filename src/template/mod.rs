@@ -168,6 +168,26 @@ impl TemplateContext {
     }
 }
 
+/// Init's and sync's project type (D-23). RED stub: replaced in the GREEN commit.
+pub fn resolve_project_type(
+    _cli: Option<&str>,
+    _recorded: Option<&str>,
+    _manifest: Option<crate::manifest::ProjectKind>,
+    _project_dir: &Path,
+) -> String {
+    "rust".to_string()
+}
+
+/// The project type recorded in `.ude/state.json`. RED stub.
+pub fn recorded_project_type(_project_dir: &Path) -> Option<String> {
+    None
+}
+
+/// The project name every command renders with. RED stub.
+pub fn project_name_for(_project_dir: &Path) -> String {
+    "project".to_string()
+}
+
 /// The single render rule (SEC-04) shared by init, sync scan, sync pull and push's
 /// render-back check: a template is rendered when its path has the `.jinja` extension
 /// or its text contains `{{`. Anything else, and any template that is not UTF-8, is
@@ -250,6 +270,219 @@ impl TemplateRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+
+    #[test]
+    fn test_resolve_project_type_rows() {
+        use crate::manifest::ProjectKind;
+        let empty = tempfile::tempdir().unwrap();
+        let cargo = tempfile::tempdir().unwrap();
+        fs::write(cargo.path().join("Cargo.toml"), "").unwrap();
+        let node = tempfile::tempdir().unwrap();
+        fs::write(node.path().join("package.json"), "{}").unwrap();
+        let rows: [(
+            &str,
+            Option<&str>,
+            Option<&str>,
+            Option<ProjectKind>,
+            &Path,
+            &str,
+        ); 9] = [
+            (
+                "cli beats recorded",
+                Some("node"),
+                Some("rust"),
+                None,
+                empty.path(),
+                "node",
+            ),
+            (
+                "recorded beats manifest",
+                None,
+                Some("polyglot"),
+                Some(ProjectKind::Node),
+                empty.path(),
+                "polyglot",
+            ),
+            (
+                "manifest without a record",
+                None,
+                None,
+                Some(ProjectKind::Node),
+                empty.path(),
+                "node",
+            ),
+            (
+                "Cargo.toml detected",
+                None,
+                None,
+                None,
+                cargo.path(),
+                "rust",
+            ),
+            (
+                "package.json detected",
+                None,
+                None,
+                None,
+                node.path(),
+                "node",
+            ),
+            (
+                "nothing set, no files",
+                None,
+                None,
+                None,
+                empty.path(),
+                "rust",
+            ),
+            (
+                "cli generic detects",
+                Some("generic"),
+                None,
+                None,
+                node.path(),
+                "node",
+            ),
+            (
+                "cli generic, no files",
+                Some("generic"),
+                None,
+                None,
+                empty.path(),
+                "generic",
+            ),
+            (
+                "manifest generic detects",
+                None,
+                None,
+                Some(ProjectKind::Generic),
+                cargo.path(),
+                "rust",
+            ),
+        ];
+        for (label, cli, recorded, manifest, dir, expected) in rows {
+            assert_eq!(
+                resolve_project_type(cli, recorded, manifest, dir),
+                expected,
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_recorded_project_type_reads_state_tolerantly() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(recorded_project_type(dir.path()), None);
+        fs::create_dir_all(dir.path().join(".ude")).unwrap();
+        fs::write(
+            dir.path().join(".ude/state.json"),
+            r#"{"version":2,"project_type":"node"}"#,
+        )
+        .unwrap();
+        assert_eq!(recorded_project_type(dir.path()).as_deref(), Some("node"));
+        // A corrupt state file is the engine's to report, not this reader's.
+        fs::write(dir.path().join(".ude/state.json"), "{not json").unwrap();
+        assert_eq!(recorded_project_type(dir.path()), None);
+    }
+
+    #[test]
+    fn test_project_name_for_rows() {
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().join("real-proj");
+        fs::create_dir_all(&real).unwrap();
+        assert_eq!(project_name_for(&real), "real-proj");
+        #[cfg(unix)]
+        {
+            let link = root.path().join("link-name");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            assert_eq!(
+                project_name_for(&link),
+                "real-proj",
+                "a symlink gives its target's name"
+            );
+        }
+        assert_eq!(project_name_for(&root.path().join("not-yet")), "not-yet");
+        assert_eq!(project_name_for(Path::new("/")), "project");
+    }
+
+    fn roots(home: &str) -> ContextRoots {
+        ContextRoots {
+            home: home.to_string(),
+            xdg_config: format!("{home}/.config"),
+            xdg_data: format!("{home}/.local/share"),
+        }
+    }
+
+    #[test]
+    fn test_template_vars_namespace_isolated() {
+        let dir = tempfile::tempdir().unwrap();
+        let vars = BTreeMap::from([
+            ("project_name".to_string(), "evil".to_string()),
+            ("user_home".to_string(), "evil".to_string()),
+        ]);
+        let ctx = TemplateContext::build(dir.path(), &roots("/home/r"), "built", "rust", vars);
+        let rendered = TemplateRenderer::new()
+            .render_str(
+                "{{ project_name }}|{{ user_home }}|{{ vars.project_name }}|{{ vars.user_home }}",
+                &ctx,
+            )
+            .unwrap();
+        assert_eq!(rendered, "built|/home/r|evil|evil");
+
+        // The same key in the global and the project layer resolves to the project value.
+        let project = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        fs::create_dir_all(config.path().join("ude")).unwrap();
+        fs::write(
+            config.path().join("ude/config.toml"),
+            "[vars]\nteam = \"global\"\nonly_global = \"g\"\n",
+        )
+        .unwrap();
+        fs::write(
+            project.path().join(".ude.toml"),
+            "[vars]\nteam = \"project\"\n",
+        )
+        .unwrap();
+        let cfg =
+            crate::manifest::load_effective_config(project.path(), Some(config.path())).unwrap();
+        let ctx = TemplateContext::build(project.path(), &roots("/home/r"), "p", "rust", cfg.vars);
+        assert_eq!(
+            TemplateRenderer::new()
+                .render_str("{{ vars.team }} {{ vars.only_global }}", &ctx)
+                .unwrap(),
+            "project g"
+        );
+    }
+
+    #[test]
+    fn test_context_always_serializes_vars() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty =
+            TemplateContext::build(dir.path(), &roots("/home/r"), "p", "rust", BTreeMap::new());
+        let value = serde_json::to_value(&empty).unwrap();
+        assert_eq!(value["vars"], serde_json::json!({}));
+        // A guard on a missing key evaluates instead of erroring.
+        assert_eq!(
+            TemplateRenderer::new()
+                .render_str("{% if vars.x is defined %}x{% endif %}", &empty)
+                .unwrap(),
+            ""
+        );
+
+        let mut forward = BTreeMap::new();
+        forward.insert("a".to_string(), "1".to_string());
+        forward.insert("b".to_string(), "2".to_string());
+        let mut backward = BTreeMap::new();
+        backward.insert("b".to_string(), "2".to_string());
+        backward.insert("a".to_string(), "1".to_string());
+        let one = TemplateContext::build(dir.path(), &roots("/home/r"), "p", "rust", forward);
+        let two = TemplateContext::build(dir.path(), &roots("/home/r"), "p", "rust", backward);
+        assert_eq!(
+            serde_json::to_string(&one).unwrap(),
+            serde_json::to_string(&two).unwrap()
+        );
+    }
 
     #[test]
     fn test_should_render() {

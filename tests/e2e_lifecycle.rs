@@ -5756,6 +5756,21 @@ fn project_with_local_templates(root: &Path, name: &str) -> PathBuf {
     project
 }
 
+/// A logic-free agent rules template. The shipped `agents.md.jinja` renders its
+/// repository prose from `[vars]` behind guards (D-04), so push treats it as a
+/// template with logic and never publishes over it. Tests of the plain agent-template
+/// push path (SEC-05 approval, the TypeSafe check) install this one instead.
+const PLAIN_AGENTS_TEMPLATE: &str =
+    "# Agent Rules\n\n* Run `mise run check` before requesting review or opening a PR.\n";
+
+/// [`project_with_local_templates`] with [`PLAIN_AGENTS_TEMPLATE`] as its agent rules
+/// template.
+fn project_with_plain_agents(root: &Path, name: &str) -> PathBuf {
+    let project = project_with_local_templates(root, name);
+    fs::write(project.join(AGENTS_TEMPLATE), PLAIN_AGENTS_TEMPLATE).unwrap();
+    project
+}
+
 /// `ude init --type rust` on `project`, run from inside it; panics on failure.
 fn reinit_rust(ude: &impl Fn(&Path, &[&str]) -> Output, project: &Path) {
     let path = project.to_string_lossy().to_string();
@@ -6500,7 +6515,7 @@ fn test_status_and_push_agree_on_agent_rules_under_template_logic() {
 
     // Negative control: under a template without logic, --force is the remedy and it
     // publishes the edit.
-    let plain = project_with_local_templates(temp.path(), "plain");
+    let plain = project_with_plain_agents(temp.path(), "plain");
     reinit_rust(&ude, &plain);
     let edited = append_to(&plain.join(agents), "local agent rule\n");
     let status = outputs(&ude(&plain, &["sync", "status"]));
@@ -6674,7 +6689,7 @@ fn test_reinit_warns_that_push_deletes_template_of_missing_tracked_file() {
 fn test_reinit_missing_file_warning_follows_push_boundary() {
     let temp = tempdir().unwrap();
     let ude = sync_cli(temp.path());
-    let project = project_with_local_templates(temp.path(), "project");
+    let project = project_with_plain_agents(temp.path(), "project");
     reinit_rust(&ude, &project);
     for rel in [".agents/AGENTS.md", "scratch/new-worktree.sh", "mise.toml"] {
         fs::remove_file(project.join(rel)).unwrap();
@@ -7296,7 +7311,7 @@ const TYPESAFE_FIXTURE_EDIT: &str = "A benign rewording.";
 
 #[cfg(unix)]
 fn typesafe_edited_project(root: &Path, ude: &impl Fn(&Path, &[&str]) -> Output) -> PathBuf {
-    let project = project_with_local_templates(root, "project");
+    let project = project_with_plain_agents(root, "project");
     reinit_rust(ude, &project);
     append_to(
         &project.join(".agents/AGENTS.md"),
@@ -7348,7 +7363,7 @@ fn test_typesafe_evaluates_parameterized_rules() {
     let home = temp.path().join("fake_home");
     let xdg = home.join(".config");
     let (ude, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
-    let project = project_with_local_templates(temp.path(), "project");
+    let project = project_with_plain_agents(temp.path(), "project");
     let path = project.join(AGENTS_TEMPLATE);
     append_to(
         &path,
@@ -7385,7 +7400,7 @@ fn test_typesafe_authorised_remote_crlf_bytes() {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
     let (ude, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
-    let project = project_with_local_templates(temp.path(), "project");
+    let project = project_with_plain_agents(temp.path(), "project");
     let original = fs::read_to_string(project.join(AGENTS_TEMPLATE)).unwrap();
     let crlf = original.replace("\r\n", "\n").replace('\n', "\r\n");
     let bare = seed_mise_remote_at(&git, temp.path(), "agent-crlf", AGENTS_TEMPLATE, &crlf);
@@ -7473,7 +7488,7 @@ fn test_typesafe_upstream_secret_is_never_sent() {
     ] {
         let temp = tempdir().unwrap();
         let (ude, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
-        let project = project_with_local_templates(temp.path(), "project");
+        let project = project_with_plain_agents(temp.path(), "project");
         let upstream = project.join(AGENTS_TEMPLATE);
         let original = fs::read_to_string(&upstream).unwrap();
         let scanner_fixture = cli_token();
@@ -7558,7 +7573,7 @@ fn test_typesafe_never_sends_unscanned_or_unpublishable_text() {
             benign_typesafe_reply(),
             case != Case::MissingKey,
         );
-        let project = project_with_local_templates(temp.path(), "project");
+        let project = project_with_plain_agents(temp.path(), "project");
         let upstream = project.join(AGENTS_TEMPLATE);
         let agents = project.join(".agents/AGENTS.md");
         if case == Case::TemplateLogic {
@@ -7642,7 +7657,7 @@ fn test_typesafe_policy_shift_and_force() {
         let temp = tempdir().unwrap();
         let reply = typesafe_choice_reply(choice, 0.95, scores);
         let (ude, count) = typesafe_stub_reply(temp.path(), StubReply::Json(reply.to_string()));
-        let project = project_with_local_templates(temp.path(), "project");
+        let project = project_with_plain_agents(temp.path(), "project");
         reinit_rust(&ude, &project);
         append_to(
             &project.join(".agents/AGENTS.md"),
@@ -7792,7 +7807,7 @@ fn test_typesafe_states_every_unevaluated_outcome() {
         let key_set = !matches!(case, MissingKeyEdit | MissingKeyOtherEdit);
         let (ude, count) =
             typesafe_stub_reply_with_key(temp.path(), benign_typesafe_reply(), key_set);
-        let project = project_with_local_templates(temp.path(), "project");
+        let project = project_with_plain_agents(temp.path(), "project");
         let agent = project.join(".agents/AGENTS.md");
         let upstream = project.join(AGENTS_TEMPLATE);
 
@@ -7995,7 +8010,7 @@ fn test_typesafe_after_push_line_is_absent_under_pr() {
         )
         .unwrap();
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
-        let project = project_with_local_templates(temp.path(), "project");
+        let project = project_with_plain_agents(temp.path(), "project");
         reinit_rust(&ude, &project);
         let original = fs::read_to_string(project.join(AGENTS_TEMPLATE)).unwrap();
         let git = GitFixture::new();
@@ -8142,7 +8157,7 @@ fn test_push_typesafe_check_does_not_follow_symlinked_agents() {
     use std::os::unix::fs::symlink;
     let temp = tempdir().unwrap();
     let (ude, log) = typesafe_stub_cli(temp.path());
-    let project = project_with_local_templates(temp.path(), "project");
+    let project = project_with_plain_agents(temp.path(), "project");
     reinit_rust(&ude, &project);
     let private = temp.path().join("private_notes.md");
     fs::write(&private, "PRIVATE_PROSE_MARKER\n").unwrap();
@@ -8433,7 +8448,7 @@ fn test_typesafe_key_is_not_passed_on_the_curl_command_line() {
     let temp = tempdir().unwrap();
     let (ude, stdin_log) = typesafe_stub_cli(temp.path());
     let argv_log = temp.path().join("curl_argv.txt");
-    let project = project_with_local_templates(temp.path(), "project");
+    let project = project_with_plain_agents(temp.path(), "project");
     reinit_rust(&ude, &project);
     append_to(&project.join(".agents/AGENTS.md"), "\nA local rule edit.\n");
 

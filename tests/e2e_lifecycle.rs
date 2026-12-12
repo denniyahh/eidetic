@@ -9865,6 +9865,150 @@ fn test_resolve_marks_and_unmarks_project_only() {
     );
 }
 
+/// The `n` lines of `text` after the first line that mentions `needle`.
+fn lines_after<'a>(text: &'a str, needle: &str, n: usize) -> Vec<&'a str> {
+    text.lines()
+        .skip_while(|line| !line.contains(needle))
+        .skip(1)
+        .take(n)
+        .collect()
+}
+
+/// D-28 / T-04-46: no line that offers `--publish` may present it without saying it
+/// writes over the shared template.
+fn assert_publish_route_labelled(out: &str) {
+    for line in out.lines().filter(|line| line.contains("--publish")) {
+        assert!(
+            line.contains("over it") || line.contains("as well"),
+            "--publish offered without its label: {line}\n{out}"
+        );
+    }
+}
+
+/// D-28 / WR-02: status never says "ready to push" or "push to propagate" for a file
+/// push skips. A marked file reads as a project-only override, followed by both routes,
+/// the shared template first; an unmarked file keeps its hint; the exit code stays 1.
+#[test]
+fn test_status_never_says_ready_to_push_for_override() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    reinit_rust(&ude, &project);
+    append_to(&project.join(".gitconfig"), "# local note\n");
+
+    let control = ude(&project, &["sync", "status"]);
+    let control_out = outputs(&control);
+    assert_eq!(control.status.code(), Some(1), "{control_out}");
+    assert!(
+        line_with(&control_out, ".gitconfig").contains("ready to push"),
+        "control: an unmarked edit must keep its hint: {control_out}"
+    );
+    assert_publish_route_labelled(&control_out);
+
+    let mark = ude(
+        &project,
+        &["sync", "resolve", ".gitconfig", "--project-only"],
+    );
+    assert_eq!(mark.status.code(), Some(0), "{}", outputs(&mark));
+
+    let marked = ude(&project, &["sync", "status"]);
+    let marked_out = outputs(&marked);
+    assert_eq!(marked.status.code(), Some(1), "{marked_out}");
+    let line = line_with(&marked_out, ".gitconfig:");
+    assert!(
+        line.contains("Locally Modified (project-only override, not published)"),
+        "{marked_out}"
+    );
+    assert!(!line.contains("ready to push"), "{marked_out}");
+    let routes = lines_after(&marked_out, ".gitconfig: Locally Modified", 2);
+    assert_eq!(routes.len(), 2, "{marked_out}");
+    assert!(
+        routes[0]
+            .contains("to take the shared template: ude sync resolve .gitconfig --take-template"),
+        "{marked_out}"
+    );
+    assert!(
+        routes[1]
+            .contains("to publish your version over it: ude sync resolve .gitconfig --publish"),
+        "{marked_out}"
+    );
+    assert_publish_route_labelled(&marked_out);
+
+    fs::remove_file(project.join(".gitconfig")).unwrap();
+    let deleted = ude(&project, &["sync", "status"]);
+    let deleted_out = outputs(&deleted);
+    assert_eq!(deleted.status.code(), Some(1), "{deleted_out}");
+    let line = line_with(&deleted_out, ".gitconfig:");
+    assert!(
+        line.contains("Deleted locally (project-only override, deletion not published)"),
+        "{deleted_out}"
+    );
+    assert!(!line.contains("push to propagate"), "{deleted_out}");
+    let routes = lines_after(&deleted_out, ".gitconfig: Deleted locally", 2);
+    assert_eq!(routes.len(), 2, "{deleted_out}");
+    assert!(
+        routes[0].contains(
+            "to restore it from the shared template: ude sync resolve .gitconfig --take-template"
+        ),
+        "{deleted_out}"
+    );
+    assert!(
+        routes[1].contains(
+            "to delete the shared template as well: ude sync resolve .gitconfig --publish"
+        ),
+        "{deleted_out}"
+    );
+    assert_publish_route_labelled(&deleted_out);
+}
+
+/// D-28: pull's advice for a locally deleted marked file names the override and the
+/// shared-template route first, never "push to propagate"; an unmarked deletion keeps
+/// its advice.
+#[test]
+fn test_pull_advice_honours_override() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+
+    let control_project = project_with_local_templates(temp.path(), "control");
+    reinit_rust(&ude, &control_project);
+    fs::remove_file(control_project.join(".gitconfig")).unwrap();
+    let control = ude(&control_project, &["sync", "pull"]);
+    let control_out = outputs(&control);
+    assert!(
+        line_with(&control_out, ".gitconfig").contains("push to propagate"),
+        "control: an unmarked deletion keeps its advice: {control_out}"
+    );
+
+    let project = project_with_local_templates(temp.path(), "project");
+    reinit_rust(&ude, &project);
+    append_to(&project.join(".gitconfig"), "# local note\n");
+    let mark = ude(
+        &project,
+        &["sync", "resolve", ".gitconfig", "--project-only"],
+    );
+    assert_eq!(mark.status.code(), Some(0), "{}", outputs(&mark));
+    fs::remove_file(project.join(".gitconfig")).unwrap();
+
+    let pull = ude(&project, &["sync", "pull"]);
+    let pull_out = outputs(&pull);
+    assert_eq!(
+        pull.status.code(),
+        control.status.code(),
+        "a marked deletion must exit as an unmarked one does: {pull_out}"
+    );
+    assert_eq!(pull.status.code(), Some(0), "{pull_out}");
+    let line = line_with(&pull_out, ".gitconfig:");
+    assert!(
+        line.contains("project-only override, deletion not published"),
+        "{pull_out}"
+    );
+    assert!(!line.contains("push to propagate"), "{pull_out}");
+    let routes = lines_after(&pull_out, ".gitconfig:", 2);
+    assert_eq!(routes.len(), 2, "{pull_out}");
+    assert!(routes[0].contains("--take-template"), "{pull_out}");
+    assert_publish_route_labelled(&pull_out);
+}
+
 #[test]
 fn test_pull_merges_into_kept_override() {
     let temp = tempdir().unwrap();

@@ -2114,8 +2114,8 @@ fn materialize_template(
     let rendered = match std::str::from_utf8(&bytes) {
         Ok(text) if template::should_render(src, text) => Some(
             renderer
-                .render_str(text, ctx)
-                .map_err(|e| format!("Failed to render template {}: {e}", src.display()))?,
+                .render_str_checked(text, ctx)
+                .map_err(|failure| render_failure_message(root, src, &failure))?,
         ),
         _ => None,
     };
@@ -2173,9 +2173,24 @@ fn rendered_template(
     let content = fs::read_to_string(src)
         .map_err(|e| format!("Failed to read template {}: {e}", src.display()))?;
     renderer
-        .render_str(&content, ctx)
+        .render_str_checked(&content, ctx)
         .map(Some)
-        .map_err(|e| format!("Failed to render template {}: {e}", src.display()))
+        .map_err(|failure| render_failure_message(root, src, &failure))
+}
+
+/// `cannot render shared template <projects/...>: <category> at line <n>[ (variable)]`:
+/// the shared path, never the local or cache copy, and never the engine's detail text,
+/// which quotes template source (D-16).
+fn render_failure_message(
+    template_root: &Path,
+    template: &Path,
+    failure: &template::RenderFailure,
+) -> String {
+    format!(
+        "cannot render shared template {}: {}",
+        shared_template_path(template_root, template).display(),
+        failure.describe()
+    )
 }
 
 /// What init would have written for the managed file `rel` from its template under
@@ -2201,9 +2216,9 @@ fn kept_ancestor(
     };
     match std::str::from_utf8(&bytes) {
         Ok(text) if template::should_render(&src, text) => renderer
-            .render_str(text, ctx)
+            .render_str_checked(text, ctx)
             .map(|rendered| Some(rendered.into_bytes()))
-            .map_err(|e| format!("Failed to render template {}: {e}", src.display())),
+            .map_err(|failure| render_failure_message(root, &src, &failure)),
         _ => Ok(Some(bytes)),
     }
 }

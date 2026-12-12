@@ -308,7 +308,10 @@ impl TemplateRenderer {
         Self { env }
     }
 
-    /// Renders a template string given a context
+    /// Renders a template string given a context. Test-only: its error is the engine's
+    /// Display text, which quotes template source; production uses
+    /// [`Self::render_str_checked`].
+    #[cfg(test)]
     pub fn render_str(&self, template_str: &str, ctx: &TemplateContext) -> Result<String, String> {
         let mut env = self.env.clone();
         env.add_template("template", template_str)

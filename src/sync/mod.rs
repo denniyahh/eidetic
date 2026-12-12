@@ -1887,14 +1887,15 @@ impl SyncEngine {
                 let (content_bytes, ancestor_content) =
                     if let Ok(raw_str) = std::str::from_utf8(&upstream_bytes) {
                         let rendered = if crate::template::should_render(&upstream_path, raw_str) {
-                            match renderer.render_str(raw_str, ctx) {
+                            match renderer.render_str_checked(raw_str, ctx) {
                                 Ok(r) => r,
-                                Err(e) => {
+                                Err(failure) => {
                                     return PullResult::IoFailed {
                                         path: s.relative_path.clone(),
                                         reason: format!(
-                                            "Failed to render template {}: {e}",
-                                            upstream_path.display()
+                                            "cannot render shared template {}: {}",
+                                            shared_template_display(upstream_root, &upstream_path),
+                                            failure.describe()
                                         ),
                                     };
                                 }

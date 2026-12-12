@@ -9202,6 +9202,81 @@ fn test_push_skips_init_kept_override() {
     assert!(out.contains(KEPT_OVERRIDE_LINE), "{out}");
 }
 
+/// D-27: `ude sync resolve <file> --project-only` marks a tracked managed file by hand,
+/// so push skips it and leaves the shared template alone; `--publish` removes the mark,
+/// so the next push publishes the same edit.
+#[test]
+fn test_resolve_marks_and_unmarks_project_only() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    reinit_rust(&ude, &project);
+    assert!(
+        state_json(&project)["project_overrides"]
+            .as_array()
+            .is_none_or(|keys| keys.is_empty()),
+        "precondition: a fresh init marks nothing: {}",
+        state_json(&project)
+    );
+    let template = project.join(GITCONFIG_TEMPLATE);
+    let before = fs::read(&template).unwrap();
+    append_to(&project.join(".gitconfig"), "# local note\n");
+
+    let mark = ude(
+        &project,
+        &["sync", "resolve", ".gitconfig", "--project-only"],
+    );
+    let mark_out = outputs(&mark);
+    assert_eq!(mark.status.code(), Some(0), "{mark_out}");
+    assert!(
+        mark_out.contains("Marked .gitconfig as a project-only override"),
+        "{mark_out}"
+    );
+    assert_eq!(
+        state_json(&project)["project_overrides"],
+        serde_json::json!([".gitconfig"]),
+        "{mark_out}"
+    );
+
+    let skipped = ude(&project, &["sync", "push"]);
+    let skipped_out = outputs(&skipped);
+    assert_eq!(skipped.status.code(), Some(1), "{skipped_out}");
+    assert!(
+        skipped_out.contains(".gitconfig: project-only override, not published"),
+        "{skipped_out}"
+    );
+    assert_eq!(
+        fs::read(&template).unwrap(),
+        before,
+        "push published a file marked by hand: {skipped_out}"
+    );
+
+    let unmark = ude(&project, &["sync", "resolve", ".gitconfig", "--publish"]);
+    let unmark_out = outputs(&unmark);
+    assert_eq!(unmark.status.code(), Some(0), "{unmark_out}");
+    assert!(
+        unmark_out.contains(".gitconfig is publishable again"),
+        "{unmark_out}"
+    );
+    assert!(
+        state_json(&project)["project_overrides"]
+            .as_array()
+            .is_none_or(|keys| keys.is_empty()),
+        "--publish left the mark: {}",
+        state_json(&project)
+    );
+
+    let push = ude(&project, &["sync", "push"]);
+    let push_out = outputs(&push);
+    assert_eq!(push.status.code(), Some(0), "{push_out}");
+    assert!(
+        fs::read_to_string(&template)
+            .unwrap()
+            .ends_with("# local note\n"),
+        "{push_out}"
+    );
+}
+
 #[test]
 fn test_pull_merges_into_kept_override() {
     let temp = tempdir().unwrap();

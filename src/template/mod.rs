@@ -955,4 +955,69 @@ mod tests {
             String::from_utf8_lossy(&failed.stderr)
         );
     }
+
+    /// D-04: repository prose in the shipped AGENTS template comes only from `[vars]`,
+    /// each sentence behind a guard on the variable it prints; the CI guidance is
+    /// `mise run check`.
+    #[test]
+    fn test_shipped_agents_template_vars() {
+        let vars = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect()
+        };
+        let render = |v: BTreeMap<String, String>| {
+            render_shipped("agents.md.jinja", "generic", v)
+                .unwrap_or_else(|f| panic!("agents.md.jinja under Strict: {}", f.describe()))
+        };
+
+        let empty = render(BTreeMap::new());
+        assert!(
+            empty.contains("mise run check"),
+            "no mise run check guidance:\n{empty}"
+        );
+        for needle in [
+            "denniyahh",
+            "d10475u5",
+            "/home/",
+            "/var/home/",
+            "ci-mac",
+            "check-workflow-budgets",
+            "upstream/next",
+            "FORK_NOTES",
+            "UPSTREAM-GSD-ISSUES",
+            "Aurora",
+            "ADR-857",
+            "--repo",
+        ] {
+            assert!(
+                !empty.contains(needle),
+                "empty-vars render contains {needle:?}:\n{empty}"
+            );
+        }
+
+        let full = render(vars(&[
+            ("upstream_repo", "acme/tool"),
+            ("fork_repo", "me/tool"),
+            ("integration_branch", "trunk"),
+        ]));
+        for needle in ["acme/tool", "me/tool", "--base trunk --repo acme/tool"] {
+            assert!(
+                full.contains(needle),
+                "full render lacks {needle:?}:\n{full}"
+            );
+        }
+
+        // Each guard stands alone: upstream alone renders, with no fork sentence.
+        let upstream_only = render(vars(&[("upstream_repo", "acme/tool")]));
+        assert!(
+            upstream_only.contains("acme/tool"),
+            "upstream-only render lacks the upstream:\n{upstream_only}"
+        );
+        assert!(
+            !upstream_only.contains("Fork") && !upstream_only.contains("--repo"),
+            "upstream-only render has fork or PR-target prose:\n{upstream_only}"
+        );
+    }
 }

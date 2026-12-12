@@ -572,6 +572,19 @@ pub enum OverrideMark {
     NotMarked,
 }
 
+/// What `ude sync resolve <file> --take-template` did (D-27).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakenTemplate {
+    /// The project-relative backup of the differing local bytes, when one was written.
+    pub backup: Option<PathBuf>,
+    /// The file was absent locally and was restored from the shared template.
+    pub restored: bool,
+    /// The file already equalled the render; nothing was written but the state.
+    pub already_matched: bool,
+    /// The file was a project-only override; the mark is now cleared.
+    pub was_override: bool,
+}
+
 /// Interval between attempts to take a contended remote cache lock.
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -1678,6 +1691,18 @@ impl SyncEngine {
         };
         state.stage_to_dir(local_root)?.commit()?;
         Ok(outcome)
+    }
+
+    /// Not implemented yet (04-14 Task 3 RED): always refuses.
+    pub fn take_template(
+        &self,
+        _local_root: &Path,
+        _upstream_root: &Path,
+        _rel: &Path,
+        _ctx: &crate::template::TemplateContext,
+        _backup_stamp: &str,
+    ) -> Result<TakenTemplate, String> {
+        Err("take_template is not implemented".to_string())
     }
 
     /// Ensures a remote git repository is cached locally and updated.
@@ -9252,6 +9277,99 @@ mod tests {
             conflicted.path().join(".gitconfig.conflict").is_file(),
             "(j)"
         );
+    }
+
+    /// D-27 `--take-template` engine rows: the render is written in the local file's
+    /// line endings with the LF render as the ancestor and the local bytes in a backup;
+    /// a render failure names the shared template and writes nothing.
+    #[test]
+    fn test_resolve_take_template_rows() {
+        let engine = SyncEngine::new();
+        let rel = Path::new(".gitconfig");
+        let stamp = "20261212T000000Z";
+        let base = "[a]\n\tone = 1\n";
+        let newer = "[a]\n\tone = 1\n[b]\n\ttwo = 2\n";
+        let ctx_for =
+            |dir: &Path| crate::template::TemplateContext::detect_for_project(dir, "p", "rust");
+
+        // (a) a CRLF local edit: the render is written in CRLF, the backup holds the edit.
+        let local_crlf = "[a]\r\n\tone = local\r\n";
+        let (local, upstream) = override_fixture(base, local_crlf, Some(newer), true);
+        let taken = engine.take_template(
+            local.path(),
+            upstream.path(),
+            rel,
+            &ctx_for(local.path()),
+            stamp,
+        );
+        assert!(taken.is_ok(), "(a) {taken:?}");
+        let taken = taken.unwrap();
+        let backup = PathBuf::from(format!(".gitconfig.ude-{stamp}.bak"));
+        assert_eq!(taken.backup.as_deref(), Some(backup.as_path()), "(a)");
+        assert!(
+            !taken.restored && !taken.already_matched && taken.was_override,
+            "(a) {taken:?}"
+        );
+        let written = newer.replace('\n', "\r\n");
+        assert_eq!(
+            fs::read_to_string(local.path().join(rel)).unwrap(),
+            written,
+            "(a) the render must keep the local CRLF line endings"
+        );
+        assert_eq!(
+            fs::read_to_string(local.path().join(&backup)).unwrap(),
+            local_crlf,
+            "(a)"
+        );
+        let state = load_state(local.path());
+        assert_eq!(state.get_ancestor_content(rel), Some(newer), "(a)");
+        assert_eq!(
+            state.get_ancestor_hash(rel),
+            Some(SyncEngine::fingerprint(written.as_bytes()).as_str()),
+            "(a)"
+        );
+        assert!(!state.is_project_override(rel), "(a) the mark stayed");
+
+        // (b) a template with an undefined variable: Err naming it, nothing written.
+        let broken = "[a]\n\tname = {{ no_such_variable }}\n";
+        let (local, upstream) = override_fixture(base, "[a]\n\tone = local\n", Some(broken), true);
+        let before = snapshot_dir(local.path());
+        let err = engine
+            .take_template(
+                local.path(),
+                upstream.path(),
+                rel,
+                &ctx_for(local.path()),
+                stamp,
+            )
+            .unwrap_err();
+        assert!(err.contains("gitconfig.repo"), "(b) {err}");
+        assert_eq!(
+            snapshot_dir(local.path()),
+            before,
+            "(b) something was written"
+        );
+    }
+
+    /// Every file under `dir` (relative path, bytes), for nothing-written assertions.
+    fn snapshot_dir(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut found = Vec::new();
+        let mut pending = vec![dir.to_path_buf()];
+        while let Some(current) = pending.pop() {
+            for entry in fs::read_dir(&current).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    found.push((
+                        path.strip_prefix(dir).unwrap().to_path_buf(),
+                        fs::read(&path).unwrap(),
+                    ));
+                }
+            }
+        }
+        found.sort();
+        found
     }
 
     #[test]

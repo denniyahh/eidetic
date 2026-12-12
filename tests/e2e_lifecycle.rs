@@ -8928,6 +8928,392 @@ fn test_stale_clone_override_clears_after_pull() {
     );
 }
 
+/// D-27, D-31, orchestrator decision 2026-12-12: a stale clone acting alone (no
+/// teammate step) takes the shared template for its marked file, its own bytes saved
+/// to a backup, and its next edit publishes on top of the newer template. Push names
+/// that route first and labels publishing as "your version over it". Without the
+/// route, push skips the file and the store is unchanged (control).
+#[test]
+fn test_stale_clone_takes_template_alone() {
+    let source_templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+    let source_before = snapshot_tree(&source_templates);
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let ude = sync_cli(temp.path());
+    let script_rel = "scripts/check-in-container.sh";
+    let machine_a = project_with_local_templates(temp.path(), "machine_a");
+    git.run(temp.path(), &["init", "-q", &machine_a.to_string_lossy()]);
+    reinit_rust(&ude, &machine_a);
+    git.run(&machine_a, &["add", "-A"]);
+    commit_without_project_hooks(&git, &machine_a, "chore: init");
+    append_to(&machine_a.join(CONTAINER_TEMPLATE), "# store v2\n");
+    git.run(&machine_a, &["add", "templates"]);
+    commit_without_project_hooks(&git, &machine_a, "chore: store v2");
+
+    let machine_b = temp.path().join("machine_b");
+    git.run(
+        temp.path(),
+        &[
+            "clone",
+            "-q",
+            &machine_a.to_string_lossy(),
+            &machine_b.to_string_lossy(),
+        ],
+    );
+    let init = init_output(&ude, &machine_b);
+    assert_eq!(
+        state_json(&machine_b)["project_overrides"],
+        serde_json::json!([script_rel]),
+        "{init}"
+    );
+    let store_b = machine_b.join(CONTAINER_TEMPLATE);
+    let newer = fs::read_to_string(&store_b).unwrap();
+    assert!(
+        newer.contains("# store v2"),
+        "precondition: B's store is the newer one"
+    );
+
+    // Control: without the route, push skips the file and names both routes, the
+    // shared template first.
+    append_to(&machine_b.join(script_rel), "# early\n");
+    let early = ude(&machine_b, &["sync", "push"]);
+    let early_out = outputs(&early);
+    assert_eq!(early.status.code(), Some(1), "{early_out}");
+    let lines: Vec<&str> = early_out.lines().collect();
+    let at = lines
+        .iter()
+        .position(|line| {
+            line.contains("scripts/check-in-container.sh: project-only override, not published")
+        })
+        .unwrap_or_else(|| panic!("no skip line: {early_out}"));
+    assert!(
+        lines.get(at + 1).is_some_and(|line| line.contains(
+            "to take the shared template: ude sync resolve scripts/check-in-container.sh --take-template"
+        )),
+        "the shared-template route must come first: {early_out}"
+    );
+    assert!(
+        lines.get(at + 2).is_some_and(|line| line.contains(
+            "to publish your version over it: ude sync resolve scripts/check-in-container.sh --publish"
+        )),
+        "{early_out}"
+    );
+    for line in lines.iter().filter(|line| line.contains("--publish")) {
+        assert!(
+            line.contains("over it"),
+            "unlabelled --publish route: {line}\n{early_out}"
+        );
+    }
+    assert_eq!(fs::read_to_string(&store_b).unwrap(), newer, "{early_out}");
+
+    // Route 1: take the shared template.
+    let script = machine_b.join(script_rel);
+    let before = fs::read(&script).unwrap();
+    let take = ude(
+        &machine_b,
+        &["sync", "resolve", script_rel, "--take-template"],
+    );
+    let take_out = outputs(&take);
+    assert_eq!(take.status.code(), Some(0), "{take_out}");
+    let backups = backups_in(script.parent().unwrap(), "check-in-container.sh");
+    assert_eq!(backups.len(), 1, "{backups:?}\n{take_out}");
+    let backup_rel = backups[0].strip_prefix(&machine_b).unwrap();
+    assert!(
+        line_with(
+            &take_out,
+            "Replaced scripts/check-in-container.sh with the shared template"
+        )
+        .contains(&backup_rel.display().to_string()),
+        "{take_out}"
+    );
+    assert_eq!(
+        fs::read(&backups[0]).unwrap(),
+        before,
+        "the backup must hold the old bytes"
+    );
+    assert_eq!(fs::read_to_string(&script).unwrap(), newer, "{take_out}");
+    assert!(
+        state_json(&machine_b)["project_overrides"]
+            .as_array()
+            .is_none_or(|keys| keys.is_empty()),
+        "{take_out}"
+    );
+    let status = outputs(&ude(&machine_b, &["sync", "status"]));
+    assert!(
+        line_with(&status, "scripts/check-in-container.sh:").contains("In Sync"),
+        "{status}"
+    );
+
+    // The clone's next edit publishes on top of the newer template.
+    append_to(&script, "# clone edit\n");
+    let push = ude(&machine_b, &["sync", "push"]);
+    let push_out = outputs(&push);
+    assert_eq!(push.status.code(), Some(0), "{push_out}");
+    let published = fs::read_to_string(&store_b).unwrap();
+    assert_eq!(published, format!("{newer}# clone edit\n"), "{push_out}");
+    assert!(!published.contains("# early"), "{push_out}");
+
+    assert_eq!(
+        snapshot_tree(&source_templates),
+        source_before,
+        "a test run changed CARGO_MANIFEST_DIR/templates"
+    );
+}
+
+/// D-27 `--take-template` rows. Each refusal exits 2 and writes nothing: no file, no
+/// backup, no state change. Row (g), an edited regular file, is the control for rows
+/// (h)-(j).
+#[test]
+fn test_take_template_rows() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let take =
+        |project: &Path, file: &str| ude(project, &["sync", "resolve", file, "--take-template"]);
+    let fresh = |name: &str| {
+        let project = project_with_local_templates(temp.path(), name);
+        reinit_rust(&ude, &project);
+        project
+    };
+    let unmarked = |project: &Path| {
+        state_json(project)["project_overrides"]
+            .as_array()
+            .is_none_or(|keys| keys.is_empty())
+    };
+    let refused = |project: &Path, file: &str, needle: &str, row: &str| {
+        let before = snapshot_tree(project);
+        let out = take(project, file);
+        assert_eq!(out.status.code(), Some(2), "{row} {}", outputs(&out));
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(needle),
+            "{row} {}",
+            outputs(&out)
+        );
+        assert_eq!(
+            snapshot_tree(project),
+            before,
+            "{row} something was written"
+        );
+        assert!(any_backups(project).is_empty(), "{row}");
+    };
+
+    // (a) no .ude/state.json.
+    let no_state = project_with_local_templates(temp.path(), "no_state");
+    fs::write(no_state.join(".gitconfig"), "[a]\n").unwrap();
+    refused(&no_state, ".gitconfig", "run ude init first", "(a)");
+    assert!(!no_state.join(".ude/state.json").exists(), "(a)");
+
+    // (b) an open conflict: file, sidecar and conflict record unchanged.
+    let conflicted = gitconfig_conflict_project(&ude, temp.path(), "conflicted");
+    refused(&conflicted, ".gitconfig", "has an open conflict", "(b)");
+    assert!(
+        state_json(&conflicted)["conflicts"]
+            .get(".gitconfig")
+            .is_some(),
+        "(b)"
+    );
+
+    // (c) a marked file that already equals the render.
+    let matching = fresh("matching");
+    let mark = ude(
+        &matching,
+        &["sync", "resolve", ".gitconfig", "--project-only"],
+    );
+    assert_eq!(mark.status.code(), Some(0), "(c) {}", outputs(&mark));
+    let rendered = fs::read(matching.join(".gitconfig")).unwrap();
+    let out = take(&matching, ".gitconfig");
+    assert_eq!(out.status.code(), Some(0), "(c) {}", outputs(&out));
+    assert!(
+        outputs(&out).contains(".gitconfig already matches the shared template"),
+        "(c) {}",
+        outputs(&out)
+    );
+    assert!(
+        outputs(&out).contains(".gitconfig is no longer a project-only override"),
+        "(c) {}",
+        outputs(&out)
+    );
+    assert_eq!(
+        fs::read(matching.join(".gitconfig")).unwrap(),
+        rendered,
+        "(c)"
+    );
+    assert!(any_backups(&matching).is_empty(), "(c)");
+    assert!(unmarked(&matching), "(c)");
+
+    // (d) a marked file deleted locally is restored.
+    let deleted = fresh("deleted");
+    let mark = ude(
+        &deleted,
+        &["sync", "resolve", ".gitconfig", "--project-only"],
+    );
+    assert_eq!(mark.status.code(), Some(0), "(d) {}", outputs(&mark));
+    let rendered = fs::read(deleted.join(".gitconfig")).unwrap();
+    fs::remove_file(deleted.join(".gitconfig")).unwrap();
+    let out = take(&deleted, ".gitconfig");
+    assert_eq!(out.status.code(), Some(0), "(d) {}", outputs(&out));
+    assert!(
+        outputs(&out).contains("Restored .gitconfig from the shared template"),
+        "(d) {}",
+        outputs(&out)
+    );
+    assert_eq!(
+        fs::read(deleted.join(".gitconfig")).unwrap(),
+        rendered,
+        "(d)"
+    );
+    assert!(any_backups(&deleted).is_empty(), "(d)");
+    assert!(unmarked(&deleted), "(d)");
+    let status = outputs(&ude(&deleted, &["sync", "status"]));
+    assert!(
+        line_with(&status, ".gitconfig:").contains("In Sync"),
+        "(d) {status}"
+    );
+
+    // (e) with --publish; (f) an unmanaged path.
+    let plain = fresh("plain");
+    let both = ude(
+        &plain,
+        &[
+            "sync",
+            "resolve",
+            ".gitconfig",
+            "--take-template",
+            "--publish",
+        ],
+    );
+    assert_eq!(both.status.code(), Some(2), "(e) {}", outputs(&both));
+    assert!(
+        String::from_utf8_lossy(&both.stderr).contains("cannot be used with"),
+        "(e) {}",
+        outputs(&both)
+    );
+    fs::write(plain.join("README.md"), "# readme\n").unwrap();
+    refused(&plain, "README.md", "is not a UDE-managed file", "(f)");
+
+    // (g) control: an unmarked, edited regular file is replaced, its edit in a backup.
+    let rendered = fs::read(plain.join(".gitconfig")).unwrap();
+    let edited = append_to(&plain.join(".gitconfig"), "# edit\n");
+    let out = take(&plain, ".gitconfig");
+    assert_eq!(out.status.code(), Some(0), "(g) {}", outputs(&out));
+    let backups = backups_in(&plain, ".gitconfig");
+    assert_eq!(backups.len(), 1, "(g) {backups:?}");
+    assert_eq!(fs::read_to_string(&backups[0]).unwrap(), edited, "(g)");
+    assert_eq!(fs::read(plain.join(".gitconfig")).unwrap(), rendered, "(g)");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        // (h) the file is a symlink to a file outside the project.
+        let linked = fresh("linked");
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        let victim = outside.join("gitconfig");
+        fs::write(&victim, "[outside]\n").unwrap();
+        fs::remove_file(linked.join(".gitconfig")).unwrap();
+        symlink(&victim, linked.join(".gitconfig")).unwrap();
+        let outside_before = snapshot_tree(&outside);
+        refused(&linked, ".gitconfig", "symlink", "(h)");
+        assert!(
+            fs::symlink_metadata(linked.join(".gitconfig"))
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "(h)"
+        );
+        assert_eq!(
+            snapshot_tree(&outside),
+            outside_before,
+            "(h) outside changed"
+        );
+
+        // (i) the parent directory is a symlink to a directory outside the project.
+        let parent_linked = fresh("parent_linked");
+        let outside_scripts = temp.path().join("outside_scripts");
+        fs::create_dir_all(&outside_scripts).unwrap();
+        let script = parent_linked.join("scripts/check-in-container.sh");
+        fs::write(
+            outside_scripts.join("check-in-container.sh"),
+            format!("{}# outside\n", fs::read_to_string(&script).unwrap()),
+        )
+        .unwrap();
+        fs::remove_dir_all(parent_linked.join("scripts")).unwrap();
+        symlink(&outside_scripts, parent_linked.join("scripts")).unwrap();
+        let outside_before = snapshot_tree(&outside_scripts);
+        refused(
+            &parent_linked,
+            "scripts/check-in-container.sh",
+            "symlink",
+            "(i)",
+        );
+        assert_eq!(
+            snapshot_tree(&outside_scripts),
+            outside_before,
+            "(i) outside changed"
+        );
+        assert!(any_backups(&outside_scripts).is_empty(), "(i)");
+    }
+
+    // (j) an unsafe path: nothing written in the project or its parent.
+    let unsafe_project = fresh("unsafe_project");
+    let parent_before: Vec<_> = fs::read_dir(temp.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    refused(
+        &unsafe_project,
+        "../x",
+        "Refusing to resolve unsafe path",
+        "(j)",
+    );
+    let parent_after: Vec<_> = fs::read_dir(temp.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(
+        parent_after.len(),
+        parent_before.len(),
+        "(j) {parent_after:?}"
+    );
+    assert!(!temp.path().join("x").exists(), "(j)");
+
+    // (k) an unreachable template store.
+    let unreachable = fresh("unreachable");
+    append_to(&unreachable.join(".gitconfig"), "# edit\n");
+    let url = format!("file://{}", temp.path().join("missing.git").display());
+    let before = snapshot_tree(&unreachable);
+    let out = ude(
+        &unreachable,
+        &[
+            "sync",
+            "--remote",
+            &url,
+            "resolve",
+            ".gitconfig",
+            "--take-template",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(2), "(k) {}", outputs(&out));
+    assert_eq!(
+        snapshot_tree(&unreachable),
+        before,
+        "(k) something was written"
+    );
+
+    // (l) a managed path with no files record.
+    let untracked = fresh("untracked");
+    let state_path = untracked.join(".ude/state.json");
+    let mut state = state_json(&untracked);
+    state["files"]
+        .as_object_mut()
+        .unwrap()
+        .remove(".gitconfig")
+        .expect("fixture: .gitconfig is recorded");
+    fs::write(&state_path, serde_json::to_string_pretty(&state).unwrap()).unwrap();
+    append_to(&untracked.join(".gitconfig"), "# edit\n");
+    refused(&untracked, ".gitconfig", "is not tracked", "(l)");
+}
+
 /// D-26: re-running init clears the mark of a recorded file once it matches the render
 /// again, so an ordinary edit to it then publishes. Re-init before the file matches
 /// keeps the mark (control).

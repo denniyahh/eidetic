@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 04
 current_phase_name: Templates, Archetypes & Manifest Decoupling
 status: executing
-stopped_at: Completed 04-04-PLAN.md
-last_updated: "2026-12-12T11:49:14.383Z"
+stopped_at: Completed 04-07-PLAN.md
+last_updated: "2026-12-12T12:17:02.493Z"
 last_activity: 2026-12-11
 last_activity_desc: Phase 04 execution started
-state_head: b809fa9797b1c860eeffc6b84bdf57ec7c30eb2c
+state_head: f1541dea4b299ade00fb5a44e512802f28ff3f52
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 64
-  completed_plans: 60
+  completed_plans: 61
   percent: 75
 milestone: null
 ---
@@ -29,7 +29,7 @@ See: `.planning/PROJECT.md` (updated 2026-12-11)
 ## Current Position
 
 Phase: 04 (Templates, Archetypes & Manifest Decoupling) — EXECUTING
-Plan: 7 of 10
+Plan: 8 of 10
 Status: Ready to execute
 Last activity: 2026-12-11 — Phase 04 execution started
 
@@ -117,6 +117,7 @@ Progress: [████████░░] 75%
 | Phase 04 P05 | 13 min | 3 tasks | 7 files |
 | Phase 04 P06 | 7min | 2 tasks | 8 files |
 | Phase 04 P04 | 22min | 3 tasks | 7 files |
+| Phase 04 P07 | 22 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -260,6 +261,8 @@ Recent decisions affecting current work:
 - [Phase 04]: 04-06: legacy template/scratch/ci-mac.sh takes its base ref from GSD_PUBLISH_BASE_REF (default origin/main), carried into the remote run script by the PREAMBLE heredoc
 - [Phase 04]: Task 2 resolved by operator (Dennis Kim): use globset instead of glob, reason: UDE must scale to very large, complex systems (GlobSet matches many patterns in one pass).
 - [Phase 04]: sync.exclude glob errors map globset ErrorKind to fixed reasons; ErrorKind Display quotes pattern characters (InvalidRange, Regex), so it is never printed.
+- [Phase 04]: 04-07: init plans every read, render and refusal before its first write; a missing template for a file init writes exits 2 (D-10)
+- [Phase 04]: 04-07: init backs up a differing unrecorded uncommitted managed file to <file>.ude-<UTC stamp>.bak with create_new before replacing it (D-08)
 
 ### Pending Todos
 
@@ -304,6 +307,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-12T11:49:13.625Z
-Stopped at: Completed 04-04-PLAN.md
+Last session: 2026-12-12T12:17:01.788Z
+Stopped at: Completed 04-07-PLAN.md
 Resume file: None

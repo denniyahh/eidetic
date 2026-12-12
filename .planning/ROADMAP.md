@@ -214,13 +214,13 @@ Plans:
   3. Minijinja rendering fails fast with descriptive diagnostics whenever an undefined template variable is encountered.
   4. `.ude.toml` is parsed and establishes deterministic precedence over global machine defaults.
 
-**Plans**: 6/10 plans executed
+**Plans**: 7/10 plans executed
 
 Plans:
 - [x] 04-04-PLAN.md
 - [x] 04-05-PLAN.md
 - [x] 04-06-PLAN.md
-- [ ] 04-07-PLAN.md
+- [x] 04-07-PLAN.md
 - [ ] 04-08-PLAN.md
 - [ ] 04-09-PLAN.md
 - [ ] 04-10-PLAN.md
@@ -244,7 +244,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 | 1. Sync Engine & State Hermeticity | 11/11 | Complete    | 2026-10-22 |
 | 2. Sanitizer, Boundaries & Security Hardening | 28/28 | Complete    | 2026-11-04 |
 | 3. Doctor & CLI Hardening | 15/15 | Complete    | 2026-12-11 |
-| 4. Templates, Archetypes & Manifest Decoupling | 6/10 | In Progress | - |
+| 4. Templates, Archetypes & Manifest Decoupling | 7/10 | In Progress | - |
 
 ## Backlog
 

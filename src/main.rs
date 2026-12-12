@@ -1297,6 +1297,26 @@ fn typesafe_push_approval(
     if engine.excludes(rel) {
         return fallback;
     }
+    // A project-only override is never published, so nothing is sent and neither a
+    // verdict nor a secret finding in it can stop the push (D-28, WR-03). An unreadable
+    // state cannot tell whether the file is an override, so nothing is sent either.
+    match sync::ProjectState::load_from_dir(local_project) {
+        Err(e) => {
+            eprintln!(
+                "  {} TypeSafe check skipped: could not read .ude/state.json: {e}",
+                "!".yellow()
+            );
+            return fallback;
+        }
+        Ok(state) if state.is_project_override(rel) => {
+            println!(
+                "  {} TypeSafe check not needed: {TYPESAFE_AGENTS} is a project-only override; push never publishes it",
+                "ℹ".blue()
+            );
+            return fallback;
+        }
+        Ok(_) => {}
+    }
     let candidate_rules = local_project.join(rel);
     let Some(upstream_rules) = sync::map_to_upstream(root_template_dir, rel) else {
         return fallback;

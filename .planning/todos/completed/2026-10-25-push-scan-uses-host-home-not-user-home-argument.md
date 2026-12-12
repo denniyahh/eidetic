@@ -5,6 +5,8 @@ area: sync
 severity: minor
 files:
   - src/sync/mod.rs
+completed: 2026-12-11
+status: completed
 ---
 
 ## Problem

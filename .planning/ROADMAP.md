@@ -214,17 +214,9 @@ Plans:
   3. Minijinja rendering fails fast with descriptive diagnostics whenever an undefined template variable is encountered.
   4. `.ude.toml` is parsed and establishes deterministic precedence over global machine defaults.
 
-**Plans**: 10/10 plans executed
+**Plans**: 10/15 plans executed (04-11..04-15: gap closure, D-25..D-31)
 
 Plans:
-- [x] 04-04-PLAN.md
-- [x] 04-05-PLAN.md
-- [x] 04-06-PLAN.md
-- [x] 04-07-PLAN.md
-- [x] 04-08-PLAN.md
-- [x] 04-09-PLAN.md
-- [x] 04-10-PLAN.md
-
 **Wave 1**
 - [x] 04-01: Decouple hardcoded personal repository references in templates and scripts into parameterized manifest context (`templates/`, `src/template/mod.rs`).
 
@@ -233,6 +225,38 @@ Plans:
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [x] 04-03: Configure Minijinja strict undefined behavior and wire `.ude.toml` configuration loading (`src/template/mod.rs`, `src/manifest/mod.rs`).
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [x] 04-04-PLAN.md
+- [x] 04-05-PLAN.md
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [x] 04-06-PLAN.md
+- [x] 04-07-PLAN.md
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [x] 04-08-PLAN.md
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [x] 04-09-PLAN.md
+
+**Wave 8** *(blocked on Wave 7 completion)*
+- [x] 04-10-PLAN.md
+
+**Wave 9** *(blocked on Wave 8 completion)*
+- [ ] 04-11-PLAN.md — init marks a kept file only when it differs from the render; clone -> init -> edit -> push e2e (D-25, D-31)
+
+**Wave 10** *(blocked on Wave 9 completion)*
+- [ ] 04-12-PLAN.md — AGENTS.local.md pointer in the shared template; refs/remotes base ref in the scratch scripts and legacy ci-mac.sh (D-29, D-30)
+
+**Wave 11** *(blocked on Wave 10 completion)*
+- [ ] 04-13-PLAN.md — project-only marks clear themselves at pull, re-init and end of tracking (D-26)
+
+**Wave 12** *(blocked on Wave 11 completion)*
+- [ ] 04-14-PLAN.md — ude sync resolve --project-only / --publish / --take-template; push names the shared-template route first (D-27)
+
+**Wave 13** *(blocked on Wave 12 completion)*
+- [ ] 04-15-PLAN.md — status, pull and the TypeSafe approval honour project-only marks; specification for the round (D-25..D-28)
 
 ## Progress
 

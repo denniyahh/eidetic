@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ZERO_SHA='0000000000000000000000000000000000000000'
-BASE_REF="${GSD_PUBLISH_BASE_REF:-upstream/next}"
+BASE_REF="${GSD_PUBLISH_BASE_REF:-origin/main}"
 violations=()
 
 is_local_only_path() {
@@ -18,7 +18,7 @@ is_local_only_path() {
 
 if ! git rev-parse --verify --quiet "refs/remotes/${BASE_REF#refs/remotes/}" >/dev/null; then
   echo "Push blocked: required publish base '$BASE_REF' is not available locally." >&2
-  echo "Fetch it before pushing: git fetch upstream next" >&2
+  echo "Fetch it before pushing: git fetch ${BASE_REF%%/*} ${BASE_REF#*/}" >&2
   exit 1
 fi
 

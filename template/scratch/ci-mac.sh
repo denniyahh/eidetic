@@ -4,6 +4,8 @@ set -euo pipefail
 # Configuration
 REMOTE="${GSD_CI_REMOTE:-mac}"
 REMOTE_DIR="${GSD_CI_REMOTE_DIR:-~/builds/gsd-core}"
+# Integration base ref the remote test run diffs against.
+BASE_REF="${GSD_PUBLISH_BASE_REF:-origin/main}"
 LOCAL_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # Quick connectivity probe (1 second timeout)
@@ -52,8 +54,8 @@ UPSTREAM_URL="$(git -C "$LOCAL_ROOT" remote get-url upstream 2>/dev/null || true
 
 BUNDLE_LOCAL="$(mktemp)"
 BUNDLE_REFS=("HEAD")
-if [ -n "$UPSTREAM_URL" ] && git -C "$LOCAL_ROOT" rev-parse --verify upstream/next >/dev/null 2>&1; then
-  BUNDLE_REFS+=("upstream/next")
+if [ -n "$UPSTREAM_URL" ] && git -C "$LOCAL_ROOT" rev-parse --verify "$BASE_REF" >/dev/null 2>&1; then
+  BUNDLE_REFS+=("$BASE_REF")
 fi
 git -C "$LOCAL_ROOT" bundle create -q "$BUNDLE_LOCAL" "${BUNDLE_REFS[@]}"
 REMOTE_BUNDLE=/tmp/gsd-ci-git.bundle
@@ -147,8 +149,8 @@ ssh -T "$REMOTE" sh /tmp/gsd-ci-cleanup.sh 2>&1 || true
   if [ -n "$UPSTREAM_URL" ]; then
     echo "git remote set-url upstream '$UPSTREAM_URL' 2>/dev/null || git remote add upstream '$UPSTREAM_URL'"
   fi
-  if [ -n "$UPSTREAM_URL" ] && git -C "$LOCAL_ROOT" rev-parse --verify upstream/next >/dev/null 2>&1; then
-    echo "git fetch --quiet '$REMOTE_BUNDLE' HEAD '+refs/remotes/upstream/next:refs/remotes/upstream/next' '+refs/remotes/upstream/next:refs/remotes/origin/next'"
+  if [ -n "$UPSTREAM_URL" ] && git -C "$LOCAL_ROOT" rev-parse --verify "$BASE_REF" >/dev/null 2>&1; then
+    echo "git fetch --quiet '$REMOTE_BUNDLE' HEAD '+refs/remotes/$BASE_REF:refs/remotes/$BASE_REF' '+refs/remotes/$BASE_REF:refs/remotes/origin/${BASE_REF#*/}'"
   else
     echo "git fetch --quiet '$REMOTE_BUNDLE' HEAD"
   fi
@@ -194,6 +196,7 @@ fi
 cat > "$REMOTE_RUN_SCRIPT_LOCAL" <<PREAMBLE
 REMOTE_DIR_INPUT="$REMOTE_DIR"
 LOCKFILE_HASH="$LOCKFILE_HASH"
+BASE_REF="$BASE_REF"
 COMMAND=\$(cat <<'CMD_EOF'
 $COMMAND
 CMD_EOF
@@ -225,8 +228,8 @@ clean_exec() {
     TERM="dumb" \
     LANG="en_US.UTF-8" \
     LC_ALL="en_US.UTF-8" \
-    GSD_EMITTED_BASE="upstream/next" \
-    GSD_AFFECTED_BASE="upstream/next" \
+    GSD_EMITTED_BASE="$BASE_REF" \
+    GSD_AFFECTED_BASE="$BASE_REF" \
     MISE_YES="1" \
     MISE_DATA_DIR="$HOME/.local/share/mise" \
     MISE_CONFIG_DIR="$HOME/.config/mise" \

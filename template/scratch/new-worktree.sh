@@ -13,7 +13,9 @@ SLUG="$3"
 BRANCH="${TYPE}/${ISSUE}-${SLUG}"
 ROOT="$(git rev-parse --show-toplevel)"
 PARENT_DIR="$(dirname "$ROOT")"
-WORKTREE_DIR="${PARENT_DIR}/gsd-core-${SLUG}"
+WORKTREE_DIR="${PARENT_DIR}/$(basename "$ROOT")-${SLUG}"
+# The publish base, shared with scratch/check-publish-boundary.sh.
+BASE_REF="${GSD_PUBLISH_BASE_REF:-origin/main}"
 
 copy_required_file() {
   local source="$1"
@@ -39,21 +41,19 @@ copy_required_directory() {
   cp -R "$source"/. "$destination"/
 }
 
-echo "🔄 Fetching latest upstream/next..."
-git fetch upstream next
+echo "🔄 Fetching latest $BASE_REF..."
+git fetch "${BASE_REF%%/*}" "${BASE_REF#*/}"
 
 if [ -d "$WORKTREE_DIR" ]; then
   echo "❌ Error: Target worktree directory already exists: $WORKTREE_DIR" >&2
   exit 1
 fi
 
-echo "🌿 Creating worktree at $WORKTREE_DIR on branch $BRANCH from upstream/next..."
-git worktree add -b "$BRANCH" "$WORKTREE_DIR" upstream/next
+echo "🌿 Creating worktree at $WORKTREE_DIR on branch $BRANCH from $BASE_REF..."
+git worktree add -b "$BRANCH" "$WORKTREE_DIR" "$BASE_REF"
 
 echo "📦 Injecting personal workflow capabilities (mise.toml, scratch scripts, .agents/)..."
 copy_required_file "$ROOT/mise.toml" "$WORKTREE_DIR/mise.toml"
-copy_required_file "$ROOT/scratch/ci-mac.sh" "$WORKTREE_DIR/scratch/ci-mac.sh"
-copy_required_file "$ROOT/scratch/check-workflow-budgets.sh" "$WORKTREE_DIR/scratch/check-workflow-budgets.sh"
 copy_required_file "$ROOT/scratch/check-publish-boundary.sh" "$WORKTREE_DIR/scratch/check-publish-boundary.sh"
 copy_required_file "$ROOT/scratch/sync-personal-env.sh" "$WORKTREE_DIR/scratch/sync-personal-env.sh"
 copy_required_directory "$ROOT/.agents" "$WORKTREE_DIR/.agents"
@@ -71,8 +71,8 @@ if git -C "$WORKTREE_DIR" ls-files --error-unmatch mise.toml >/dev/null 2>&1; th
   git -C "$WORKTREE_DIR" update-index --skip-worktree -- mise.toml
 fi
 
-# core.hooksPath is .githooks in this fork, so writing .git/hooks/pre-push is
-# ineffective. Use worktree-specific hook storage and preserve the upstream
+# When core.hooksPath is set (for example to .githooks), writing .git/hooks/pre-push
+# is ineffective. Use worktree-specific hook storage and preserve the upstream
 # pre-push hook before layering personal checks on top.
 git -C "$WORKTREE_DIR" config extensions.worktreeConfig true
 WORKTREE_GIT_DIR="$(git -C "$WORKTREE_DIR" rev-parse --git-dir)"
@@ -113,7 +113,6 @@ cat > "\$PUSH_INPUT"
 if [ -f "\$HOOK_DIR/upstream-pre-push" ]; then
   bash "\$HOOK_DIR/upstream-pre-push" "\$@" < "\$PUSH_INPUT"
 fi
-bash "\$WORKTREE_DIR/scratch/check-workflow-budgets.sh"
 bash "\$WORKTREE_DIR/scratch/check-publish-boundary.sh" < "\$PUSH_INPUT"
 
 # Reconcile worktree .planning and scratch changes back to personal workspace
@@ -123,7 +122,7 @@ fi
 EOF
 chmod +x "$HOOK_DIR/pre-commit" "$HOOK_DIR/pre-push"
 
-echo "✅ Worktree initialized with Mac CI runner & personal workflow!"
+echo "✅ Worktree initialized with the workflow tooling!"
 echo "👉 Next steps:"
 echo "   cd $WORKTREE_DIR"
 echo "   mise run check"

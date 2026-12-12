@@ -9,7 +9,12 @@
 set -euo pipefail
 
 MODE="${1:-pull}"
-PERSONAL_WORKSPACE="${GSD_PERSONAL_WORKSPACE:-/var/home/denniyahh/Github/gsd-core-personal-workspace}"
+if [ -z "${GSD_PERSONAL_WORKSPACE:-}" ]; then
+  echo "❌ GSD_PERSONAL_WORKSPACE is not set. Set it to the absolute path of your personal" >&2
+  echo "   workspace checkout, the one that holds your .planning, scratch and .agents copies." >&2
+  exit 1
+fi
+PERSONAL_WORKSPACE="$GSD_PERSONAL_WORKSPACE"
 
 if [ ! -d "$PERSONAL_WORKSPACE" ]; then
   echo "⚠️  Personal workspace not found at: $PERSONAL_WORKSPACE" >&2

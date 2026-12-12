@@ -16,6 +16,14 @@ PARENT_DIR="$(dirname "$ROOT")"
 WORKTREE_DIR="${PARENT_DIR}/$(basename "$ROOT")-${SLUG}"
 # The publish base, shared with scratch/check-publish-boundary.sh.
 BASE_REF="${GSD_PUBLISH_BASE_REF:-origin/main}"
+BASE_REF="${BASE_REF#refs/remotes/}"
+case "$BASE_REF" in
+  ?*/?*) ;;
+  *)
+    echo "GSD_PUBLISH_BASE_REF must be <remote>/<branch> or refs/remotes/<remote>/<branch>, got '${GSD_PUBLISH_BASE_REF:-}'" >&2
+    exit 1
+    ;;
+esac
 
 copy_required_file() {
   local source="$1"

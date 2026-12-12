@@ -6,6 +6,14 @@ REMOTE="${GSD_CI_REMOTE:-mac}"
 REMOTE_DIR="${GSD_CI_REMOTE_DIR:-~/builds/gsd-core}"
 # Integration base ref the remote test run diffs against.
 BASE_REF="${GSD_PUBLISH_BASE_REF:-origin/main}"
+BASE_REF="${BASE_REF#refs/remotes/}"
+case "$BASE_REF" in
+  ?*/?*) ;;
+  *)
+    echo "GSD_PUBLISH_BASE_REF must be <remote>/<branch> or refs/remotes/<remote>/<branch>, got '${GSD_PUBLISH_BASE_REF:-}'" >&2
+    exit 1
+    ;;
+esac
 LOCAL_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # Quick connectivity probe (1 second timeout)

@@ -3,6 +3,14 @@ set -euo pipefail
 
 ZERO_SHA='0000000000000000000000000000000000000000'
 BASE_REF="${GSD_PUBLISH_BASE_REF:-origin/main}"
+BASE_REF="${BASE_REF#refs/remotes/}"
+case "$BASE_REF" in
+  ?*/?*) ;;
+  *)
+    echo "GSD_PUBLISH_BASE_REF must be <remote>/<branch> or refs/remotes/<remote>/<branch>, got '${GSD_PUBLISH_BASE_REF:-}'" >&2
+    exit 1
+    ;;
+esac
 violations=()
 
 is_local_only_path() {
@@ -16,7 +24,7 @@ is_local_only_path() {
   esac
 }
 
-if ! git rev-parse --verify --quiet "refs/remotes/${BASE_REF#refs/remotes/}" >/dev/null; then
+if ! git rev-parse --verify --quiet "refs/remotes/${BASE_REF}" >/dev/null; then
   echo "Push blocked: required publish base '$BASE_REF' is not available locally." >&2
   echo "Fetch it before pushing: git fetch ${BASE_REF%%/*} ${BASE_REF#*/}" >&2
   exit 1

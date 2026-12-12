@@ -1292,4 +1292,282 @@ mod tests {
             String::from_utf8_lossy(&set.stderr)
         );
     }
+
+    /// A scratch git fixture for running the shipped scratch scripts: a bare
+    /// `origin.git` with one commit on main, cloned to `repo`, with HOME and the
+    /// global git config pointing into the temp dir.
+    struct ScratchGitFixture {
+        tmp: tempfile::TempDir,
+    }
+
+    impl ScratchGitFixture {
+        fn new() -> Self {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = tmp.path().join("home");
+            fs::create_dir_all(&home).unwrap();
+            fs::write(
+                tmp.path().join("gitconfig"),
+                "[user]\n\tname = Test User\n\temail = test@example.invalid\n\
+                 [commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n",
+            )
+            .unwrap();
+            let fixture = Self { tmp };
+            fixture.git(fixture.tmp.path(), &["init", "-q", "--bare", "origin.git"]);
+            fixture.git(fixture.tmp.path(), &["clone", "-q", "origin.git", "repo"]);
+            let repo = fixture.repo();
+            fs::write(repo.join("README.md"), "base\n").unwrap();
+            fixture.git(&repo, &["add", "README.md"]);
+            fixture.git(&repo, &["commit", "-q", "-m", "base"]);
+            fixture.git(&repo, &["push", "-q", "origin", "main"]);
+            fixture
+        }
+
+        fn root(&self) -> &std::path::Path {
+            self.tmp.path()
+        }
+
+        fn repo(&self) -> std::path::PathBuf {
+            self.tmp.path().join("repo")
+        }
+
+        /// Applies the fixture's isolated git environment to `cmd`.
+        fn isolate(&self, mut cmd: std::process::Command) -> std::process::Command {
+            cmd.env("HOME", self.tmp.path().join("home"))
+                .env("GIT_CONFIG_GLOBAL", self.tmp.path().join("gitconfig"))
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_TERMINAL_PROMPT", "0");
+            cmd
+        }
+
+        fn git_output(&self, dir: &std::path::Path, args: &[&str]) -> std::process::Output {
+            self.isolate(scrubbed_command("git"))
+                .current_dir(dir)
+                .args(args)
+                .output()
+                .unwrap()
+        }
+
+        /// Runs a fixture git command that must succeed and returns its trimmed stdout.
+        fn git(&self, dir: &std::path::Path, args: &[&str]) -> String {
+            let out = self.git_output(dir, args);
+            assert!(
+                out.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        }
+
+        /// Runs a shipped scratch script with bash in `repo` under `base_ref`.
+        fn run_script(
+            &self,
+            script: &str,
+            base_ref: &str,
+            args: &[&str],
+            stdin: &str,
+        ) -> std::process::Output {
+            use std::io::Write as _;
+            let mut child = self
+                .isolate(scrubbed_command("bash"))
+                .current_dir(self.repo())
+                .env("GSD_PUBLISH_BASE_REF", base_ref)
+                .arg(shipped_agents(script))
+                .args(args)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(stdin.as_bytes())
+                .unwrap();
+            child.wait_with_output().unwrap()
+        }
+    }
+
+    /// D-30 (WR-04, #17): check-publish-boundary.sh accepts a `refs/remotes/` base
+    /// ref, prints a usable fetch hint, refuses other shapes, and diffs against the
+    /// normalized base.
+    #[test]
+    fn test_publish_boundary_base_ref_rows() {
+        const SCRIPT: &str = "scratch/check-publish-boundary.sh";
+        const SHAPE: &str =
+            "GSD_PUBLISH_BASE_REF must be <remote>/<branch> or refs/remotes/<remote>/<branch>";
+        let fx = ScratchGitFixture::new();
+        let repo = fx.repo();
+        let stderr = |out: &std::process::Output| String::from_utf8_lossy(&out.stderr).to_string();
+
+        // (d) refs/remotes value, ref present, nothing pushed: passes.
+        let d = fx.run_script(SCRIPT, "refs/remotes/origin/main", &[], "");
+        assert_eq!(d.status.code(), Some(0), "(d) {}", stderr(&d));
+
+        // (e) refs/remotes value, a pushed commit that adds scratch/x.sh: blocked by the
+        // diff against the normalized base.
+        fs::create_dir_all(repo.join("scratch")).unwrap();
+        fs::write(repo.join("scratch/x.sh"), "echo x\n").unwrap();
+        fx.git(&repo, &["checkout", "-q", "-b", "x"]);
+        fx.git(&repo, &["add", "scratch/x.sh"]);
+        fx.git(&repo, &["commit", "-q", "-m", "add scratch"]);
+        let sha = fx.git(&repo, &["rev-parse", "HEAD"]);
+        let line =
+            format!("refs/heads/x {sha} refs/heads/x 0000000000000000000000000000000000000000\n");
+        let e = fx.run_script(SCRIPT, "refs/remotes/origin/main", &[], &line);
+        assert_eq!(e.status.code(), Some(1), "(e) {}", stderr(&e));
+        assert!(
+            stderr(&e).contains("Push blocked: the contribution diff contains personal-only paths"),
+            "(e) {}",
+            stderr(&e)
+        );
+
+        fx.git(&repo, &["update-ref", "-d", "refs/remotes/origin/main"]);
+
+        // (a) refs/remotes value, base missing: the hint names the remote and branch.
+        let a = fx.run_script(SCRIPT, "refs/remotes/origin/main", &[], "");
+        assert_eq!(a.status.code(), Some(1), "(a) {}", stderr(&a));
+        assert!(
+            stderr(&a).contains("git fetch origin main"),
+            "(a) {}",
+            stderr(&a)
+        );
+        assert!(!stderr(&a).contains("git fetch refs"), "(a) {}", stderr(&a));
+
+        // (b) control: the plain shape, base missing.
+        let b = fx.run_script(SCRIPT, "origin/main", &[], "");
+        assert_eq!(b.status.code(), Some(1), "(b) {}", stderr(&b));
+        assert!(
+            stderr(&b).contains("git fetch origin main"),
+            "(b) {}",
+            stderr(&b)
+        );
+
+        // (c) a value with no remote is refused with both accepted shapes named.
+        let c = fx.run_script(SCRIPT, "main", &[], "");
+        assert_eq!(c.status.code(), Some(1), "(c) {}", stderr(&c));
+        assert!(stderr(&c).contains(SHAPE), "(c) {}", stderr(&c));
+        assert!(
+            !stderr(&c).contains("git fetch main main"),
+            "(c) {}",
+            stderr(&c)
+        );
+    }
+
+    /// D-30 (WR-04, #17): new-worktree.sh fetches and creates the worktree for a
+    /// `refs/remotes/` base ref and refuses other shapes before fetching or creating.
+    #[test]
+    fn test_new_worktree_fetches_remote_tracking_base_ref() {
+        const SCRIPT: &str = "scratch/new-worktree.sh";
+        let fx = ScratchGitFixture::new();
+        let repo = fx.repo();
+        fs::write(repo.join("mise.toml"), "[tools]\n").unwrap();
+        fs::create_dir_all(repo.join("scratch")).unwrap();
+        for name in ["check-publish-boundary.sh", "sync-personal-env.sh"] {
+            fs::copy(
+                shipped_agents(&format!("scratch/{name}")),
+                repo.join("scratch").join(name),
+            )
+            .unwrap();
+        }
+        fs::create_dir_all(repo.join(".agents")).unwrap();
+        fs::write(repo.join(".agents/AGENTS.md"), "# rules\n").unwrap();
+        let stderr = |out: &std::process::Output| String::from_utf8_lossy(&out.stderr).to_string();
+
+        // (a) refs/remotes value: fetched, worktree created on the task branch.
+        let a = fx.run_script(SCRIPT, "refs/remotes/origin/main", &["fix", "1", "one"], "");
+        assert_eq!(a.status.code(), Some(0), "(a) {}", stderr(&a));
+        let one = fx.root().join("repo-one");
+        assert!(one.is_dir(), "(a) {} was not created", one.display());
+        assert_eq!(
+            fx.git(&one, &["rev-parse", "--abbrev-ref", "HEAD"]),
+            "fix/1-one",
+            "(a) wrong branch"
+        );
+
+        // (b) control: the plain shape.
+        let b = fx.run_script(SCRIPT, "origin/main", &["fix", "2", "two"], "");
+        assert_eq!(b.status.code(), Some(0), "(b) {}", stderr(&b));
+        assert!(fx.root().join("repo-two").is_dir(), "(b) repo-two missing");
+
+        // (c) a value with no remote is refused before anything is fetched or created.
+        let c = fx.run_script(SCRIPT, "main", &["fix", "3", "three"], "");
+        assert_ne!(c.status.code(), Some(0), "(c) {}", stderr(&c));
+        assert!(
+            stderr(&c).contains("<remote>/<branch>")
+                && stderr(&c).contains("refs/remotes/<remote>/<branch>"),
+            "(c) the refusal does not name both shapes: {}",
+            stderr(&c)
+        );
+        assert!(
+            !fx.root().join("repo-three").exists(),
+            "(c) repo-three was created"
+        );
+        assert_eq!(
+            fx.git(&repo, &["branch", "--list", "fix/3-three"]),
+            "",
+            "(c) the task branch was created"
+        );
+    }
+
+    /// D-30 (WR-04, #17): the legacy-only template/scratch/ci-mac.sh normalizes a
+    /// `refs/remotes/` base ref with the same block as the shipped scripts. Static,
+    /// because the script needs ssh to a remote host.
+    #[test]
+    fn test_legacy_ci_mac_normalizes_base_ref() {
+        const DEFAULT: &str = r#"BASE_REF="${GSD_PUBLISH_BASE_REF:-origin/main}""#;
+        const NORMALIZE: &str = r#"BASE_REF="${BASE_REF#refs/remotes/}""#;
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("template/scratch/ci-mac.sh");
+        let ci_mac = fs::read_to_string(&path).unwrap();
+
+        // The shape-check block of the shipped helper: from the normalize line to esac.
+        let shipped = fs::read_to_string(shipped_agents("scratch/new-worktree.sh")).unwrap();
+        let shipped_lines: Vec<&str> = shipped.lines().collect();
+        let start = shipped_lines
+            .iter()
+            .position(|l| *l == NORMALIZE)
+            .expect("new-worktree.sh has no normalize line");
+        let end = start
+            + shipped_lines[start..]
+                .iter()
+                .position(|l| *l == "esac")
+                .expect("new-worktree.sh has no esac after the normalize line");
+        let block = &shipped_lines[start..=end];
+        assert!(
+            block.iter().any(|l| l.starts_with("case \"$BASE_REF\" in")),
+            "the shipped normalize block has no case shape check: {block:?}"
+        );
+
+        // Negative control: the default line is found exactly once, so "directly
+        // after" is anchored.
+        let ci_lines: Vec<&str> = ci_mac.lines().collect();
+        let defaults: Vec<usize> = ci_lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| **l == DEFAULT)
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(
+            defaults.len(),
+            1,
+            "ci-mac.sh default line count: {defaults:?}"
+        );
+        let after = &ci_lines[defaults[0] + 1..];
+        assert!(
+            after.len() >= block.len() && after[..block.len()] == *block,
+            "ci-mac.sh does not normalize the base ref directly after its default line"
+        );
+
+        let parsed = scrubbed_command("bash")
+            .arg("-n")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            parsed.status.success(),
+            "ci-mac.sh fails bash -n: {}",
+            String::from_utf8_lossy(&parsed.stderr)
+        );
+    }
 }

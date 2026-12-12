@@ -241,13 +241,30 @@ fn main() {
             // record, so it cannot discard a local edit, resurrect a deletion or drop
             // an open conflict. Pull brings it up to date.
             let tracked = |rel: &str| prior_state.has_record(Path::new(rel));
-            // A re-run without --type keeps the recorded type: the clap default would
-            // otherwise switch the project to rust and the next pull rewrite mise.toml.
-            let project_type = init_args
-                .project_type
-                .clone()
-                .or_else(|| prior_state.project_type.clone())
-                .unwrap_or_else(|| "rust".to_string());
+            // The D-23 type chain: --type, the recorded type, the manifest type, file
+            // detection, then rust. A re-run without --type keeps the recorded type, so
+            // the next pull does not rewrite mise.toml for another type.
+            let manifest_type = effective_config.matrix.project.project_type;
+            let project_type = template::resolve_project_type(
+                init_args.project_type.as_deref(),
+                prior_state.project_type.as_deref(),
+                manifest_type,
+                &project_path,
+            );
+            let manifest_type_notice = match (
+                init_args.project_type.as_deref(),
+                prior_state.project_type.as_deref(),
+                manifest_type,
+            ) {
+                (None, Some(recorded), Some(manifest)) if recorded != manifest.as_str() => {
+                    Some(format!(
+                        "  {} .ude.toml sets matrix.project.type = {}; keeping the recorded type {recorded} (pass --type to change it)",
+                        "ℹ".blue(),
+                        manifest.as_str()
+                    ))
+                }
+                _ => None,
+            };
             let managed_rels = [
                 std::path::PathBuf::from(".gitconfig"),
                 std::path::PathBuf::from(".gitignore"),
@@ -314,10 +331,7 @@ fn main() {
                 }
             }
 
-            let project_name = project_path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| "project".to_string());
+            let project_name = template::project_name_for(&project_path);
 
             println!(
                 "{}",
@@ -328,6 +342,9 @@ fn main() {
                 )
                 .bold()
             );
+            if let Some(notice) = &manifest_type_notice {
+                println!("{notice}");
+            }
 
             let ctx = template::TemplateContext::build(
                 &project_path,
@@ -813,18 +830,7 @@ fn main() {
                             branch
                         );
                     }
-                    let sync_ctx = template::TemplateContext::build(
-                        &local_project,
-                        &template::ContextRoots::from_host(),
-                        "project",
-                        &template::TemplateContext::detect_for_project(
-                            &local_project,
-                            "project",
-                            "generic",
-                        )
-                        .project_type,
-                        config.vars.clone(),
-                    );
+                    let sync_ctx = sync_context(&local_project, &config);
                     let states = match engine.scan_project(
                         &local_project,
                         &root_template_dir,
@@ -987,11 +993,7 @@ fn main() {
                             branch
                         );
                     }
-                    let sync_ctx = template::TemplateContext::detect_for_project(
-                        &local_project,
-                        "project",
-                        "generic",
-                    );
+                    let sync_ctx = sync_context(&local_project, &config);
                     match engine.pull_updates(&local_project, &root_template_dir, &sync_ctx) {
                         sync::PullResult::Success(report) => {
                             if report.applied.is_empty()
@@ -1098,6 +1100,7 @@ fn main() {
                     }
                     let (templates, _remote_checkout_root, remote_cache) =
                         open_push_templates(&engine, remote_url.as_deref(), &branch, &cache_dir);
+                    let push_ctx = sync_context(&local_project, &config);
                     let push = |root_template_dir: &Path| {
                         // The same deletion check as status and pull, so push agrees with them.
                         let engine = match &remote_cache {
@@ -1116,8 +1119,7 @@ fn main() {
                                 &engine,
                                 &local_project,
                                 root_template_dir,
-                                &user_home,
-                                &xdg_config,
+                                &push_ctx,
                                 force,
                             )
                         } else if force {
@@ -1458,13 +1460,31 @@ fn typesafe_send_refusal(
     }
 }
 
+/// The render context every sync action builds (D-06): the host roots, the canonical
+/// project directory name, the D-23 type chain with no CLI type, and the effective
+/// config's vars. Status, pull, push and the TypeSafe approval all call it, so they
+/// cannot drift apart.
+fn sync_context(project: &Path, cfg: &manifest::UdeManifest) -> template::TemplateContext {
+    template::TemplateContext::build(
+        project,
+        &template::ContextRoots::from_host(),
+        &template::project_name_for(project),
+        &template::resolve_project_type(
+            None,
+            template::recorded_project_type(project).as_deref(),
+            cfg.matrix.project.project_type,
+            project,
+        ),
+        cfg.vars.clone(),
+    )
+}
+
 fn typesafe_push_approval(
     typesafe: &semantic::TypeSafeClient,
     engine: &sync::SyncEngine,
     local_project: &Path,
     root_template_dir: &Path,
-    user_home: &str,
-    xdg_config: &str,
+    ctx: &template::TemplateContext,
     force: bool,
 ) -> sync::AgentRules {
     let fallback = if force {
@@ -1487,8 +1507,7 @@ fn typesafe_push_approval(
         return fallback;
     }
 
-    let ctx = template::TemplateContext::detect_for_project(local_project, "project", "generic");
-    let snapshot = match engine.scan_agent_rule_snapshot(local_project, root_template_dir, &ctx) {
+    let snapshot = match engine.scan_agent_rule_snapshot(local_project, root_template_dir, ctx) {
         Ok(snapshot) => snapshot,
         Err(error) => {
             eprintln!(
@@ -1514,7 +1533,7 @@ fn typesafe_push_approval(
         &snapshot,
         &candidate_rules,
         publish_path,
-        (user_home, xdg_config),
+        (&ctx.user_home, &ctx.xdg_config),
         fallback,
     )
 }

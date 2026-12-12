@@ -8404,9 +8404,15 @@ fn test_dangling_state_symlink_fails_loudly() {
 
     let state = project.join(".ude/state.json");
     fs::remove_file(&state).unwrap();
-    // A missing state file still allows a comparison, which reports the file conflict.
+    // A missing state file still allows a comparison. Sync falls back to init's last
+    // resort type (rust), so the rendered mise.toml matches the local file (04-02).
     let status = ude(&project, &["sync", "status"]);
-    assert_status_exit(&status, 1, "mise.toml: Conflicted");
+    assert_status_exit(&status, 0, "");
+    assert!(
+        outputs(&status).contains("mise.toml: In Sync"),
+        "{}",
+        outputs(&status)
+    );
 
     symlink(temp.path().join("does-not-exist"), &state).unwrap();
     let status = ude(&project, &["sync", "status"]);

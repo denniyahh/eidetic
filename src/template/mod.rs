@@ -137,22 +137,18 @@ impl TemplateContext {
         project_name: &str,
         default_project_type: &str,
     ) -> Self {
-        let effective_project_type = if default_project_type != "generic"
-            && !default_project_type.is_empty()
-        {
-            default_project_type.to_string()
-        } else if let Ok(state_str) = std::fs::read_to_string(project_dir.join(".ude/state.json"))
-            && let Ok(state_json) = serde_json::from_str::<serde_json::Value>(&state_str)
-            && let Some(pt) = state_json.get("project_type").and_then(|v| v.as_str())
-        {
-            pt.to_string()
-        } else if project_dir.join("Cargo.toml").exists() {
-            "rust".to_string()
-        } else if project_dir.join("package.json").exists() {
-            "node".to_string()
-        } else {
-            default_project_type.to_string()
-        };
+        let effective_project_type =
+            if default_project_type != "generic" && !default_project_type.is_empty() {
+                default_project_type.to_string()
+            } else if let Some(recorded) = recorded_project_type(project_dir) {
+                recorded
+            } else if project_dir.join("Cargo.toml").exists() {
+                "rust".to_string()
+            } else if project_dir.join("package.json").exists() {
+                "node".to_string()
+            } else {
+                default_project_type.to_string()
+            };
         Self::build(
             project_dir,
             &ContextRoots::from_host(),
@@ -161,31 +157,63 @@ impl TemplateContext {
             BTreeMap::new(),
         )
     }
+}
 
-    /// Detects host defaults from system environment and git config in the current working directory
-    pub fn detect(project_name: &str, project_type: &str) -> Self {
-        Self::detect_for_project(Path::new("."), project_name, project_type)
+/// Init's and sync's project type (D-23), highest first: a non-generic `cli` type, the
+/// recorded type, a non-generic manifest type, file detection (Cargo.toml gives rust,
+/// package.json gives node), then `rust`. `generic` in `cli` or `manifest` asks for
+/// detection, and then the last fallback is `generic` instead of `rust`.
+pub fn resolve_project_type(
+    cli: Option<&str>,
+    recorded: Option<&str>,
+    manifest: Option<crate::manifest::ProjectKind>,
+    project_dir: &Path,
+) -> String {
+    let mut detect_requested = false;
+    match cli {
+        Some("generic") => detect_requested = true,
+        Some(kind) if !kind.is_empty() => return kind.to_string(),
+        _ => {}
+    }
+    if let Some(kind) = recorded.filter(|kind| !kind.is_empty()) {
+        return kind.to_string();
+    }
+    match manifest {
+        Some(crate::manifest::ProjectKind::Generic) => detect_requested = true,
+        Some(kind) => return kind.as_str().to_string(),
+        None => {}
+    }
+    if project_dir.join("Cargo.toml").exists() {
+        "rust".to_string()
+    } else if project_dir.join("package.json").exists() {
+        "node".to_string()
+    } else if detect_requested {
+        "generic".to_string()
+    } else {
+        "rust".to_string()
     }
 }
 
-/// Init's and sync's project type (D-23). RED stub: replaced in the GREEN commit.
-pub fn resolve_project_type(
-    _cli: Option<&str>,
-    _recorded: Option<&str>,
-    _manifest: Option<crate::manifest::ProjectKind>,
-    _project_dir: &Path,
-) -> String {
-    "rust".to_string()
+/// The `project_type` recorded in `<project>/.ude/state.json`, read tolerantly: a
+/// missing or corrupt state file gives `None` here and is reported by the engine.
+pub fn recorded_project_type(project_dir: &Path) -> Option<String> {
+    let state = std::fs::read_to_string(project_dir.join(".ude/state.json")).ok()?;
+    let json = serde_json::from_str::<serde_json::Value>(&state).ok()?;
+    json.get("project_type")?.as_str().map(str::to_string)
 }
 
-/// The project type recorded in `.ude/state.json`. RED stub.
-pub fn recorded_project_type(_project_dir: &Path) -> Option<String> {
-    None
-}
-
-/// The project name every command renders with. RED stub.
-pub fn project_name_for(_project_dir: &Path) -> String {
-    "project".to_string()
+/// The project name every command renders with: the file name of the canonical
+/// project directory, else its lexical file name, else `project`.
+pub fn project_name_for(project_dir: &Path) -> String {
+    std::fs::canonicalize(project_dir)
+        .ok()
+        .and_then(|path| path.file_name().map(|n| n.to_string_lossy().to_string()))
+        .or_else(|| {
+            project_dir
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+        })
+        .unwrap_or_else(|| "project".to_string())
 }
 
 /// The single render rule (SEC-04) shared by init, sync scan, sync pull and push's
@@ -280,14 +308,15 @@ mod tests {
         fs::write(cargo.path().join("Cargo.toml"), "").unwrap();
         let node = tempfile::tempdir().unwrap();
         fs::write(node.path().join("package.json"), "{}").unwrap();
-        let rows: [(
-            &str,
-            Option<&str>,
-            Option<&str>,
+        type Row<'a> = (
+            &'a str,
+            Option<&'a str>,
+            Option<&'a str>,
             Option<ProjectKind>,
-            &Path,
-            &str,
-        ); 9] = [
+            &'a Path,
+            &'a str,
+        );
+        let rows: [Row; 9] = [
             (
                 "cli beats recorded",
                 Some("node"),

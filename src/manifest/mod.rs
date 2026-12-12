@@ -685,4 +685,24 @@ allow_overrides = true
             .to_string();
         assert!(raw.contains("exclsentinel_p4"), "{raw}");
     }
+
+    #[test]
+    fn test_exclude_error_reasons() {
+        // Each globset error kind maps to its own fixed reason, never globset's text.
+        let too_deep = "{".repeat(101) + "a" + &"}".repeat(101);
+        let rows: &[(&str, &str)] = &[
+            ("a[", "unclosed character class"),
+            ("[q-b]", "invalid character range"),
+            ("a}", "unopened alternate group"),
+            ("{a", "unclosed alternate group"),
+            (&too_deep, "alternate groups nested too deeply"),
+            ("a\\", "dangling escape"),
+        ];
+        for (pattern, reason) in rows {
+            assert_eq!(compile_exclude(pattern).err(), Some(*reason), "{pattern:?}");
+        }
+        // Negative control: the deepest nesting globset allows still compiles.
+        let deepest = "{".repeat(100) + "a" + &"}".repeat(100);
+        assert!(compile_exclude(&deepest).is_ok());
+    }
 }

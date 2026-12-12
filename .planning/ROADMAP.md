@@ -217,8 +217,13 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
+**Wave 1**
 - [ ] 04-01: Decouple hardcoded personal repository references in templates and scripts into parameterized manifest context (`templates/`, `src/template/mod.rs`).
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 04-02: Implement safe re-initialization backup semantics creating `.bak` archives for locally modified files before template overwrites (`src/template/mod.rs`, `src/main.rs`).
+
+**Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 04-03: Configure Minijinja strict undefined behavior and wire `.ude.toml` configuration loading (`src/template/mod.rs`, `src/manifest/mod.rs`).
 
 ## Progress

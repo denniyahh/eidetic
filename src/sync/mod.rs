@@ -14976,6 +14976,88 @@ git replace -f "$C" "$TG"
         }
     }
 
+    /// D-15 render table: every managed template (each `MANAGED_FILES` entry through
+    /// `map_to_upstream`) plus `mempalace.yaml.jinja` that `should_render` selects renders
+    /// under Strict for every archetype, with empty and with populated `vars`.
+    /// `templates/universal` is out of scope: no code renders it (RESEARCH F5).
+    #[test]
+    fn test_managed_templates_render_strict() {
+        use crate::template::{ContextRoots, TemplateContext, TemplateRenderer, should_render};
+        use std::collections::BTreeMap;
+
+        let templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+        let project = tempdir().unwrap();
+        let roots = ContextRoots {
+            home: "/home/alice".to_string(),
+            xdg_config: "/home/alice/.config".to_string(),
+            xdg_data: "/home/alice/.local/share".to_string(),
+        };
+        let populated: BTreeMap<String, String> = [
+            ("upstream_repo", "example-org/example-repo"),
+            ("fork_repo", "alice/example-repo"),
+            ("integration_branch", "develop"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+        .collect();
+        let renderer = TemplateRenderer::new();
+
+        let mut sources: Vec<PathBuf> = MANAGED_FILES
+            .iter()
+            .map(|rel| {
+                map_to_upstream(&templates, Path::new(rel))
+                    .unwrap_or_else(|| panic!("{rel} has no template mapping"))
+            })
+            .collect();
+        sources.push(templates.join("projects/agents/mempalace.yaml.jinja"));
+        assert_eq!(sources.len(), MANAGED_FILES.len() + 1);
+
+        let context_for = |project_type: &str, vars: BTreeMap<String, String>| {
+            TemplateContext::build(project.path(), &roots, "project", project_type, vars)
+        };
+        let mut rows = 0;
+        for project_type in ["rust", "node", "polyglot", "generic"] {
+            for (label, vars) in [("empty", BTreeMap::new()), ("populated", populated.clone())] {
+                let ctx = context_for(project_type, vars);
+                let mut rendered = 0;
+                for src in &sources {
+                    let bytes = fs::read(src)
+                        .unwrap_or_else(|e| panic!("cannot read {}: {e}", src.display()));
+                    let Ok(text) = std::str::from_utf8(&bytes) else {
+                        continue;
+                    };
+                    if !should_render(src, text) {
+                        continue;
+                    }
+                    if let Err(failure) = renderer.render_str_checked(text, &ctx) {
+                        panic!(
+                            "{project_type}/{label} vars: {} does not render under Strict: {}",
+                            shared_template_display(&templates, src),
+                            failure.describe()
+                        );
+                    }
+                    rendered += 1;
+                }
+                assert!(
+                    rendered >= 3,
+                    "{project_type}/{label} vars rendered only {rendered} templates"
+                );
+                rows += 1;
+            }
+        }
+        assert_eq!(rows, 8, "4 types x 2 vars sets");
+
+        // Negative control: the same table check rejects a template that prints an
+        // undefined variable.
+        let agents = fs::read_to_string(templates.join("projects/agents/agents.md.jinja")).unwrap();
+        let broken = format!("{agents}\n{{{{ vars.not_set }}}}\n");
+        let failure = renderer
+            .render_str_checked(&broken, &context_for("rust", BTreeMap::new()))
+            .expect_err("an undefined variable must fail under Strict");
+        assert_eq!(failure.category, "undefined value");
+        assert_eq!(failure.variable.as_deref(), Some("vars.not_set"));
+    }
+
     /// D-15/D-16, T-04-09: a shared template that fails to render stops pull with the
     /// `projects/...` path and the line, never the upstream root's absolute path, and
     /// leaves the local file untouched.

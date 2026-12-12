@@ -14975,6 +14975,57 @@ git replace -f "$C" "$TG"
         }
     }
 
+    /// D-15/D-16, T-04-09: a shared template that fails to render stops pull with the
+    /// `projects/...` path and the line, never the upstream root's absolute path, and
+    /// leaves the local file untouched.
+    #[test]
+    fn test_pull_render_failure_names_shared_template() {
+        let engine = SyncEngine::new();
+        let local_dir = tempdir().unwrap();
+        let upstream_dir = tempdir().unwrap();
+
+        let ancestor = "[tools]\nrust = \"1.80.0\"\n";
+        let mut state = ProjectState::default();
+        state.record_file(
+            Path::new("mise.toml"),
+            SyncEngine::compute_hash(ancestor.as_bytes()),
+            Some(ancestor.to_string()),
+        );
+        state.save_to_dir(local_dir.path()).unwrap();
+        let local_mise = local_dir.path().join("mise.toml");
+        fs::write(&local_mise, ancestor).unwrap();
+
+        let template = upstream_dir.path().join("projects/agents/mise.toml.jinja");
+        fs::create_dir_all(template.parent().unwrap()).unwrap();
+        fs::write(&template, "{{ missing }}\n").unwrap();
+
+        let ctx = crate::template::TemplateContext::build(
+            local_dir.path(),
+            &crate::template::ContextRoots {
+                home: "/home/alice".to_string(),
+                xdg_config: "/home/alice/.config".to_string(),
+                xdg_data: "/home/alice/.local/share".to_string(),
+            },
+            "test-proj",
+            "rust",
+            std::collections::BTreeMap::new(),
+        );
+        let reason = match engine.pull_updates(local_dir.path(), upstream_dir.path(), &ctx) {
+            PullResult::ScanFailed { reason } | PullResult::IoFailed { reason, .. } => reason,
+            other => panic!("pull must fail on a template that does not render: {other:?}"),
+        };
+        assert!(
+            reason.contains("cannot render shared template projects/agents/mise.toml.jinja"),
+            "{reason}"
+        );
+        assert!(reason.contains("line 1"), "{reason}");
+        assert!(
+            !reason.contains(&upstream_dir.path().display().to_string()),
+            "the upstream root must not appear: {reason}"
+        );
+        assert_eq!(fs::read_to_string(&local_mise).unwrap(), ancestor);
+    }
+
     #[test]
     fn test_converged_files_reconcile_ancestor_preventing_false_conflicts() {
         let engine = SyncEngine::new();

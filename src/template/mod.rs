@@ -711,4 +711,93 @@ mod tests {
             "/home/alice/x\n"
         );
     }
+
+    /// D-14 under minijinja Strict with empty `vars`: guards and defaults render,
+    /// while printing, testing, iterating, concatenating or filtering an undefined
+    /// value fails with `undefined value` (RESEARCH F1).
+    #[test]
+    fn test_strict_undefined_rows() {
+        let renderer = TemplateRenderer::new();
+        let ctx = alice_ctx();
+        assert!(ctx.vars.is_empty(), "the rows assume empty vars");
+
+        let renders = [
+            ("{% if vars.x is defined %}a{% endif %}", ""),
+            ("{{ vars.x | default(\"d\") }}", "d"),
+            ("{% set y = vars.x | default(\"\") %}{{ y }}", ""),
+            ("{{ \"a\" if vars.x is defined }}", ""),
+            ("{% if missing is undefined %}u{% endif %}", "u"),
+        ];
+        for (template, expected) in renders {
+            assert_eq!(
+                renderer.render_str_checked(template, &ctx),
+                Ok(expected.to_string()),
+                "{template}"
+            );
+        }
+
+        let fails = [
+            "{% if missing %}a{% endif %}",
+            "{{ missing }}",
+            "{% for i in missing %}{% endfor %}",
+            "{{ missing ~ \"a\" }}",
+            "{{ missing | upper }}",
+            "{% if vars.a.b is defined %}a{% endif %}",
+        ];
+        for template in fails {
+            let failure = renderer
+                .render_str_checked(template, &ctx)
+                .expect_err(template);
+            assert_eq!(failure.category, "undefined value", "{template}");
+            assert_eq!(failure.line, Some(1), "{template}");
+        }
+    }
+
+    /// D-16: the undefined variable is named only when it is a plain identifier path
+    /// of at most 64 characters, one of the template's undeclared variables, and clean
+    /// under the sanitizer's secret scan.
+    #[test]
+    fn test_render_failure_variable_name_rows() {
+        let renderer = TemplateRenderer::new();
+        let ctx = alice_ctx();
+        let failure_for = |template: &str| {
+            renderer
+                .render_str_checked(template, &ctx)
+                .expect_err(template)
+        };
+        let name_of = |template: &str| failure_for(template).variable;
+
+        assert_eq!(name_of("{{ missing }}"), Some("missing".to_string()));
+        assert_eq!(
+            name_of("{{ vars.upstream_repo }}"),
+            Some("vars.upstream_repo".to_string())
+        );
+        // The error's range covers the filter name, which is not an undeclared variable.
+        assert_eq!(name_of("{{ missing | upper }}"), None);
+        assert_eq!(name_of("{{ vars.a.b }}"), None);
+
+        let len_64 = format!("a{}", "b".repeat(63));
+        let len_65 = format!("a{}", "b".repeat(64));
+        assert_eq!(len_64.len(), 64);
+        assert_eq!(
+            name_of(&format!("{{{{ {len_64} }}}}")),
+            Some(len_64.clone())
+        );
+        assert_eq!(name_of(&format!("{{{{ {len_65} }}}}")), None);
+
+        // Assembled at runtime so no token-shaped literal sits in the source.
+        let secret = format!("{}{}", "ghp_", "a1B2c3D4e5F6".repeat(3));
+        assert_eq!(secret.len(), 40);
+        assert!(
+            crate::sanitizer::Sanitizer::new()
+                .scan_bytes(secret.as_bytes(), Path::new(""))
+                .is_some(),
+            "precondition: the sanitizer must flag the identifier on its own"
+        );
+        let secret_failure = failure_for(&format!("{{{{ {secret} }}}}"));
+        assert_eq!(secret_failure.category, "undefined value");
+        assert_eq!(secret_failure.variable, None);
+        assert!(!secret_failure.describe().contains(&secret));
+        assert!(!format!("{secret_failure:?}").contains(&secret));
+    }
 }

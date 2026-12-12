@@ -7139,6 +7139,7 @@ fn test_init_refuses_unreadable_gitignore() {
     let project = project_with_local_templates(temp.path(), "project");
     let gitignore = project.join(".gitignore");
     fs::write(&gitignore, "secrets/\n.env\n").unwrap();
+    let before = snapshot_tree(&project);
     fs::set_permissions(&gitignore, fs::Permissions::from_mode(0o200)).unwrap();
     // Negative control: the fixture really is unreadable (not the case as root).
     let readable = fs::read(&gitignore).is_ok();
@@ -7151,6 +7152,8 @@ fn test_init_refuses_unreadable_gitignore() {
     assert_eq!(init.status.code(), Some(2), "{text}");
     assert!(text.contains(".gitignore"), "{text}");
     assert_eq!(fs::read_to_string(&gitignore).unwrap(), "secrets/\n.env\n");
+    // The refusal happens before any write (D-10).
+    assert_tree_unchanged(&project, &before, &text);
 }
 
 #[cfg(unix)]
@@ -8877,6 +8880,28 @@ fn test_init_writes_template_over_uncommitted_file_when_template_exists() {
     );
 }
 
+/// Panics naming every path under `root` that was added, removed or changed since
+/// `before` (a [`snapshot_tree`]), with `context` (the command's output).
+fn assert_tree_unchanged(
+    root: &Path,
+    before: &std::collections::BTreeMap<PathBuf, Option<Vec<u8>>>,
+    context: &str,
+) {
+    let after = snapshot_tree(root);
+    let mut changed: Vec<String> = Vec::new();
+    for (path, bytes) in &after {
+        match before.get(path) {
+            None => changed.push(format!("added {}", path.display())),
+            Some(old) if old != bytes => changed.push(format!("changed {}", path.display())),
+            Some(_) => {}
+        }
+    }
+    for path in before.keys().filter(|path| !after.contains_key(*path)) {
+        changed.push(format!("removed {}", path.display()));
+    }
+    assert!(changed.is_empty(), "tree changed: {changed:?}\n{context}");
+}
+
 /// Whether `stamp` is a UTC `YYYYMMDDTHHMMSSZ` backup stamp.
 fn is_backup_stamp(stamp: &str) -> bool {
     let bytes = stamp.as_bytes();
@@ -8976,6 +9001,158 @@ fn test_init_backs_up_modified_unrecorded_file() {
     assert!(!control_text.contains("Backed up"), "{control_text}");
 }
 
+/// `ude init --type rust` on `project`, run from inside it.
+fn init_rust(ude: &impl Fn(&Path, &[&str]) -> Output, project: &Path) -> Output {
+    let path = project.to_string_lossy().to_string();
+    ude(project, &["init", "--path", &path, "--type", "rust"])
+}
+
+/// Every init refusal happens before the first write (D-10): a missing required
+/// template, a render failure and a failed backup each exit 2 and leave the project
+/// byte-identical, with no directory created and no backup left behind.
+#[test]
+fn test_init_preflight_failure_writes_nothing() {
+    let repo_templates = Path::new(env!("CARGO_MANIFEST_DIR"));
+
+    // (a) A required archetype asset is missing.
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    fs::write(project.join("sentinel.txt"), "fixture sentinel\n").unwrap();
+    fs::remove_file(project.join(PRE_PUSH_TEMPLATE)).unwrap();
+    let before = snapshot_tree(&project);
+    let init = init_rust(&ude, &project);
+    let text = outputs(&init);
+    assert_eq!(init.status.code(), Some(2), "{text}");
+    assert!(text.contains("projects/generic/hooks/pre-push"), "{text}");
+    assert_tree_unchanged(&project, &before, &text);
+    // Negative control: with the template restored the same project inits.
+    fs::copy(
+        repo_templates.join(PRE_PUSH_TEMPLATE),
+        project.join(PRE_PUSH_TEMPLATE),
+    )
+    .unwrap();
+    let control = init_rust(&ude, &project);
+    assert_eq!(control.status.code(), Some(0), "{}", outputs(&control));
+
+    // (b) A template fails to render.
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    fs::write(project.join("sentinel.txt"), "fixture sentinel\n").unwrap();
+    append_to(&project.join(AGENTS_TEMPLATE), "{{ vars.nope }}");
+    let before = snapshot_tree(&project);
+    let init = init_rust(&ude, &project);
+    let text = outputs(&init);
+    assert_eq!(init.status.code(), Some(2), "{text}");
+    assert!(text.contains("projects/agents/agents.md.jinja"), "{text}");
+    assert!(text.contains("vars.nope"), "{text}");
+    assert_tree_unchanged(&project, &before, &text);
+    fs::copy(
+        repo_templates.join(AGENTS_TEMPLATE),
+        project.join(AGENTS_TEMPLATE),
+    )
+    .unwrap();
+    let control = init_rust(&ude, &project);
+    assert_eq!(control.status.code(), Some(0), "{}", outputs(&control));
+
+    // (c) A backup cannot be created: the backups made earlier in the run are removed.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempdir().unwrap();
+        let ude = sync_cli(temp.path());
+        let project = project_with_local_templates(temp.path(), "project");
+        fs::write(project.join("sentinel.txt"), "fixture sentinel\n").unwrap();
+        fs::write(project.join("mise.toml"), "custom\n").unwrap();
+        let agents = project.join(".agents");
+        fs::create_dir_all(&agents).unwrap();
+        fs::write(agents.join("AGENTS.md"), "mine\n").unwrap();
+        let before = snapshot_tree(&project);
+        fs::set_permissions(&agents, fs::Permissions::from_mode(0o555)).unwrap();
+        // Fixture control: the directory really refuses new files (not the case as root).
+        let probe = agents.join("fixture-probe");
+        let writable = fs::write(&probe, "probe").is_ok();
+        let _ = fs::remove_file(&probe);
+
+        let init = init_rust(&ude, &project);
+        fs::set_permissions(&agents, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!writable, "fixture .agents/ is writable; run as non-root");
+        let text = outputs(&init);
+        assert_eq!(init.status.code(), Some(2), "{text}");
+        assert!(text.contains(".agents/AGENTS.md"), "{text}");
+        for absent in ["scripts", "scratch", ".gitconfig"] {
+            assert!(!project.join(absent).exists(), "{absent} exists: {text}");
+        }
+        assert!(
+            any_backups(&project).is_empty(),
+            "{:?}\n{text}",
+            any_backups(&project)
+        );
+        assert_tree_unchanged(&project, &before, &text);
+
+        // Negative control: with .agents/ writable the same project inits and backs up.
+        let control = init_rust(&ude, &project);
+        let control_text = outputs(&control);
+        assert_eq!(control.status.code(), Some(0), "{control_text}");
+        let backups = backups_in(&agents, "AGENTS.md");
+        assert_eq!(backups.len(), 1, "{backups:?}\n{control_text}");
+        assert_eq!(fs::read_to_string(&backups[0]).unwrap(), "mine\n");
+    }
+}
+
+/// There is no `--force` flag for init (D-11): backups replace it.
+#[test]
+fn test_init_has_no_force_flag() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = temp.path().join("project");
+    fs::create_dir_all(&project).unwrap();
+    let path = project.to_string_lossy().to_string();
+    let forced = ude(&project, &["init", "--path", &path, "--force"]);
+    let text = outputs(&forced);
+    assert_eq!(forced.status.code(), Some(2), "{text}");
+    assert!(text.contains("--force"), "{text}");
+    assert!(
+        fs::read_dir(&project).unwrap().next().is_none(),
+        "a rejected flag must not write: {text}"
+    );
+    // Negative control: the same command without the flag runs.
+    let plain = ude(&project, &["init", "--path", &path]);
+    assert_eq!(plain.status.code(), Some(0), "{}", outputs(&plain));
+}
+
+/// Re-init never writes or backs up a recorded file (D-07): pull refreshes it.
+#[test]
+fn test_reinit_recorded_file_gets_no_backup() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    reinit_rust(&ude, &project);
+    let mise = project.join("mise.toml");
+    let edited = append_to(&mise, "# fixture local edit\n");
+
+    let init = init_rust(&ude, &project);
+    let text = outputs(&init);
+    assert_eq!(init.status.code(), Some(0), "{text}");
+    assert_eq!(fs::read_to_string(&mise).unwrap(), edited, "{text}");
+    assert!(
+        any_backups(&project).is_empty(),
+        "{:?}\n{text}",
+        any_backups(&project)
+    );
+
+    // Negative control (removes the record): without state.json the same edit is
+    // unrecorded, so init replaces it and keeps a backup.
+    fs::remove_file(project.join(".ude/state.json")).unwrap();
+    let unrecorded = init_rust(&ude, &project);
+    let unrecorded_text = outputs(&unrecorded);
+    assert_eq!(unrecorded.status.code(), Some(0), "{unrecorded_text}");
+    let backups = backups_in(&project, "mise.toml");
+    assert_eq!(backups.len(), 1, "{backups:?}\n{unrecorded_text}");
+    assert_eq!(fs::read_to_string(&backups[0]).unwrap(), edited);
+}
+
 #[cfg(unix)]
 #[test]
 fn test_init_refuses_unreadable_committed_file_without_template() {
@@ -8990,6 +9167,7 @@ fn test_init_refuses_unreadable_committed_file_without_template() {
     fs::write(&gitconfig, "[alias]\n\tco = checkout\n").unwrap();
     git.run(&project, &["add", ".gitconfig"]);
     commit_without_project_hooks(&git, &project, "chore: own gitconfig");
+    let before = snapshot_tree(&project);
     fs::set_permissions(&gitconfig, fs::Permissions::from_mode(0o200)).unwrap();
     // Negative control: the fixture really is unreadable (not the case as root).
     let readable = fs::read(&gitconfig).is_ok();
@@ -9005,6 +9183,8 @@ fn test_init_refuses_unreadable_committed_file_without_template() {
         !project.join(".ude/state.json").exists(),
         "init recorded state without the file's unmanaged marker"
     );
+    // The refusal happens before any write (D-10).
+    assert_tree_unchanged(&project, &before, &text);
 }
 
 #[test]

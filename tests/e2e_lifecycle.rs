@@ -9246,6 +9246,38 @@ fn test_reinit_type_change_exits_1() {
     assert!(pulled.contains("node = \"24\""), "{pulled}");
 }
 
+/// Re-init restores the executable bit of a managed hook that lost it, changing the
+/// mode only: not the content and not the git index (D-12 IN-01).
+#[cfg(unix)]
+#[test]
+fn test_reinit_restores_hook_exec_bit() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    git.run(temp.path(), &["init", "-q", &project.to_string_lossy()]);
+    reinit_rust(&ude, &project);
+    git.run(&project, &["add", "-A"]);
+    commit_without_project_hooks(&git, &project, "chore: baseline");
+    let hook = project.join("scripts/hooks/pre-push");
+    let bytes = fs::read(&hook).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o644)).unwrap();
+    let mise = project.join("mise.toml");
+    fs::set_permissions(&mise, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let init = init_rust(&ude, &project);
+    let text = outputs(&init);
+    assert_eq!(init.status.code(), Some(0), "{text}");
+    assert_eq!(mode(&hook), 0o755, "{text}");
+    assert_eq!(fs::read(&hook).unwrap(), bytes, "{text}");
+    let staged = git.output(&project, &["diff", "--cached", "--name-only"]);
+    assert!(staged.is_empty(), "re-init staged: {staged}\n{text}");
+    // Control: only hooks get the bit; a restricted managed file keeps its mode.
+    assert_eq!(mode(&mise), 0o600, "{text}");
+}
+
 #[cfg(unix)]
 #[test]
 fn test_init_refuses_unreadable_committed_file_without_template() {

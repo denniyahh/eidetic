@@ -8817,6 +8817,117 @@ fn test_fresh_clone_marks_only_differing_committed_files() {
     assert!(published.ends_with("# clone edit\n"), "{out}\n{published}");
 }
 
+/// D-26, D-31 stale-clone case: a clone whose committed file equals an older render is
+/// marked at its first init. Once the team's update arrives by `git pull`, the clone's
+/// `ude sync pull` reads the file In Sync, clears the mark and says so, and an ordinary
+/// edit then publishes. The mark blocks a push before that (control).
+#[test]
+fn test_stale_clone_override_clears_after_pull() {
+    let source_templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+    let source_before = snapshot_tree(&source_templates);
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let ude = sync_cli(temp.path());
+    let script_rel = "scripts/check-in-container.sh";
+    let machine_a = project_with_local_templates(temp.path(), "machine_a");
+    git.run(temp.path(), &["init", "-q", &machine_a.to_string_lossy()]);
+    reinit_rust(&ude, &machine_a);
+    git.run(&machine_a, &["add", "-A"]);
+    commit_without_project_hooks(&git, &machine_a, "chore: init");
+    // The team publishes a newer render; A's committed script is still the older one.
+    append_to(&machine_a.join(CONTAINER_TEMPLATE), "# store v2\n");
+    git.run(&machine_a, &["add", "templates"]);
+    commit_without_project_hooks(&git, &machine_a, "chore: store v2");
+
+    let machine_b = temp.path().join("machine_b");
+    git.run(
+        temp.path(),
+        &[
+            "clone",
+            "-q",
+            &machine_a.to_string_lossy(),
+            &machine_b.to_string_lossy(),
+        ],
+    );
+    assert!(!machine_b.join(".ude/state.json").exists());
+    let init = init_output(&ude, &machine_b);
+    assert_eq!(
+        state_json(&machine_b)["project_overrides"],
+        serde_json::json!([script_rel]),
+        "the stale committed script differs from the current render (D-25): {init}"
+    );
+
+    // Control: while marked, push refuses to publish an edit to it.
+    let store_b = machine_b.join(CONTAINER_TEMPLATE);
+    append_to(&machine_b.join(script_rel), "# early\n");
+    let early = ude(&machine_b, &["sync", "push"]);
+    let early_out = outputs(&early);
+    assert_eq!(early.status.code(), Some(1), "{early_out}");
+    assert!(
+        line_with(&early_out, "scripts/check-in-container.sh:").contains("project-only override"),
+        "{early_out}"
+    );
+    assert!(
+        !fs::read_to_string(&store_b).unwrap().contains("# early"),
+        "push published a marked file: {early_out}"
+    );
+    git.run(&machine_b, &["checkout", "--", script_rel]);
+
+    // A catches up with the store and commits; B fast-forwards to that commit.
+    let pull_a = ude(&machine_a, &["sync", "pull"]);
+    assert_eq!(pull_a.status.code(), Some(0), "{}", outputs(&pull_a));
+    assert!(
+        fs::read_to_string(machine_a.join(script_rel))
+            .unwrap()
+            .ends_with("# store v2\n")
+    );
+    git.run(&machine_a, &["add", script_rel]);
+    commit_without_project_hooks(&git, &machine_a, "chore: take store v2");
+    git.run(
+        &machine_b,
+        &["-c", "core.hooksPath=/dev/null", "pull", "-q", "--ff-only"],
+    );
+    assert_eq!(
+        fs::read(machine_b.join(script_rel)).unwrap(),
+        fs::read(&store_b).unwrap(),
+        "precondition: after git pull, B's script equals B's store render"
+    );
+
+    let pull_b = ude(&machine_b, &["sync", "pull"]);
+    let pull_out = outputs(&pull_b);
+    assert_eq!(pull_b.status.code(), Some(0), "{pull_out}");
+    assert!(
+        pull_out.contains(
+            "scripts/check-in-container.sh: matches the shared template again; no longer a project-only override"
+        ),
+        "{pull_out}"
+    );
+    let state = state_json(&machine_b);
+    assert!(
+        state["project_overrides"]
+            .as_array()
+            .is_none_or(|keys| keys.is_empty()),
+        "pull left the mark on a file equal to the render: {state}\n{pull_out}"
+    );
+
+    append_to(&machine_b.join(script_rel), "# clone edit\n");
+    let push = ude(&machine_b, &["sync", "push"]);
+    let push_out = outputs(&push);
+    assert_eq!(push.status.code(), Some(0), "{push_out}");
+    assert!(
+        fs::read_to_string(&store_b)
+            .unwrap()
+            .ends_with("# clone edit\n"),
+        "{push_out}"
+    );
+
+    assert_eq!(
+        snapshot_tree(&source_templates),
+        source_before,
+        "a test run changed CARGO_MANIFEST_DIR/templates"
+    );
+}
+
 #[test]
 fn test_first_init_in_monorepo_subdir_keeps_committed_edits() {
     let temp = tempdir().unwrap();

@@ -10794,6 +10794,42 @@ fn test_init_uses_central_repo_template_root() {
     );
 }
 
+/// D-24, D-10: a `central_repo` that cannot be fetched stops init in the pre-flight
+/// with exit 2, naming the remote with its userinfo redacted, and leaves the project
+/// byte-identical. Negative control: without the `.ude.toml`, the same project inits.
+#[test]
+fn test_init_central_repo_fetch_failure_writes_nothing() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    fs::write(project.join("sentinel.txt"), "keep me\n").unwrap();
+    let path = project.to_string_lossy().to_string();
+    let missing = temp.path().join("missing.git");
+    for url in [
+        format!("file://{}", missing.display()),
+        format!("file://ude-user:redact-me@localhost{}", missing.display()),
+    ] {
+        fs::write(project.join(".ude.toml"), sync_remote_toml(&url)).unwrap();
+        let before = snapshot_tree(&project);
+        let out = ude(&project, &["init", "--path", &path, "--type", "rust"]);
+        let text = outputs(&out);
+        assert_eq!(out.status.code(), Some(2), "{url}: {text}");
+        assert!(text.contains("Initialization failed"), "{url}: {text}");
+        assert!(text.contains("missing.git"), "{url}: {text}");
+        assert!(!text.contains("redact-me"), "{url}: {text}");
+        assert_eq!(
+            snapshot_tree(&project),
+            before,
+            "{url}: init wrote into the project"
+        );
+    }
+
+    // Negative control: the same project with local templates and no central_repo.
+    fs::remove_file(project.join(".ude.toml")).unwrap();
+    let out = ude(&project, &["init", "--path", &path, "--type", "rust"]);
+    assert_eq!(out.status.code(), Some(0), "{}", outputs(&out));
+}
+
 #[test]
 fn test_ude_command_isolates_global_config() {
     let bin = env!("CARGO_BIN_EXE_ude");

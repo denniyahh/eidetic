@@ -9671,8 +9671,14 @@ fn test_init_refuses_unrenderable_template() {
     let init = init_from(&ude, &project, &project);
     assert_eq!(init.status.code(), Some(2), "{}", outputs(&init));
     let stderr = String::from_utf8_lossy(&init.stderr);
-    assert!(stderr.contains("Failed to render template"), "{stderr}");
-    assert!(stderr.contains("gitconfig.repo"), "{stderr}");
+    assert!(
+        stderr.contains("cannot render shared template projects/generic/gitconfig.repo"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains(&project.join("templates").display().to_string()),
+        "the local template root must not appear: {stderr}"
+    );
     assert!(!project.join(".gitconfig").exists(), "{}", outputs(&init));
 }
 

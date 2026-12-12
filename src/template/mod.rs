@@ -771,6 +771,13 @@ mod tests {
         let name_of = |template: &str| failure_for(template).variable;
 
         assert_eq!(name_of("{{ missing }}"), Some("missing".to_string()));
+        assert_eq!(name_of("{{ _private }}"), Some("_private".to_string()));
+        // The identifier gate on its own: the leading character and the length bound.
+        assert!(is_plain_identifier_path("_a.b_1"));
+        assert!(!is_plain_identifier_path("1abc"));
+        assert!(!is_plain_identifier_path(".a.b"));
+        assert!(!is_plain_identifier_path("missing ~ 'a'"));
+        assert!(!is_plain_identifier_path(""));
         assert_eq!(
             name_of("{{ vars.upstream_repo }}"),
             Some("vars.upstream_repo".to_string())

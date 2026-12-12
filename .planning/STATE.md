@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 04
 current_phase_name: Templates, Archetypes & Manifest Decoupling
 status: executing
-stopped_at: Completed 04-10-PLAN.md
-last_updated: "2026-12-12T16:17:06.557Z"
+stopped_at: Completed 04-11-PLAN.md
+last_updated: "2026-12-12T16:28:26.894Z"
 last_activity: 2026-12-11
 last_activity_desc: Phase 04 execution started
-state_head: 6cd3e8feec7764621f8ebe72cd11bceaf83eb6bd
+state_head: bb216fa69c13e1f403b06f652d4895462e4a3321
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 69
-  completed_plans: 64
+  completed_plans: 65
   percent: 75
 milestone: null
 ---
@@ -121,6 +121,7 @@ Progress: [████████░░] 75%
 | Phase 04 P08 | 17 min | 3 tasks | 3 files |
 | Phase 04 P09 | 31min | 3 tasks | 6 files |
 | Phase 04 P10 | 15min | 2 tasks | 2 files |
+| Phase 04 P11 | 8 min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -272,6 +273,8 @@ Recent decisions affecting current work:
 - [Phase 04]: Task 2 resolved by operator (Dennis Kim): v3. .ude/state.json moves to version 3 for project_overrides; v2 migrates on load with no user action, a newer file is refused with the upgrade-ude error, never reset (Phase 1 D-07).
 - [Phase 04]: Init marks only files it keeps in this run (KeepCommitted, KeepGitignore) as project-only overrides; push skips them (edit, new file or deletion) with exit 1 and pull keeps merging into them.
 - [Phase 04]: Init reads the central_repo remote cache (same function and lock as sync) when central_repo is set; local root otherwise (D-24, #15)
+- [Phase 04]: 04-11: init marks a kept file as a project-only override only when kept_differs holds (no template, or CRLF-insensitive fingerprint differs from the render) (D-25)
+- [Phase 04]: 04-11: an unreadable committed managed file stops init in the pre-flight whether or not it has a template (D-10)
 
 ### Pending Todos
 
@@ -316,6 +319,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-12T13:39:19.817Z
-Stopped at: Completed 04-10-PLAN.md
+Last session: 2026-12-12T16:28:24.321Z
+Stopped at: Completed 04-11-PLAN.md
 Resume file: None

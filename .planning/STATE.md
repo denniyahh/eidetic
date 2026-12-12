@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 04
 current_phase_name: Templates, Archetypes & Manifest Decoupling
 status: executing
-stopped_at: Completed 04-01-PLAN.md
-last_updated: "2026-12-12T02:36:29.713Z"
+stopped_at: Completed 04-02-PLAN.md
+last_updated: "2026-12-12T03:04:26.056Z"
 last_activity: 2026-12-11
 last_activity_desc: Phase 04 execution started
-state_head: ef6a77264177ab337e2b22630923e8c8d0d3c97d
+state_head: 8c9bcbb689ee09142d3c2adaec8230bbec922037
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 64
-  completed_plans: 55
+  completed_plans: 56
   percent: 75
 milestone: null
 ---
@@ -29,7 +29,7 @@ See: `.planning/PROJECT.md` (updated 2026-12-11)
 ## Current Position
 
 Phase: 04 (Templates, Archetypes & Manifest Decoupling) — EXECUTING
-Plan: 2 of 10
+Plan: 3 of 10
 Status: Ready to execute
 Last activity: 2026-12-11 — Phase 04 execution started
 
@@ -112,6 +112,7 @@ Progress: [████████░░] 75%
 | Phase 03 P10 | 9 min | 2 tasks | 2 files |
 | Phase 03 P07 | 19 min | 3 tasks | 3 files |
 | Phase 04 P01 | 21 min | 3 tasks | 4 files |
+| Phase 04 P02 | 19 min | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -243,6 +244,9 @@ Recent decisions affecting current work:
 - [Phase 04]: Config diagnostics keep only key names and the serde schema tail; every quoted or backticked value is cut
 - [Phase 04]: Config layer reads follow symlinks; a dangling symlink is an error, never the built-in defaults
 - [Phase 04]: ude_command defaults XDG_CONFIG_HOME to an uncreated per-process temp path; tests needing a global layer set their own
+- [Phase 04]: TemplateContext::build is the only context builder; init, status, pull, push and TypeSafe all call it (sync actions through main::sync_context)
+- [Phase 04]: cli generic falls through to the recorded and manifest types; generic only changes the last fallback from rust to generic
+- [Phase 04]: Sync project name is the canonical directory name and its fallback type is rust, matching init
 
 ### Pending Todos
 
@@ -287,6 +291,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-12T02:36:28.800Z
-Stopped at: Completed 04-01-PLAN.md
+Last session: 2026-12-12T03:04:25.272Z
+Stopped at: Completed 04-02-PLAN.md
 Resume file: None

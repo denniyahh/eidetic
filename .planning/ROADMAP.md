@@ -214,7 +214,7 @@ Plans:
   3. Minijinja rendering fails fast with descriptive diagnostics whenever an undefined template variable is encountered.
   4. `.ude.toml` is parsed and establishes deterministic precedence over global machine defaults.
 
-**Plans**: 1/10 plans executed
+**Plans**: 2/10 plans executed
 
 Plans:
 - [ ] 04-04-PLAN.md
@@ -229,7 +229,7 @@ Plans:
 - [x] 04-01: Decouple hardcoded personal repository references in templates and scripts into parameterized manifest context (`templates/`, `src/template/mod.rs`).
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 04-02: Implement safe re-initialization backup semantics creating `.bak` archives for locally modified files before template overwrites (`src/template/mod.rs`, `src/main.rs`).
+- [x] 04-02: Implement safe re-initialization backup semantics creating `.bak` archives for locally modified files before template overwrites (`src/template/mod.rs`, `src/main.rs`).
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 04-03: Configure Minijinja strict undefined behavior and wire `.ude.toml` configuration loading (`src/template/mod.rs`, `src/manifest/mod.rs`).
@@ -244,7 +244,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 | 1. Sync Engine & State Hermeticity | 11/11 | Complete    | 2026-10-22 |
 | 2. Sanitizer, Boundaries & Security Hardening | 28/28 | Complete    | 2026-11-04 |
 | 3. Doctor & CLI Hardening | 15/15 | Complete    | 2026-12-11 |
-| 4. Templates, Archetypes & Manifest Decoupling | 1/10 | In Progress | - |
+| 4. Templates, Archetypes & Manifest Decoupling | 2/10 | In Progress | - |
 
 ## Backlog
 

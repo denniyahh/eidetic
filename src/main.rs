@@ -379,6 +379,13 @@ fn main() {
                     );
                 }
             }
+            for rel in &report.cleared_overrides {
+                println!(
+                    "  {} {}: matches the shared template again; no longer a project-only override",
+                    "✓".green(),
+                    rel.display()
+                );
+            }
             for rel in &report.unmanaged_local {
                 println!(
                     "  {} Kept existing {} (not overwritten); no shared template, so sync leaves it unmanaged until one is published",

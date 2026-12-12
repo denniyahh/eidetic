@@ -618,6 +618,30 @@ pub fn plan_init(inputs: &InitInputs) -> Result<InitPlan, String> {
     for rel in &overrides {
         state.mark_project_override(rel);
     }
+    // A mark lasts only while the file differs from the shared render (D-26): clear
+    // the mark of a recorded file whose bytes match the render again. A file that is
+    // absent, unreadable or not a regular file, a missing template, or a failed render
+    // keeps the mark, the conservative state; status reports a render failure. Re-init
+    // still writes nothing for a recorded file.
+    for rel in rels
+        .iter()
+        .filter(|rel| prior_state.has_record(rel) && prior_state.is_project_override(rel))
+    {
+        let path = project.join(rel);
+        if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
+            continue;
+        }
+        let Ok(local) = fs::read(&path) else {
+            continue;
+        };
+        let Ok(Some(template)) = crate::kept_ancestor(renderer, Some(root), rel, ctx) else {
+            continue;
+        };
+        if !kept_differs(&local, Some(&template)) {
+            state.clear_project_override(rel);
+            report.cleared_overrides.push(rel.clone());
+        }
+    }
     Ok(InitPlan {
         actions,
         state,

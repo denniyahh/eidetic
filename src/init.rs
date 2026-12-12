@@ -516,6 +516,31 @@ pub fn plan_init(inputs: &InitInputs) -> Result<InitPlan, String> {
         })
         .collect();
 
+    // An explicit --type that changes the recorded type leaves every recorded file to
+    // pull (D-07), so list the ones whose render differs between the two types: each is
+    // rendered for the recorded type and for the new one, with the same context
+    // otherwise (D-12 WR-02).
+    let type_change = match (inputs.explicit_type, prior_state.project_type.as_deref()) {
+        (Some(_), Some(from)) if from != ctx.project_type => {
+            let mut from_ctx = ctx.clone();
+            from_ctx.project_type = from.to_string();
+            let mut files = Vec::new();
+            for rel in rels.iter().filter(|rel| prior_state.has_record(rel)) {
+                let old = crate::kept_ancestor(renderer, Some(root), rel, &from_ctx)?;
+                let new = crate::kept_ancestor(renderer, Some(root), rel, ctx)?;
+                if old != new {
+                    files.push(rel.clone());
+                }
+            }
+            Some(TypeChange {
+                from: from.to_string(),
+                to: ctx.project_type.clone(),
+                files,
+            })
+        }
+        _ => None,
+    };
+
     let mut state = prior_state.clone();
     // The type that was rendered: "generic" resolves to a detected type, and sync must
     // render the same one or mise.toml reads as changed upstream.
@@ -526,7 +551,7 @@ pub fn plan_init(inputs: &InitInputs) -> Result<InitPlan, String> {
         records,
         backup_stamp: inputs.backup_stamp.to_string(),
         report,
-        type_change: None,
+        type_change,
     })
 }
 

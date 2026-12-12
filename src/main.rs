@@ -405,6 +405,10 @@ fn main() {
                     );
                 }
             }
+            let type_change = plan
+                .type_change
+                .as_ref()
+                .filter(|change| !change.files.is_empty());
             if missing.is_empty() {
                 println!("{}", "==> Project initialization complete.".bold());
             } else {
@@ -416,6 +420,23 @@ fn main() {
                     )
                     .bold()
                 );
+            }
+            // Recorded files keep the old type until pull applies the new one (D-07), so
+            // a type change needs attention rather than plain success (D-12 WR-02).
+            if let Some(change) = type_change {
+                let files: Vec<String> = change
+                    .files
+                    .iter()
+                    .map(|rel| rel.display().to_string())
+                    .collect();
+                println!(
+                    "  {} Project type changed from {} to {}; these files change: {}; run `ude sync pull` to apply.",
+                    "!".yellow(),
+                    change.from,
+                    change.to,
+                    files.join(", ")
+                );
+                std::process::exit(EXIT_DRIFT);
             }
         }
         cli::Commands::Sync(sync_args) => {

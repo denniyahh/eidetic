@@ -1097,6 +1097,64 @@ mod tests {
         );
     }
 
+    /// D-29: every rendered AGENTS.md, for every archetype with empty and populated
+    /// vars, has exactly one plain line pointing agents at `.agents/AGENTS.local.md`.
+    #[test]
+    fn test_shipped_agents_template_points_at_local_rules() {
+        const NEEDLE: &str = ".agents/AGENTS.local.md";
+        let text = fs::read_to_string(shipped_agents("agents.md.jinja")).unwrap();
+        let render_text = |text: &str, project_type: &str, vars: BTreeMap<String, String>| {
+            let project = tempfile::tempdir().unwrap();
+            let ctx = TemplateContext::build(
+                project.path(),
+                &roots("/srv/u"),
+                "project",
+                project_type,
+                vars,
+            );
+            TemplateRenderer::new()
+                .render_str_checked(text, &ctx)
+                .unwrap_or_else(|f| panic!("agents.md.jinja under Strict: {}", f.describe()))
+        };
+        let populated = || {
+            BTreeMap::from([
+                ("upstream_repo".to_string(), "acme/tool".to_string()),
+                ("fork_repo".to_string(), "me/tool".to_string()),
+                ("integration_branch".to_string(), "develop".to_string()),
+            ])
+        };
+        // Negative control: the template with the pointer line removed.
+        let without: String = text
+            .lines()
+            .filter(|line| !line.contains(NEEDLE))
+            .map(|line| format!("{line}\n"))
+            .collect();
+
+        for project_type in ["rust", "node", "polyglot", "generic"] {
+            for (label, vars) in [("empty", BTreeMap::new()), ("populated", populated())] {
+                let rendered = render_text(&text, project_type, vars.clone());
+                let hits: Vec<&str> = rendered.lines().filter(|l| l.contains(NEEDLE)).collect();
+                assert_eq!(
+                    hits.len(),
+                    1,
+                    "{project_type}/{label}: expected one line naming {NEEDLE}:\n{rendered}"
+                );
+                assert!(
+                    !hits[0].contains("{{") && !hits[0].contains("{%"),
+                    "{project_type}/{label}: the {NEEDLE} line holds template syntax: {}",
+                    hits[0]
+                );
+
+                let control = render_text(&without, project_type, vars);
+                assert_eq!(
+                    control.lines().filter(|l| l.contains(NEEDLE)).count(),
+                    0,
+                    "{project_type}/{label}: the control still names {NEEDLE}"
+                );
+            }
+        }
+    }
+
     /// D-05: the shipped scratch scripts take their base ref from
     /// `GSD_PUBLISH_BASE_REF` and their workspace from `GSD_PERSONAL_WORKSPACE`, copy or
     /// run only scripts the store ships, and `templates/` holds no personal reference.

@@ -9,7 +9,7 @@ Systematic execution of the 4-track remediation plan derived from external adver
 - [x] **Phase 1: Sync Engine & State Hermeticity** - Deletion tombstones, 2-phase shadow materialization, CRLF normalization, Myers diff conflicts, and bounded subprocess timeouts. (completed 2026-10-22)
 - [x] **Phase 2: Sanitizer, Boundaries & Security Hardening** - Shannon entropy analysis, expanded Gitleaks-equivalent regex screening, boundary-safe path parameterization, and reversible token verification. (completed 2026-11-04)
 - [x] **Phase 3: Doctor & CLI Hardening** - Strict OpenSSH public key parsing, dual disk/git-index hook mode audits, canonical relative include resolution against `.git/`, and strict POSIX exit codes. (completed 2026-12-11)
-- [ ] **Phase 4: Templates, Archetypes & Manifest Decoupling** - Parameterized `.ude.toml` manifest variables, safe re-initialization with backup semantics, strict Minijinja undefined checks, and config precedence.
+- [x] **Phase 4: Templates, Archetypes & Manifest Decoupling** - Parameterized `.ude.toml` manifest variables, safe re-initialization with backup semantics, strict Minijinja undefined checks, and config precedence. (completed 2026-12-12)
 
 ## Phase Details
 
@@ -214,7 +214,7 @@ Plans:
   3. Minijinja rendering fails fast with descriptive diagnostics whenever an undefined template variable is encountered.
   4. `.ude.toml` is parsed and establishes deterministic precedence over global machine defaults.
 
-**Plans**: 15/15 plans executed (04-11..04-15: gap closure, D-25..D-31)
+**Plans**: 15/15 plans complete (04-11..04-15: gap closure, D-25..D-31)
 
 Plans:
 **Wave 1**
@@ -268,7 +268,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 | 1. Sync Engine & State Hermeticity | 11/11 | Complete    | 2026-10-22 |
 | 2. Sanitizer, Boundaries & Security Hardening | 28/28 | Complete    | 2026-11-04 |
 | 3. Doctor & CLI Hardening | 15/15 | Complete    | 2026-12-11 |
-| 4. Templates, Archetypes & Manifest Decoupling | 15/15 | In Progress | - |
+| 4. Templates, Archetypes & Manifest Decoupling | 15/15 | Complete    | 2026-12-12 |
 
 ## Backlog
 

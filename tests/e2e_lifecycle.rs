@@ -9720,3 +9720,23 @@ fn test_push_refuses_gitleaks_categories_without_printing_value() {
         outputs(&push)
     );
 }
+
+#[test]
+fn test_manifest_unknown_key_exits_2() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    reinit_rust(&ude, &project);
+
+    fs::write(project.join(".ude.toml"), "[sync]\nautopr = true\n").unwrap();
+    let invalid = ude(&project, &["sync", "status"]);
+    let text = outputs(&invalid);
+    assert_eq!(invalid.status.code(), Some(2), "{text}");
+    assert!(text.contains(".ude.toml:2:"), "{text}");
+    assert!(text.contains("unknown field `autopr`"), "{text}");
+
+    // Negative control: the correctly spelled key is accepted.
+    fs::write(project.join(".ude.toml"), "[sync]\nauto_pr = false\n").unwrap();
+    let valid = ude(&project, &["sync", "status"]);
+    assert_eq!(valid.status.code(), Some(0), "{}", outputs(&valid));
+}

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 /// Top-level UDE configuration manifest (.ude.toml or ~/.config/ude/config.toml)
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -123,6 +124,21 @@ impl UdeManifest {
     }
 }
 
+/// Reads one configuration layer file. A missing file is `Ok(None)`.
+pub fn load_layer(path: &Path) -> Result<Option<toml::Table>, String> {
+    let _ = path;
+    Ok(None)
+}
+
+/// Loads the effective configuration for `project_dir`.
+pub fn load_effective_config(
+    project_dir: &Path,
+    global_config_dir: Option<&Path>,
+) -> Result<UdeManifest, String> {
+    let _ = (project_dir, global_config_dir);
+    Ok(UdeManifest::default())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,5 +174,40 @@ allow_overrides = true
         assert_eq!(manifest.environment.profile, "fedora-kinoite");
         assert_eq!(manifest.matrix.project.project_type, "node");
         assert_eq!(manifest.matrix.universal.agents.len(), 2);
+    }
+
+    #[test]
+    fn test_manifest_load_layer_reports_file_and_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".ude.toml");
+        std::fs::write(&path, "[sync]\nautopr = true\n").unwrap();
+        let err = load_layer(&path).expect_err("an unknown key must be an error");
+        assert!(err.contains(&format!("{}:2:", path.display())), "{err}");
+        assert!(err.contains("unknown field"), "{err}");
+
+        // Negative control: a missing layer is fine (D-18).
+        assert_eq!(load_layer(&dir.path().join("missing.toml")), Ok(None));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            // Config reads follow symlinks (dotfile managers link the global file).
+            let valid = dir.path().join("valid.toml");
+            std::fs::write(&valid, "[sync]\nauto_pr = false\n").unwrap();
+            let link = dir.path().join("link.toml");
+            symlink(&valid, &link).unwrap();
+            assert!(
+                matches!(load_layer(&link), Ok(Some(_))),
+                "{:?}",
+                load_layer(&link)
+            );
+
+            // A dangling link is an error naming the link, never the built-in defaults.
+            let dangling = dir.path().join("dangling.toml");
+            symlink(dir.path().join("nowhere_target.toml"), &dangling).unwrap();
+            let err = load_layer(&dangling).expect_err("a dangling link must be an error");
+            assert!(err.contains(&dangling.display().to_string()), "{err}");
+            assert!(!err.contains("nowhere_target"), "{err}");
+        }
     }
 }

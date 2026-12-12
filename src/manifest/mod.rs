@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Top-level UDE configuration manifest (.ude.toml or ~/.config/ude/config.toml).
 ///
@@ -12,6 +13,9 @@ pub struct UdeManifest {
     pub environment: EnvironmentConfig,
     pub matrix: MatrixConfig,
     pub sync: SyncConfig,
+    /// User values templates read as `vars.<name>`; every value is a string (D-03).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub vars: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -35,8 +39,8 @@ pub struct UniversalConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProjectConfig {
-    #[serde(rename = "type")]
-    pub project_type: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub project_type: Option<ProjectKind>,
     #[serde(default)]
     pub features: Vec<String>,
 }
@@ -44,8 +48,8 @@ pub struct ProjectConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, default)]
 pub struct SyncConfig {
-    #[serde(default = "default_strategy")]
-    pub strategy: String,
+    #[serde(default)]
+    pub strategy: SyncStrategy,
     #[serde(default = "default_true")]
     pub allow_overrides: bool,
     #[serde(default)]
@@ -65,7 +69,7 @@ fn default_branch() -> String {
 impl Default for SyncConfig {
     fn default() -> Self {
         Self {
-            strategy: default_strategy(),
+            strategy: SyncStrategy::default(),
             allow_overrides: true,
             central_repo: None,
             branch: default_branch(),
@@ -80,8 +84,34 @@ impl Default for SyncConfig {
     }
 }
 
-fn default_strategy() -> String {
-    "three-way".to_string()
+/// The sync merge strategy. `three-way` is the only one (D-20).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum SyncStrategy {
+    #[default]
+    ThreeWay,
+}
+
+/// A project archetype, spelled as `ude init --type` spells it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectKind {
+    Rust,
+    Node,
+    Polyglot,
+    Generic,
+}
+
+impl ProjectKind {
+    /// The `--type` spelling of this kind.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Rust => "rust",
+            Self::Node => "node",
+            Self::Polyglot => "polyglot",
+            Self::Generic => "generic",
+        }
+    }
 }
 
 fn default_true() -> bool {
@@ -113,7 +143,7 @@ impl Default for UniversalConfig {
 impl Default for ProjectConfig {
     fn default() -> Self {
         Self {
-            project_type: "rust".to_string(),
+            project_type: None,
             features: vec![
                 "mempalace".to_string(),
                 "graphify".to_string(),
@@ -159,12 +189,22 @@ pub fn load_layer(path: &Path) -> Result<Option<toml::Table>, String> {
     Ok(Some(table))
 }
 
+/// The global layer file under `config_dir`: `<config_dir>/ude/config.toml`.
+pub fn global_config_path(config_dir: &Path) -> PathBuf {
+    config_dir.join("ude/config.toml")
+}
+
+/// A toml error message with every user value cut out.
+fn redact_toml_message(message: &str) -> String {
+    message.to_string()
+}
+
 /// `<path>:<line>: <message>` for a toml error in `text`, read from `path`.
 ///
 /// Built from `message()` and `span()`, never the error's Display, which prints the
 /// offending source line.
 fn describe_toml_error(path: &Path, text: &str, err: &toml::de::Error) -> String {
-    let message = err.message().trim_end();
+    let message = redact_toml_message(err.message());
     match err.span().and_then(|span| text.get(..span.start)) {
         Some(head) => format!(
             "{}:{}: {message}",
@@ -225,7 +265,10 @@ allow_overrides = true
 "#;
         let manifest: UdeManifest = UdeManifest::parse_str(raw).expect("parse custom");
         assert_eq!(manifest.environment.profile, "fedora-kinoite");
-        assert_eq!(manifest.matrix.project.project_type, "node");
+        assert_eq!(
+            manifest.matrix.project.project_type,
+            Some(ProjectKind::Node)
+        );
         assert_eq!(manifest.matrix.universal.agents.len(), 2);
     }
 
@@ -262,5 +305,218 @@ allow_overrides = true
             assert!(err.contains(&dangling.display().to_string()), "{err}");
             assert!(!err.contains("nowhere_target"), "{err}");
         }
+    }
+
+    /// Writes `text` to a fresh `.ude.toml` and returns the layer error and its path.
+    fn layer_error(text: &str) -> (String, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".ude.toml");
+        std::fs::write(&path, text).unwrap();
+        let err = load_layer(&path).expect_err(text);
+        (err, path.display().to_string())
+    }
+
+    #[test]
+    fn test_manifest_validation_rows() {
+        // (text, line, must contain, must not contain)
+        let rows: &[(&str, usize, &str, &str)] = &[
+            (
+                "[environment]\nversoin = \"1\"\n",
+                2,
+                "unknown field `versoin`",
+                "",
+            ),
+            (
+                "[matrix.universal]\ngenric = true\n",
+                2,
+                "unknown field `genric`",
+                "",
+            ),
+            (
+                "[matrix.project]\nfeature = []\n",
+                2,
+                "unknown field `feature`",
+                "",
+            ),
+            ("[sync]\nautopr = true\n", 2, "unknown field `autopr`", ""),
+            ("[sinc]\nbranch = \"x\"\n", 1, "unknown field `sinc`", ""),
+            ("[sync]\nauto_pr = \"yes\"\n", 2, "invalid type", ""),
+            (
+                "[sync]\nstrategy = \"two-way\"\n",
+                2,
+                "unknown variant",
+                "two-way",
+            ),
+            ("[vars]\nteam = 3\n", 2, "invalid type", ""),
+            ("[vars]\nteam = 1.5\n", 2, "invalid type", ""),
+            ("[vars]\nteam = true\n", 2, "invalid type", ""),
+            ("[vars]\nteam = [\"a\"]\n", 2, "invalid type", ""),
+            (
+                "[matrix.project]\ntype = \"java\"\n",
+                2,
+                "unknown variant",
+                "",
+            ),
+            ("[sync\n", 1, "", ""),
+        ];
+        for (text, line, needle, absent) in rows {
+            let (err, path) = layer_error(text);
+            assert!(err.contains(&format!("{path}:{line}:")), "{text:?}: {err}");
+            assert!(err.contains(needle), "{text:?}: {err}");
+            assert!(
+                absent.is_empty() || !err.contains(absent),
+                "{text:?}: {err}"
+            );
+        }
+
+        // Positive controls: the push fixture shape and allow_overrides = false load.
+        let dir = tempfile::tempdir().unwrap();
+        for text in [
+            "[environment]\nversion = \"1.0.0\"\nprofile = \"fixture\"\n\
+             [matrix.universal]\ngeneric = true\n\
+             [matrix.project]\ntype = \"rust\"\n\
+             [sync]\ncentral_repo = \"file:///r.git\"\n",
+            "[sync]\nallow_overrides = false\n",
+        ] {
+            let path = dir.path().join("valid.toml");
+            std::fs::write(&path, text).unwrap();
+            assert!(matches!(load_layer(&path), Ok(Some(_))), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn test_manifest_optional_sections() {
+        assert_eq!(UdeManifest::parse_str("").unwrap(), UdeManifest::default());
+
+        let only_sync = UdeManifest::parse_str("[sync]\ncentral_repo = \"x\"\n").unwrap();
+        assert_eq!(only_sync.sync.central_repo.as_deref(), Some("x"));
+        assert_eq!(only_sync.sync.exclude, SyncConfig::default().exclude);
+        assert_eq!(only_sync.sync.exclude.len(), 4);
+
+        let no_exclude = UdeManifest::parse_str("[sync]\nexclude = []\n").unwrap();
+        assert!(no_exclude.sync.exclude.is_empty());
+
+        assert_eq!(
+            toml::from_str::<SyncConfig>("").unwrap(),
+            SyncConfig::default()
+        );
+
+        let vars = UdeManifest::parse_str("[vars]\nupstream_repo = \"org/repo\"\n").unwrap();
+        assert_eq!(
+            vars.vars.get("upstream_repo").map(String::as_str),
+            Some("org/repo")
+        );
+
+        let untyped = UdeManifest::parse_str("[matrix.project]\nfeatures = []\n").unwrap();
+        assert_eq!(untyped.matrix.project.project_type, None);
+
+        // A zero-byte project file and a missing one both give the defaults (D-18).
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            load_effective_config(dir.path(), None),
+            Ok(UdeManifest::default())
+        );
+        std::fs::write(dir.path().join(".ude.toml"), "").unwrap();
+        assert_eq!(
+            load_effective_config(dir.path(), None),
+            Ok(UdeManifest::default())
+        );
+    }
+
+    #[test]
+    fn test_manifest_precedence_layers() {
+        let config = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+
+        // Both layers missing: the built-in defaults.
+        assert_eq!(
+            load_effective_config(project.path(), Some(config.path())),
+            Ok(UdeManifest::default())
+        );
+
+        let global = global_config_path(config.path());
+        assert_eq!(global, config.path().join("ude").join("config.toml"));
+        std::fs::create_dir_all(global.parent().unwrap()).unwrap();
+        std::fs::write(
+            &global,
+            "[sync]\nbranch = \"develop\"\nexclude = [\"a/**\", \"b/**\"]\n\
+             [vars]\nteam = \"g\"\nregion = \"eu\"\n",
+        )
+        .unwrap();
+        let local = project.path().join(".ude.toml");
+        std::fs::write(
+            &local,
+            "[sync]\ncentral_repo = \"file:///p.git\"\nexclude = [\"c/**\"]\n\
+             [vars]\nteam = \"p\"\n",
+        )
+        .unwrap();
+
+        let effective = load_effective_config(project.path(), Some(config.path())).unwrap();
+        assert_eq!(effective.sync.branch, "develop");
+        assert_eq!(
+            effective.sync.central_repo.as_deref(),
+            Some("file:///p.git")
+        );
+        assert_eq!(effective.sync.exclude, vec!["c/**".to_string()]);
+        assert_eq!(effective.vars.get("team").map(String::as_str), Some("p"));
+        assert_eq!(effective.vars.get("region").map(String::as_str), Some("eu"));
+        assert_eq!(effective.vars.len(), 2);
+
+        // Each layer is validated alone, so the error names the file at fault.
+        std::fs::write(&local, "[sync]\nauto_pr = false\n").unwrap();
+        std::fs::write(&global, "[sync\n").unwrap();
+        let err = load_effective_config(project.path(), Some(config.path())).unwrap_err();
+        assert!(err.contains(&format!("{}:1:", global.display())), "{err}");
+
+        std::fs::write(&global, "[sync]\nbranch = \"develop\"\n").unwrap();
+        std::fs::write(&local, "[sync\n").unwrap();
+        let err = load_effective_config(project.path(), Some(config.path())).unwrap_err();
+        assert!(err.contains(&format!("{}:1:", local.display())), "{err}");
+        assert!(!err.contains(&global.display().to_string()), "{err}");
+    }
+
+    #[test]
+    fn test_manifest_diagnostic_omits_source_line() {
+        // (text, sentinel that must not appear, text that must appear)
+        let rows: &[(&str, &str, &str)] = &[
+            (
+                "[sync]\nautopr = \"value_sentinel_z9\"\n",
+                "value_sentinel_z9",
+                "unknown field `autopr`",
+            ),
+            (
+                "[sync]\nauto_pr = \"wrongtype_sentinel_q7\"\n",
+                "wrongtype_sentinel_q7",
+                "invalid type: string, expected a boolean",
+            ),
+            ("[vars]\nteam = 734911\n", "734911", "invalid type: integer"),
+            (
+                "[sync]\nstrategy = \"variant_sentinel_k4\"\n",
+                "variant_sentinel_k4",
+                "unknown variant, expected",
+            ),
+            (
+                "[sync]\nstrategy = \"split_sentinel_v2, expected x\"\n",
+                "split_sentinel_v2",
+                "unknown variant",
+            ),
+        ];
+        for (text, sentinel, needle) in rows {
+            let (err, path) = layer_error(text);
+            assert!(err.contains(&format!("{path}:2:")), "{text:?}: {err}");
+            assert!(err.contains(needle), "{text:?}: {err}");
+            assert!(!err.contains(sentinel), "{text:?} leaked its value: {err}");
+        }
+
+        // Negative controls: the parser itself echoes the values, so the redaction is
+        // what removes them.
+        let display = UdeManifest::parse_str(rows[0].0).unwrap_err().to_string();
+        assert!(display.contains("value_sentinel_z9"), "{display}");
+        let raw = UdeManifest::parse_str(rows[1].0).unwrap_err();
+        assert!(
+            raw.message().contains("wrongtype_sentinel_q7"),
+            "{}",
+            raw.message()
+        );
     }
 }

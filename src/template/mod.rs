@@ -956,6 +956,82 @@ mod tests {
         );
     }
 
+    /// The legacy `template/` files that mirror a shipped `templates/projects/agents/`
+    /// file byte for byte, as (legacy path under `template/`, shipped path under
+    /// `templates/projects/agents/`). Retiring `template/` deletes this constant and
+    /// [`test_legacy_template_mirror_matches_shipped`].
+    const LEGACY_MIRROR: [(&str, &str); 4] = [
+        ("mise.toml.jinja", "mise.toml.jinja"),
+        ("scratch/new-worktree.sh", "scratch/new-worktree.sh"),
+        (
+            "scratch/sync-personal-env.sh",
+            "scratch/sync-personal-env.sh",
+        ),
+        (
+            "scratch/check-publish-boundary.sh",
+            "scratch/check-publish-boundary.sh",
+        ),
+    ];
+
+    /// D-01/D-02: the legacy copier tree cannot drift from the shipped files. The
+    /// mirrored files are byte-identical, `template/.agents/AGENTS.md` is the shipped
+    /// AGENTS template rendered with empty vars, and every legacy scratch script is
+    /// valid bash.
+    #[test]
+    fn test_legacy_template_mirror_matches_shipped() {
+        let legacy = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("template");
+
+        for (legacy_rel, shipped_rel) in LEGACY_MIRROR {
+            let ours = fs::read(legacy.join(legacy_rel)).unwrap();
+            let shipped = fs::read(shipped_agents(shipped_rel)).unwrap();
+            assert!(
+                ours == shipped,
+                "template/{legacy_rel} differs from templates/projects/agents/{shipped_rel}"
+            );
+        }
+
+        let legacy_agents = fs::read_to_string(legacy.join(".agents/AGENTS.md")).unwrap();
+        let empty = render_shipped("agents.md.jinja", "generic", BTreeMap::new())
+            .unwrap_or_else(|f| panic!("agents.md.jinja under Strict: {}", f.describe()));
+        assert!(
+            legacy_agents == empty,
+            "template/.agents/AGENTS.md is not the empty-vars render of agents.md.jinja"
+        );
+
+        // Negative control: a render with a populated var is not the legacy copy.
+        let populated = render_shipped(
+            "agents.md.jinja",
+            "generic",
+            BTreeMap::from([("upstream_repo".to_string(), "acme/tool".to_string())]),
+        )
+        .unwrap_or_else(|f| panic!("agents.md.jinja under Strict: {}", f.describe()));
+        assert!(
+            legacy_agents != populated,
+            "the comparison does not tell a populated render from the legacy copy"
+        );
+
+        let mut scripts: Vec<std::path::PathBuf> = fs::read_dir(legacy.join("scratch"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "sh"))
+            .collect();
+        scripts.sort();
+        assert!(!scripts.is_empty(), "no legacy scratch scripts found");
+        for path in &scripts {
+            let parsed = scrubbed_command("bash")
+                .arg("-n")
+                .arg(path)
+                .output()
+                .unwrap();
+            assert!(
+                parsed.status.success(),
+                "{} fails bash -n: {}",
+                path.display(),
+                String::from_utf8_lossy(&parsed.stderr)
+            );
+        }
+    }
+
     /// D-04: repository prose in the shipped AGENTS template comes only from `[vars]`,
     /// each sentence behind a guard on the variable it prints; the CI guidance is
     /// `mise run check`.

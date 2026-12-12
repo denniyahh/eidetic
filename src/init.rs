@@ -208,6 +208,18 @@ pub struct InitReport {
     pub missing: Vec<(PathBuf, Option<sync::SyncStatus>)>,
 }
 
+/// An explicit `--type` that differs from the recorded type (D-12 WR-02).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeChange {
+    /// The recorded type.
+    pub from: String,
+    /// The type this init renders and records.
+    pub to: String,
+    /// Recorded managed files whose template renders differently for the two types, in
+    /// managed-path order. Init does not write them (D-07); `ude sync pull` applies them.
+    pub files: Vec<PathBuf>,
+}
+
 /// Every action, record and report line of one init, computed with no write.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InitPlan {
@@ -220,6 +232,8 @@ pub struct InitPlan {
     /// The stamp every backup of this run carries.
     pub backup_stamp: String,
     pub report: InitReport,
+    /// Set when an explicit `--type` changes the recorded type.
+    pub type_change: Option<TypeChange>,
 }
 
 impl InitPlan {
@@ -272,6 +286,8 @@ pub struct InitInputs<'a> {
     pub graphify: bool,
     /// One stamp per run, from [`utc_backup_stamp`].
     pub backup_stamp: &'a str,
+    /// The `--type` given on the command line, if any.
+    pub explicit_type: Option<&'a str>,
 }
 
 /// What [`apply_init_plan`] did.
@@ -510,6 +526,7 @@ pub fn plan_init(inputs: &InitInputs) -> Result<InitPlan, String> {
         records,
         backup_stamp: inputs.backup_stamp.to_string(),
         report,
+        type_change: None,
     })
 }
 
@@ -709,6 +726,7 @@ mod tests {
             mempalace: true,
             graphify: true,
             backup_stamp: "20000229T000000Z",
+            explicit_type: Some("rust"),
         };
 
         let before = listing(&project);
@@ -759,6 +777,70 @@ mod tests {
             InitAction::Write { .. }
         ));
         assert_eq!(identical.backups().count(), 0);
+    }
+
+    /// A context for `project_type` with fixture home and XDG roots under `temp`.
+    fn fixture_ctx(temp: &Path, project: &Path, project_type: &str) -> template::TemplateContext {
+        let roots = template::ContextRoots {
+            home: temp.join("home").to_string_lossy().into_owned(),
+            xdg_config: temp.join("config").to_string_lossy().into_owned(),
+            xdg_data: temp.join("data").to_string_lossy().into_owned(),
+        };
+        template::TemplateContext::build(
+            project,
+            &roots,
+            "project",
+            project_type,
+            std::collections::BTreeMap::new(),
+        )
+    }
+
+    #[test]
+    fn test_type_change_lists_only_changed_renders() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("templates");
+        copy_templates(&root);
+        let project = temp.path().join("project");
+        fs::create_dir_all(&project).unwrap();
+        let rust = fixture_ctx(temp.path(), &project, "rust");
+        let node = fixture_ctx(temp.path(), &project, "node");
+        let renderer = template::TemplateRenderer::new();
+        let mut prior = sync::ProjectState::default();
+        for rel in ["mise.toml", ".gitconfig"] {
+            let bytes = crate::kept_ancestor(&renderer, Some(&root), Path::new(rel), &rust)
+                .unwrap()
+                .unwrap();
+            fs::write(project.join(rel), &bytes).unwrap();
+            prior.record_file(Path::new(rel), sync::SyncEngine::fingerprint(&bytes), None);
+        }
+        prior.project_type = Some("rust".to_string());
+        let inputs = |ctx, explicit_type| InitInputs {
+            project: &project,
+            prior_state: &prior,
+            ctx,
+            renderer: &renderer,
+            template_root: &root,
+            mempalace: false,
+            graphify: false,
+            backup_stamp: "20000229T000000Z",
+            explicit_type,
+        };
+
+        let plan = plan_init(&inputs(&node, Some("node"))).unwrap();
+        assert_eq!(
+            plan.type_change,
+            Some(TypeChange {
+                from: "rust".to_string(),
+                to: "node".to_string(),
+                files: vec![PathBuf::from("mise.toml")],
+            }),
+            ".gitconfig renders the same for both types"
+        );
+        assert_eq!(action_for(&plan, "mise.toml"), &InitAction::Skip);
+
+        // Negative control (removes the difference): the recorded type again.
+        let same = plan_init(&inputs(&rust, Some("rust"))).unwrap();
+        assert_eq!(same.type_change, None);
     }
 
     #[test]

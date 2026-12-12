@@ -308,6 +308,7 @@ fn main() {
                 mempalace: init_args.mempalace,
                 graphify: init_args.graphify,
                 backup_stamp: &backup_stamp,
+                explicit_type: init_args.project_type.as_deref(),
             }) {
                 Ok(plan) => plan,
                 Err(e) => {

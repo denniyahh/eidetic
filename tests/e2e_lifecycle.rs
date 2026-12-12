@@ -7118,8 +7118,10 @@ fn test_reinit_without_type_keeps_recorded_type() {
         node_mise
     );
 
-    // Negative control: an explicit --type still changes the recorded type.
-    reinit_rust(&ude, &project);
+    // Negative control: an explicit --type still changes the recorded type. The
+    // change leaves the recorded mise.toml for pull, so init exits 1 (D-12 WR-02).
+    let init = init_rust(&ude, &project);
+    assert_eq!(init.status.code(), Some(1), "{}", outputs(&init));
     assert_eq!(recorded_type(&project), "rust");
 }
 
@@ -9199,6 +9201,49 @@ fn test_reinit_does_not_stage_hook_edit() {
     assert!(staged.is_empty(), "re-init staged: {staged}\n{text}");
     assert_eq!(fs::read_to_string(&hook).unwrap(), edited, "{text}");
     assert!(edited.ends_with("# wip\n"));
+}
+
+/// An explicit `--type` that changes the recorded type names the recorded files whose
+/// render changes, points at pull and exits 1 (D-12 WR-02). Init still never writes a
+/// recorded file (D-07); the pull applies the new type.
+#[test]
+fn test_reinit_type_change_exits_1() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    let path = project.to_string_lossy().to_string();
+    let recorded_type = || -> String {
+        let state = fs::read_to_string(project.join(".ude/state.json")).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&state).unwrap();
+        json["project_type"].as_str().unwrap().to_string()
+    };
+    reinit_rust(&ude, &project);
+    let mise = project.join("mise.toml");
+    let rust_mise = fs::read_to_string(&mise).unwrap();
+
+    // Negative control (removes the type change): the same --type exits 0, no hint.
+    let same = init_rust(&ude, &project);
+    let same_text = outputs(&same);
+    assert_eq!(same.status.code(), Some(0), "{same_text}");
+    assert!(!same_text.contains("ude sync pull"), "{same_text}");
+    assert!(!same_text.contains("Project type changed"), "{same_text}");
+
+    let changed = ude(&project, &["init", "--path", &path, "--type", "node"]);
+    let text = outputs(&changed);
+    assert_eq!(changed.status.code(), Some(1), "{text}");
+    let hint = text
+        .lines()
+        .find(|line| line.contains("Project type changed from rust to node"))
+        .unwrap_or_else(|| panic!("no type change line: {text}"));
+    assert!(hint.contains("mise.toml"), "{hint}");
+    assert!(hint.contains("run `ude sync pull` to apply"), "{hint}");
+    assert_eq!(fs::read_to_string(&mise).unwrap(), rust_mise, "{text}");
+    assert_eq!(recorded_type(), "node");
+
+    let pull = ude(&project, &["sync", "pull"]);
+    assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
+    let pulled = fs::read_to_string(&mise).unwrap();
+    assert!(pulled.contains("node = \"24\""), "{pulled}");
 }
 
 #[cfg(unix)]

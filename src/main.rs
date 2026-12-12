@@ -1811,6 +1811,14 @@ fn run_sync_resolve(engine: &sync::SyncEngine, local_project: &Path, file: &Path
     match engine.resolve_conflict(local_project, file) {
         Ok(outcome) => {
             let meaning = match outcome {
+                // A marked file stays out of the store: no publish suggestion, which in a
+                // stale clone would publish older bytes over the template (D-27).
+                sync::ResolveOutcome::KeptLocal
+                    if sync::ProjectState::load_from_dir(local_project)
+                        .is_ok_and(|state| state.is_project_override(file)) =>
+                {
+                    "kept locally; it stays a project-only override, so push never publishes it"
+                }
                 sync::ResolveOutcome::KeptLocal => {
                     "local content will be published on the next push"
                 }
@@ -1835,7 +1843,8 @@ fn run_sync_resolve(engine: &sync::SyncEngine, local_project: &Path, file: &Path
 /// changed, or the error to stderr with exit [`EXIT_HARD_FAILURE`] (D-27). Offline.
 fn run_sync_mark(engine: &sync::SyncEngine, local_project: &Path, file: &Path, project_only: bool) {
     let shown = file.display();
-    match engine.set_project_override(local_project, file, project_only) {
+    let outcome = engine.set_project_override(local_project, file, project_only);
+    match outcome {
         Ok(sync::OverrideMark::Marked { unchanged_locally }) => {
             println!(
                 "  {} Marked {shown} as a project-only override: push never publishes it (ude sync resolve {shown} --publish makes your version publishable again)",
@@ -1870,6 +1879,18 @@ fn run_sync_mark(engine: &sync::SyncEngine, local_project: &Path, file: &Path, p
             eprintln!("  {} {e}", "✗".red());
             std::process::exit(EXIT_HARD_FAILURE);
         }
+    }
+    // The mark never touches an open conflict; say it is still there.
+    if matches!(
+        outcome,
+        Ok(sync::OverrideMark::Marked { .. } | sync::OverrideMark::AlreadyMarked)
+    ) && sync::ProjectState::load_from_dir(local_project)
+        .is_ok_and(|state| state.conflict(file).is_some())
+    {
+        println!(
+            "  {} {shown} still has an open conflict; run ude sync resolve {shown} to resolve it",
+            "!".yellow()
+        );
     }
 }
 

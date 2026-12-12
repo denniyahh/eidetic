@@ -4,6 +4,7 @@
 * **Integration Target**: Pull Requests target the repository's integration branch.
 
 ## 2. Environment & Tooling
+* **Local Instructions**: When `.agents/AGENTS.local.md` exists, read it as well and follow it alongside this file.
 * **Tool Manager**: Use `mise` for toolchains and task management.
 * **Verification (MANDATORY)**: Run `mise run check` before requesting review or opening a PR. During the edit loop, run narrower test commands for the code you changed.
 * **Branch & Worktree Setup Helper**: Use `mise run start:wt <type> <issue-number> <slug>` (e.g. `mise run start:wt fix 123 short-slug`) to create task worktrees based on `$GSD_PUBLISH_BASE_REF` (default `origin/main`), populated with the workflow tooling.

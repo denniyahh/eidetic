@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 04
 current_phase_name: Templates, Archetypes & Manifest Decoupling
 status: executing
-stopped_at: Completed 04-13-PLAN.md
-last_updated: "2026-12-12T16:55:48.332Z"
+stopped_at: Completed 04-14-PLAN.md
+last_updated: "2026-12-12T17:18:37.914Z"
 last_activity: 2026-12-11
 last_activity_desc: Phase 04 execution started
-state_head: 8bc0f65da495835368d1f803f85fb562b14f6274
+state_head: 2f9837179292fa1ef8833212c82615609863fb39
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 69
-  completed_plans: 67
+  completed_plans: 68
   percent: 75
 milestone: null
 ---
@@ -124,6 +124,7 @@ Progress: [████████░░] 75%
 | Phase 04 P11 | 8 min | 2 tasks | 2 files |
 | Phase 04 P12 | 7min | 2 tasks | 8 files |
 | Phase 04 P13 | 8 min | 3 tasks | 5 files |
+| Phase 04 P14 | 15 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -282,6 +283,9 @@ Recent decisions affecting current work:
 - [Phase 04]: 04-13: pull clears a project-only mark only for In Sync and Upstream Modified files; every other status keeps it (D-26)
 - [Phase 04]: 04-13: ProjectState::remove_file drops the mark, so every end-of-tracking path ends it (WR-01)
 - [Phase 04]: 04-13: re-init clears the mark of a recorded file whose bytes match the render; absent, unreadable, symlinked, template-less or unrenderable files keep it
+- [Phase 04]: 04-14: ude sync resolve gains --project-only, --publish and --take-template (mutually exclusive); only --take-template opens the template store, before anything local is touched (D-27)
+- [Phase 04]: 04-14: --take-template saves differing local bytes to <file>.ude-<stamp>.bak before staging the render, records the render as the ancestor and clears the mark; every refusal writes nothing
+- [Phase 04]: 04-14: push lists the shared-template route first under each skipped override and labels --publish as publishing your version over it (orchestrator decision 2026-12-12)
 
 ### Pending Todos
 
@@ -326,6 +330,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-12T16:55:47.397Z
-Stopped at: Completed 04-13-PLAN.md
+Last session: 2026-12-12T17:18:35.545Z
+Stopped at: Completed 04-14-PLAN.md
 Resume file: None

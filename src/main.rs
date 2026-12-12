@@ -207,6 +207,17 @@ fn main() {
                 std::process::exit(EXIT_HARD_FAILURE);
             }
 
+            // An invalid config stops init before its first write (D-20). Plans 04-02
+            // and 04-10 consume the result.
+            let _effective_config =
+                match manifest::load_effective_config(&project_path, Some(&user_config_dir())) {
+                    Ok(config) => config,
+                    Err(e) => {
+                        eprintln!("  {} Initialization failed: {e}", "✗".red());
+                        std::process::exit(EXIT_HARD_FAILURE);
+                    }
+                };
+
             if let Err(e) = fs::create_dir_all(&project_path) {
                 eprintln!(
                     "  {} Failed to create project directory {}: {e}",
@@ -755,13 +766,15 @@ fn main() {
             // Every action, Resolve included, validates the config before any work: an
             // invalid file exits 2 instead of falling back to defaults (D-20). The
             // loader reads local files only, so Resolve stays offline.
-            let config = match manifest::load_effective_config(Path::new("."), None) {
-                Ok(config) => config,
-                Err(e) => {
-                    eprintln!("  {} Invalid configuration: {e}", "✗".red());
-                    std::process::exit(EXIT_HARD_FAILURE);
-                }
-            };
+            // The project file is ./.ude.toml: no upward search (D-18).
+            let config =
+                match manifest::load_effective_config(Path::new("."), Some(&user_config_dir())) {
+                    Ok(config) => config,
+                    Err(e) => {
+                        eprintln!("  {} Invalid configuration: {e}", "✗".red());
+                        std::process::exit(EXIT_HARD_FAILURE);
+                    }
+                };
 
             // CLI flags are the top layer (D-17).
             let remote_url = sync_args
@@ -1910,6 +1923,18 @@ fn boundary_restore_hint(template_root: &Path, file: &Path) -> String {
 /// whole action and whose fetched head a direct push must build on), or the local
 /// templates directory. Exits with [`EXIT_HARD_FAILURE`] when the remote cannot be
 /// synchronized.
+/// The directory holding the global config layer `<dir>/ude/config.toml`:
+/// `BaseDirs::config_dir` (`XDG_CONFIG_HOME` when absolute, else `$HOME/.config`),
+/// falling back to `<home>/.config`.
+fn user_config_dir() -> PathBuf {
+    match directories::BaseDirs::new() {
+        Some(base_dirs) => base_dirs.config_dir().to_path_buf(),
+        None => {
+            PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_string())).join(".config")
+        }
+    }
+}
+
 fn open_sync_templates(
     engine: &sync::SyncEngine,
     remote_url: Option<&str>,

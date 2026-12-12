@@ -133,16 +133,51 @@ type = "rust"
 features = ["mempalace", "graphify", "worktrees", "container-parity"]
 
 [sync]
-central_repo = "https://github.com/denniyahh/universal-dev-env"
+central_repo = "https://github.com/<org>/<template-repo>"
+branch = "main"
 strategy = "three-way"
 allow_overrides = true
+auto_pr = false
 exclude = [
     "*.local.*",
     ".ude/overrides/**",
     "target/**",
     "node_modules/**"
 ]
+
+[vars]
+upstream_repo = "<org>/<repo>"
+fork_repo = "<user>/<repo>"
+integration_branch = "develop"
 ```
+
+**Layers and precedence.** `ude init` and every `ude sync` action load the effective
+configuration from four layers, highest first: CLI flags (`--remote`, `--branch`), the
+project `.ude.toml`, the global `~/.config/ude/config.toml` (`<XDG config dir>/ude/config.toml`),
+then the built-in defaults. Tables merge key by key; a higher layer replaces a scalar or an
+array wholesale, so arrays such as `exclude` are never concatenated.
+
+**Locations.** The project file is read from the project root (the current directory for
+`ude sync`, the `--path` directory for `ude init`) with no upward search. A missing file at
+either layer is fine and contributes nothing. Both files are read through symlinks; a
+dangling symlink is an error.
+
+**Optional sections.** Every section and every key is optional; an omitted one takes its
+built-in default. An omitted `sync.exclude` means the four default patterns above, while
+`exclude = []` means no exclusions. `matrix.project.type` is one of `rust`, `node`,
+`polyglot` or `generic`.
+
+**Validation.** Malformed TOML, a wrong-typed value, an unknown key in any table, a
+`strategy` other than `three-way`, or a non-string `[vars]` value stops the command with
+exit 2 before any write or remote access. The diagnostic is `<file>:<line>: <message>`; it
+names the key at fault but never prints the offending value. An invalid file never falls
+back to the defaults.
+
+**Keys.**
+- `sync.exclude` entries are glob patterns matched case-sensitively against managed paths;
+  `*` does not cross `/`.
+- `sync.allow_overrides` is reserved: it is parsed and type-checked but has no behaviour yet.
+- `[vars]` holds string values only. Templates read user values only as `vars.<name>`.
 
 ---
 

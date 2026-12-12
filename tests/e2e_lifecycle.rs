@@ -29,10 +29,14 @@ const FIXTURE_GITCONFIG: &str =
 
 /// The only `ude` Command constructor in this file: drops the host
 /// `TYPESAFE_API_KEY` so no test run can reach the TypeSafe API with the
-/// operator's key or have its exit code depend on a remote verdict.
+/// operator's key or have its exit code depend on a remote verdict, and points
+/// `XDG_CONFIG_HOME` at [`ude_default_config_home`] so no run reads the host's
+/// `~/.config/ude/config.toml` as its global config layer. A caller that needs a
+/// global layer sets `XDG_CONFIG_HOME` inside its own temp root (the last value wins).
 fn ude_command(bin: &str) -> Command {
     let mut cmd = Command::new(bin);
     cmd.env_remove("TYPESAFE_API_KEY");
+    cmd.env("XDG_CONFIG_HOME", ude_default_config_home());
     // Git discovery stops at the temp dir: a TMPDIR inside a checkout would otherwise
     // put every "no git" test inside that repository, and init would write to it.
     cmd.env("GIT_CEILING_DIRECTORIES", std::env::temp_dir());

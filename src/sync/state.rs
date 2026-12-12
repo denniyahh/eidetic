@@ -357,9 +357,12 @@ impl ProjectState {
         self.project_overrides.contains(&state_key(rel_path))
     }
 
-    /// Removes a file record from tracked state.
+    /// Removes a file record and its project-only mark from tracked state: ending
+    /// tracking of a file ends its mark (D-26).
     pub fn remove_file(&mut self, rel_path: &Path) {
-        self.files.remove(&state_key(rel_path));
+        let key = state_key(rel_path);
+        self.files.remove(&key);
+        self.project_overrides.remove(&key);
     }
 }
 

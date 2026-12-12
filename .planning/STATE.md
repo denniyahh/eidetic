@@ -2,17 +2,17 @@
 gsd_state_version: "1.0"
 current_phase: 04
 current_phase_name: Templates, Archetypes & Manifest Decoupling
-status: executing
-stopped_at: Completed 04-09-PLAN.md
-last_updated: "2026-12-12T13:19:38.423Z"
+status: verifying
+stopped_at: Completed 04-10-PLAN.md
+last_updated: "2026-12-12T13:39:21.339Z"
 last_activity: 2026-12-11
 last_activity_desc: Phase 04 execution started
-state_head: 5edfd722cf54f01074d0ec2b38453ae7999c3985
+state_head: 9154eea4365ddee796845879304cfb0429d16764
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 64
-  completed_plans: 63
+  completed_plans: 64
   percent: 75
 milestone: null
 ---
@@ -30,7 +30,7 @@ See: `.planning/PROJECT.md` (updated 2026-12-11)
 
 Phase: 04 (Templates, Archetypes & Manifest Decoupling) — EXECUTING
 Plan: 10 of 10
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-11 — Phase 04 execution started
 
 Progress: [████████░░] 75%
@@ -120,6 +120,7 @@ Progress: [████████░░] 75%
 | Phase 04 P07 | 22 min | 3 tasks | 4 files |
 | Phase 04 P08 | 17 min | 3 tasks | 3 files |
 | Phase 04 P09 | 31min | 3 tasks | 6 files |
+| Phase 04 P10 | 15min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -270,6 +271,7 @@ Recent decisions affecting current work:
 - [Phase 04]: Re-init restores the exec bit (mode only, via file_mode_for) of every managed hook it does not write that lacks the owner execute bit (IN-01).
 - [Phase 04]: Task 2 resolved by operator (Dennis Kim): v3. .ude/state.json moves to version 3 for project_overrides; v2 migrates on load with no user action, a newer file is refused with the upgrade-ude error, never reset (Phase 1 D-07).
 - [Phase 04]: Init marks only files it keeps in this run (KeepCommitted, KeepGitignore) as project-only overrides; push skips them (edit, new file or deletion) with exit 1 and pull keeps merging into them.
+- [Phase 04]: Init reads the central_repo remote cache (same function and lock as sync) when central_repo is set; local root otherwise (D-24, #15)
 
 ### Pending Todos
 
@@ -314,6 +316,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-12T13:19:36.256Z
-Stopped at: Completed 04-09-PLAN.md
+Last session: 2026-12-12T13:39:19.817Z
+Stopped at: Completed 04-10-PLAN.md
 Resume file: None

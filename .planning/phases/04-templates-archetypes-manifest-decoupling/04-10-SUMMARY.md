@@ -193,3 +193,8 @@ This is the last plan of phase 04. The phase is ready for verification. Issue #1
 ---
 *Phase: 04-templates-archetypes-manifest-decoupling*
 *Completed: 2026-12-12*
+
+## Self-Check: PASSED
+
+- Commits 9a95d67, a7b04b8, 72db23d, 056e3f6, 9154eea are ancestors of HEAD
+- 04-10-SUMMARY.md present; acceptance greps and plan verification re-run green

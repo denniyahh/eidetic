@@ -5743,6 +5743,51 @@ fn test_template_vars_render_same_for_init_and_status() {
     assert_status_exit(&drift, 1, ".agents/AGENTS.md: Upstream Updated");
 }
 
+/// D-14..D-16: an undefined variable in a shared template stops `ude sync status` with
+/// exit 2 and names the shared template, the line and the variable, never the line's text.
+#[test]
+fn test_status_render_failure_exits_2_naming_variable() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    reinit_rust(&ude, &project);
+    let sentinel = "ude_sentinel_src_line";
+    let content = append_to(
+        &project.join(AGENTS_TEMPLATE),
+        &format!("Owner: {{{{ vars.owner }}}} {sentinel}\n"),
+    );
+    let line = content
+        .lines()
+        .position(|text| text.contains(sentinel))
+        .expect("appended line")
+        + 1;
+
+    let failed = ude(&project, &["sync", "status"]);
+    let all = outputs(&failed);
+    assert_eq!(failed.status.code(), Some(2), "{all}");
+    assert!(
+        all.contains("cannot render shared template projects/agents/agents.md.jinja"),
+        "{all}"
+    );
+    assert!(all.contains(&format!("line {line}")), "{all}");
+    assert!(all.contains("vars.owner"), "{all}");
+    assert!(
+        !all.contains(sentinel),
+        "template source must not be echoed: {all}"
+    );
+
+    // Negative control: once the variable is defined the template renders, and the
+    // changed rendering is ordinary upstream drift.
+    fs::write(project.join(".ude.toml"), "[vars]\nowner = \"alice\"\n").unwrap();
+    let drift = ude(&project, &["sync", "status"]);
+    assert_status_exit(&drift, 1, ".agents/AGENTS.md: Upstream Updated");
+    assert!(
+        !outputs(&drift).contains("cannot render"),
+        "{}",
+        outputs(&drift)
+    );
+}
+
 #[test]
 fn test_init_manifest_type_notice() {
     let temp = tempdir().unwrap();

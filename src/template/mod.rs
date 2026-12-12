@@ -234,6 +234,8 @@ pub struct RenderFailure {
     pub category: String,
     /// The 1-based line the engine reported, when it reported one.
     pub line: Option<usize>,
+    /// The undefined variable's name, only when it is safe to show.
+    pub variable: Option<String>,
 }
 
 impl RenderFailure {
@@ -288,6 +290,7 @@ impl TemplateRenderer {
         let reduce = |e: minijinja::Error| RenderFailure {
             category: e.kind().to_string(),
             line: e.line(),
+            variable: None,
         };
         let mut env = self.env.clone();
         env.add_template("template", template_str).map_err(reduce)?;
@@ -596,6 +599,7 @@ mod tests {
             RenderFailure {
                 category: "unknown filter".to_string(),
                 line: Some(2),
+                variable: None,
             }
         );
         assert!(!format!("{failure:?}").contains(sentinel), "{failure:?}");
@@ -613,21 +617,29 @@ mod tests {
             Err(RenderFailure {
                 category: "syntax error".to_string(),
                 line: Some(4),
+                variable: None,
             })
         );
 
         let undefined = "[core]\n\tt = ${{ secrets.TOKEN }}\n";
+        let undefined_failure = renderer.render_str_checked(undefined, &ctx);
         assert_eq!(
-            renderer.render_str_checked(undefined, &ctx),
+            undefined_failure,
             Err(RenderFailure {
                 category: "undefined value".to_string(),
                 line: Some(2),
+                variable: Some("secrets.TOKEN".to_string()),
             })
+        );
+        assert_eq!(
+            undefined_failure.unwrap_err().describe(),
+            "undefined value at line 2 (variable `secrets.TOKEN`)"
         );
 
         let no_line = RenderFailure {
             category: "syntax error".to_string(),
             line: None,
+            variable: None,
         };
         assert_eq!(no_line.describe(), "syntax error at an unknown line");
 

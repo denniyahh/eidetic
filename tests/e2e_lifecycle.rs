@@ -8863,11 +8863,117 @@ fn test_init_writes_template_over_uncommitted_file_when_template_exists() {
         fs::read(&script).unwrap(),
         fs::read(project.join(CONTAINER_TEMPLATE)).unwrap()
     );
+    // The replaced script is kept as a timestamped backup beside it (D-08).
+    let backups = backups_in(&project.join("scripts"), "check-in-container.sh");
+    assert_eq!(backups.len(), 1, "{backups:?}");
+    assert_eq!(
+        fs::read_to_string(&backups[0]).unwrap(),
+        "#!/bin/sh\necho mine\n"
+    );
     let status = outputs(&ude(&project, &["sync", "status"]));
     assert!(
         line_with(&status, "check-in-container.sh:").contains("In Sync"),
         "{status}"
     );
+}
+
+/// Whether `stamp` is a UTC `YYYYMMDDTHHMMSSZ` backup stamp.
+fn is_backup_stamp(stamp: &str) -> bool {
+    let bytes = stamp.as_bytes();
+    bytes.len() == 16
+        && bytes[..8].iter().all(u8::is_ascii_digit)
+        && bytes[8] == b'T'
+        && bytes[9..15].iter().all(u8::is_ascii_digit)
+        && bytes[15] == b'Z'
+}
+
+/// The files in `dir` named `<name>.ude-<YYYYMMDDTHHMMSSZ>.bak` (no collision suffix).
+fn backups_in(dir: &Path, name: &str) -> Vec<PathBuf> {
+    let prefix = format!("{name}.ude-");
+    let mut found: Vec<PathBuf> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_prefix(&prefix))
+                .and_then(|n| n.strip_suffix(".bak"))
+                .is_some_and(is_backup_stamp)
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Every file under `root` whose name matches `*.ude-*.bak`.
+fn any_backups(root: &Path) -> Vec<PathBuf> {
+    walkdir::WalkDir::new(root)
+        .into_iter()
+        .map(|entry| entry.unwrap().into_path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.contains(".ude-") && n.ends_with(".bak"))
+        })
+        .collect()
+}
+
+/// Re-init over an uncommitted, unrecorded file that differs from the template keeps a
+/// timestamped copy of it and says where (TMPL-02, D-08); identical content gets none.
+#[test]
+fn test_init_backs_up_modified_unrecorded_file() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    let mise = project.join("mise.toml");
+    fs::write(&mise, "custom\n").unwrap();
+
+    let path = project.to_string_lossy().to_string();
+    let init = ude(&project, &["init", "--path", &path, "--type", "rust"]);
+    let text = outputs(&init);
+    assert_eq!(init.status.code(), Some(0), "{text}");
+    let rendered = fs::read(&mise).unwrap();
+    assert_ne!(rendered, b"custom\n", "{text}");
+    let status = outputs(&ude(&project, &["sync", "status"]));
+    assert!(
+        line_with(&status, "mise.toml:").contains("In Sync"),
+        "init must write the template render: {status}"
+    );
+    let backups = backups_in(&project, "mise.toml");
+    assert_eq!(backups.len(), 1, "{backups:?}\n{text}");
+    assert_eq!(fs::read_to_string(&backups[0]).unwrap(), "custom\n");
+    let backup_name = backups[0]
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+    assert!(
+        line_with(&text, "Backed up mise.toml").contains(&backup_name),
+        "the output must name the backup: {text}"
+    );
+    let gitignore = fs::read_to_string(project.join(".gitignore")).unwrap();
+    assert!(
+        gitignore.lines().any(|line| line == "*.ude-*.bak"),
+        "{gitignore}"
+    );
+
+    // Negative control: content identical to what init writes gets no backup.
+    let identical = project_with_local_templates(temp.path(), "identical");
+    fs::write(identical.join("mise.toml"), &rendered).unwrap();
+    let identical_path = identical.to_string_lossy().to_string();
+    let control = ude(
+        &identical,
+        &["init", "--path", &identical_path, "--type", "rust"],
+    );
+    let control_text = outputs(&control);
+    assert_eq!(control.status.code(), Some(0), "{control_text}");
+    assert_eq!(fs::read(identical.join("mise.toml")).unwrap(), rendered);
+    assert!(
+        any_backups(&identical).is_empty(),
+        "{:?}\n{control_text}",
+        any_backups(&identical)
+    );
+    assert!(!control_text.contains("Backed up"), "{control_text}");
 }
 
 #[cfg(unix)]

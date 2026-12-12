@@ -1,5 +1,6 @@
 pub mod audit;
 pub mod cli;
+pub mod init;
 pub mod manifest;
 pub mod process;
 pub mod sanitizer;

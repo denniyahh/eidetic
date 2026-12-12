@@ -39,6 +39,18 @@ fn ude_command(bin: &str) -> Command {
     cmd
 }
 
+/// The global config directory a bare [`ude_command`] run resolves:
+/// `<temp dir>/ude-e2e-no-global-config-<pid>`.
+///
+/// It is absolute, because directories 6.0.0 ignores a relative `XDG_CONFIG_HOME` and
+/// falls back to `$HOME/.config` (the host's config). It is per test, because nextest
+/// runs each test in its own process; under plain `cargo test` the e2e tests share one
+/// such path, which is harmless because nothing creates it. It is never created: ude
+/// only reads under its config dir, so the global layer is NotFound and empty.
+fn ude_default_config_home() -> PathBuf {
+    std::env::temp_dir().join(format!("ude-e2e-no-global-config-{}", std::process::id()))
+}
+
 /// The only git Command constructor in this file: ignores inherited repo-local
 /// variables, reads `global_config` as its only global config, never prompts.
 fn scrubbed_git(dir: &Path, global_config: &Path) -> Command {
@@ -9739,4 +9751,216 @@ fn test_manifest_unknown_key_exits_2() {
     fs::write(project.join(".ude.toml"), "[sync]\nauto_pr = false\n").unwrap();
     let valid = ude(&project, &["sync", "status"]);
     assert_eq!(valid.status.code(), Some(0), "{}", outputs(&valid));
+}
+
+/// `[sync] central_repo = <url>` as TOML text.
+fn sync_remote_toml(url: &str) -> String {
+    format!(
+        "[sync]\ncentral_repo = {}\n",
+        toml::Value::String(url.into())
+    )
+}
+
+#[test]
+fn test_manifest_precedence_cli_project_global() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    reinit_rust(&ude, &project);
+    let missing = |name: &str| format!("file://{}", temp.path().join(name).display());
+
+    // Global layer only: its remote is the one status contacts.
+    let global = temp.path().join("fake_home/.config/ude/config.toml");
+    fs::create_dir_all(global.parent().unwrap()).unwrap();
+    fs::write(&global, sync_remote_toml(&missing("global-remote.git"))).unwrap();
+    let from_global = ude(&project, &["sync", "status"]);
+    let text = outputs(&from_global);
+    assert_eq!(from_global.status.code(), Some(2), "{text}");
+    assert!(text.contains("global-remote.git"), "{text}");
+
+    // The project layer overrides the global one.
+    fs::write(
+        project.join(".ude.toml"),
+        sync_remote_toml(&missing("project-remote.git")),
+    )
+    .unwrap();
+    let from_project = ude(&project, &["sync", "status"]);
+    let text = outputs(&from_project);
+    assert_eq!(from_project.status.code(), Some(2), "{text}");
+    assert!(text.contains("project-remote.git"), "{text}");
+    assert!(!text.contains("global-remote.git"), "{text}");
+
+    // CLI flags override both.
+    let cli_remote = missing("cli-remote.git");
+    let from_cli = ude(&project, &["sync", "status", "--remote", &cli_remote]);
+    let text = outputs(&from_cli);
+    assert_eq!(from_cli.status.code(), Some(2), "{text}");
+    assert!(text.contains("cli-remote.git"), "{text}");
+    assert!(!text.contains("project-remote.git"), "{text}");
+    assert!(!text.contains("global-remote.git"), "{text}");
+}
+
+#[test]
+fn test_manifest_sync_only_section_takes_effect() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    reinit_rust(&ude, &project);
+    let url = format!("file://{}", temp.path().join("only-sync.git").display());
+    fs::write(project.join(".ude.toml"), sync_remote_toml(&url)).unwrap();
+
+    let status = ude(&project, &["sync", "status"]);
+    let text = outputs(&status);
+    assert_eq!(status.status.code(), Some(2), "{text}");
+    assert!(text.contains("only-sync.git"), "{text}");
+}
+
+#[test]
+fn test_manifest_invalid_fails_every_sync_action() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    reinit_rust(&ude, &project);
+    let state = project.join(".ude/state.json");
+    let before = fs::read(&state).unwrap();
+
+    fs::write(project.join(".ude.toml"), "[sync\n").unwrap();
+    for args in [
+        &["sync", "status"][..],
+        &["sync", "pull"][..],
+        &["sync", "push"][..],
+        &["sync", "resolve", ".gitignore"][..],
+    ] {
+        let out = ude(&project, args);
+        let text = outputs(&out);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {text}");
+        assert!(text.contains(".ude.toml:1:"), "{args:?}: {text}");
+    }
+    assert_eq!(
+        fs::read(&state).unwrap(),
+        before,
+        "an invalid config changed state"
+    );
+}
+
+#[test]
+fn test_manifest_invalid_init_writes_nothing() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let init = |project: &Path| {
+        let path = project.to_string_lossy().to_string();
+        ude(project, &["init", "--path", &path, "--type", "rust"])
+    };
+
+    // An invalid project layer: exit 2 before any write.
+    let project = temp.path().join("bad-project");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join(".ude.toml"), "[sync\n").unwrap();
+    let before = snapshot_tree(&project);
+    let out = init(&project);
+    let text = outputs(&out);
+    assert_eq!(out.status.code(), Some(2), "{text}");
+    assert!(text.contains("Initialization failed"), "{text}");
+    assert!(text.contains(".ude.toml:1:"), "{text}");
+    assert_eq!(
+        snapshot_tree(&project),
+        before,
+        "init wrote into the project"
+    );
+
+    // An invalid global layer: the same, naming the global file.
+    let global = temp.path().join("fake_home/.config/ude/config.toml");
+    fs::create_dir_all(global.parent().unwrap()).unwrap();
+    fs::write(&global, "[sync\n").unwrap();
+    let project = temp.path().join("bad-global");
+    fs::create_dir_all(&project).unwrap();
+    let before = snapshot_tree(&project);
+    let out = init(&project);
+    let text = outputs(&out);
+    assert_eq!(out.status.code(), Some(2), "{text}");
+    assert!(text.contains("ude/config.toml"), "{text}");
+    assert_eq!(
+        snapshot_tree(&project),
+        before,
+        "init wrote into the project"
+    );
+    fs::remove_file(&global).unwrap();
+
+    // Negative control: a valid project layer initializes.
+    let project = temp.path().join("good-project");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join(".ude.toml"), "[sync]\nauto_pr = false\n").unwrap();
+    let out = init(&project);
+    assert_eq!(out.status.code(), Some(0), "{}", outputs(&out));
+}
+
+#[test]
+fn test_ude_command_isolates_global_config() {
+    let bin = env!("CARGO_BIN_EXE_ude");
+    let default_home = ude_default_config_home();
+    let cmd = ude_command(bin);
+    let value = cmd
+        .get_envs()
+        .find(|(name, _)| *name == "XDG_CONFIG_HOME")
+        .and_then(|(_, value)| value);
+    assert_eq!(
+        value,
+        Some(default_home.as_os_str()),
+        "ude_command must default XDG_CONFIG_HOME away from the host config"
+    );
+    assert!(default_home.is_absolute(), "{}", default_home.display());
+    assert!(default_home.starts_with(std::env::temp_dir()));
+
+    // A config at the HOME-derived location, where the host's ~/.config/ude sits.
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    let fake_home = root.join("fake_home");
+    let fake_config = fake_home.join(".config");
+    let planted = fake_config.join("ude/config.toml");
+    fs::create_dir_all(planted.parent().unwrap()).unwrap();
+    fs::write(&planted, "[sync]\nplanted_guard = true\n").unwrap();
+    let gitconfig = root.join("gitconfig");
+    fs::write(&gitconfig, FIXTURE_GITCONFIG).unwrap();
+    let cache = root.join("cache");
+    fs::create_dir_all(&cache).unwrap();
+    let run = |name: &str, adjust: &dyn Fn(&mut Command)| -> Output {
+        let project = project_with_local_templates(root, name);
+        let path = project.to_string_lossy().to_string();
+        let mut cmd = ude_command(bin);
+        cmd.current_dir(&project)
+            .args(["init", "--path", &path, "--type", "rust"]);
+        for name in FIXTURE_GIT_LOCAL_ENV_VARS {
+            cmd.env_remove(name);
+        }
+        cmd.env("HOME", &fake_home)
+            .env("GIT_CONFIG_GLOBAL", &gitconfig)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("XDG_CACHE_HOME", &cache)
+            .stdin(Stdio::null());
+        adjust(&mut cmd);
+        cmd.output().expect("ude execution")
+    };
+
+    // Shielded: the ude_command default hides the planted file.
+    let shielded = run("p1", &|_| {});
+    let text = outputs(&shielded);
+    assert_eq!(shielded.status.code(), Some(0), "{text}");
+    assert!(!text.contains("config.toml:"), "{text}");
+    assert!(!default_home.exists(), "{}", default_home.display());
+
+    // Control: routed through the test's own XDG_CONFIG_HOME, the file applies.
+    let routed = run("p2", &|cmd| {
+        cmd.env("XDG_CONFIG_HOME", &fake_config);
+    });
+    let text = outputs(&routed);
+    assert_eq!(routed.status.code(), Some(2), "{text}");
+    assert!(text.contains("ude/config.toml:2:"), "{text}");
+
+    // Failing control: without the default, the HOME-derived file is read.
+    let unshielded = run("p3", &|cmd| {
+        cmd.env_remove("XDG_CONFIG_HOME");
+    });
+    let text = outputs(&unshielded);
+    assert_eq!(unshielded.status.code(), Some(2), "{text}");
+    assert!(text.contains("ude/config.toml"), "{text}");
 }

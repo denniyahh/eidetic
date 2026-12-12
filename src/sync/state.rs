@@ -65,13 +65,21 @@ pub struct ProjectState {
 
 /// Newest `.ude/state.json` schema version this build reads and writes.
 ///
-/// Version 2 records ancestors as [`SyncEngine::fingerprint`] plus LF-normalized
-/// content. Version 1 files are migrated in memory on load (D-07).
-pub const CURRENT_STATE_VERSION: u32 = 2;
+/// Version 3 adds `project_overrides`, the files init kept over the shared template
+/// that push never publishes (D-13). The version bump makes a ude built before it
+/// refuse the file ("written by a newer ude") instead of loading it, dropping the
+/// override markers and saving it without them. Version 2 records ancestors as
+/// [`SyncEngine::fingerprint`] plus LF-normalized content; a version 2 file loads
+/// unchanged with no overrides. Version 1 and version 2 files are migrated in memory
+/// on load (D-07); the next save writes version 3.
+pub const CURRENT_STATE_VERSION: u32 = 3;
 
 /// Schema whose ancestor hashes are raw-byte SHA-256 ([`SyncEngine::compute_hash`])
 /// and whose ancestor content is stored verbatim.
 const RAW_HASH_STATE_VERSION: u32 = 1;
+
+/// Fingerprint schema without `project_overrides`; its records load unchanged.
+const FINGERPRINT_STATE_VERSION: u32 = 2;
 
 /// Location of the state ledger relative to the project root.
 pub(crate) const STATE_FILE_REL: &str = ".ude/state.json";
@@ -125,7 +133,8 @@ impl ProjectState {
     /// A missing file yields the default empty state (first sync of a fresh project).
     /// An unreadable or corrupt file, version 0, or a version newer than
     /// [`CURRENT_STATE_VERSION`] is an error: the file is never reset or rewritten here.
-    /// A version 1 file is migrated in memory; the next save persists the result.
+    /// A version 1 or version 2 file is migrated in memory; the next save persists the
+    /// result.
     pub fn load_from_dir(project_dir: &Path) -> Result<Self, String> {
         let state_path = project_dir.join(STATE_FILE_REL);
         // A dangling link must not read as a missing file (a fresh, empty state).
@@ -156,6 +165,10 @@ impl ProjectState {
                 state_path.display()
             )),
             RAW_HASH_STATE_VERSION => Ok(state.migrated_from_raw_hashes(project_dir)),
+            FINGERPRINT_STATE_VERSION => Ok(Self {
+                version: CURRENT_STATE_VERSION,
+                ..state
+            }),
             _ => Ok(state),
         }
     }

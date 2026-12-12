@@ -90,6 +90,9 @@ ude project init [path] --type <rust|node|polyglot> [--mempalace] [--graphify]
 - Registers hooks with `git update-index --chmod=+x` ensuring portability across `core.fileMode=false`.
 - Configures `mise.toml` with project tasks (`sync:env`, `start:wt`, `check`).
 - Configures publish boundary guards preventing personal workflow leaks to upstream open-source repositories.
+- A file init keeps over the shared template (a committed file it does not overwrite, or an
+  existing uncommitted `.gitignore`, whether or not `gitignore.repo` exists) is recorded in
+  `.ude/state.json` `project_overrides` as a project-only override (§3.2).
 
 ### 2.3. Bidirectional Sync: `ude sync`
 Coordinates reconciliation between local files and the central configuration store.
@@ -103,6 +106,8 @@ Pulls updates from central configuration store into the target environment.
 - Applies clean 3-way updates.
 - If conflicts exist, leaves local file untouched and writes `.conflict` report for operator decision.
 - Preserves all `.local` and `.override` layer customizations.
+- Still merges upstream template changes into a project-only override (§3.2), or writes a
+  `.conflict` sidecar; it never replaces the override with the template.
 
 #### `ude sync push`
 Pushes refined local templates, prompts, or scripts back to the central repository.
@@ -111,6 +116,10 @@ Pushes refined local templates, prompts, or scripts back to the central reposito
 - **Gate 3:** Runs Path Parameterizer (converts absolute paths to `{{ user.home }}`).
 - **Gate 4 (Optional):** Evaluates semantic drift via TypeSafe Jev if configured.
 - Pushes verified diff or creates upstream PR.
+- Never publishes a project-only override (§3.2): each one is skipped with
+  `<file>: kept by init as a project-only override, never published`, the remaining files
+  are published, and the push exits 1. This holds whether or not the shared template exists,
+  so push never creates a template from a kept file.
 
 ---
 
@@ -189,6 +198,29 @@ back to the defaults.
   `sync.central_repo`). There is no flag to turn it off for a single push.
 - `sync.allow_overrides` is reserved: it is parsed and type-checked but has no behaviour yet.
 - `[vars]` holds string values only. Templates read user values only as `vars.<name>`.
+
+### 3.2. Sync State (`.ude/state.json`)
+Per-project ledger written by `ude init` and `ude sync`. Keys are project-relative paths.
+
+- `version`: schema version. This build reads versions 1 to 3 and writes version 3.
+- `project_type`, `files` (ancestor fingerprint and content per managed file),
+  `tombstones` (managed files deleted while tracked) and `conflicts` (open conflicts).
+- `project_overrides` (version 3): files init kept over the shared template. Push never
+  publishes them and exits 1 when it skips one; pull still merges into them (§2.3). Omitted
+  from the file when empty.
+
+**Versions.** A version 1 or version 2 file is migrated in memory on load with no user
+action: version 2 records load unchanged with no overrides, and the file is not rewritten
+until the next save, which writes version 3. A file with a version newer than this build is
+refused with `State file <path> has version <n>, written by a newer ude (this build supports
+up to 3); upgrade ude`, and version 0 is refused as unsupported; neither is ever reset. A ude
+built before version 3 therefore refuses a version 3 file instead of dropping its override
+markers.
+
+**Known limitation.** A file kept by an init that ran before version 3 already has a state
+record, and re-init never writes or re-records a recorded file, so it never gets the override
+marker and push can still publish it. In a project initialized before version 3, only files
+a later init keeps (files with no state record yet) are marked.
 
 ---
 

@@ -5997,13 +5997,13 @@ mod tests {
             SyncStatus::UpstreamModified
         );
 
-        // The next save persists version 2 with fingerprint semantics.
+        // The next save persists version 3 with fingerprint semantics.
         ProjectState::load_from_dir(local_dir.path())
             .unwrap()
             .save_to_dir(local_dir.path())
             .unwrap();
         let saved = fs::read_to_string(&state_path).unwrap();
-        assert!(saved.contains("\"version\": 2"), "saved state was: {saved}");
+        assert!(saved.contains("\"version\": 3"), "saved state was: {saved}");
         assert!(
             saved.contains(&SyncEngine::fingerprint(lf.as_bytes())),
             "saved state was: {saved}"

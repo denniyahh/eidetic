@@ -7628,6 +7628,78 @@ mod tests {
         )
     }
 
+    /// Push scans with the context its caller built, not the host home: a local file
+    /// equal to the template rendered with that context's home is unchanged (folded
+    /// todo: push scan uses host home).
+    #[test]
+    fn test_push_scan_uses_argument_home() {
+        let engine = SyncEngine::new();
+        let local = tempdir().unwrap();
+        let upstream = tempdir().unwrap();
+        let home_dir = tempdir().unwrap();
+        let fake_home = home_dir
+            .path()
+            .join("fake_home")
+            .to_string_lossy()
+            .to_string();
+        let fake_config = format!("{fake_home}/.config");
+        let template_text = "[include]\n\tpath = {{ user.home }}/x\n";
+        write_upstream_gitconfig(upstream.path(), template_text.as_bytes());
+        let upstream_file = upstream.path().join("projects/generic/gitconfig.repo");
+        let rendered = format!("[include]\n\tpath = {fake_home}/x\n");
+        fs::write(local.path().join(".gitconfig"), &rendered).unwrap();
+        let push = || {
+            engine.push_updates(
+                local.path(),
+                upstream.path(),
+                &fake_home,
+                &fake_config,
+                AgentRules::Withheld,
+                true,
+            )
+        };
+
+        let result = push();
+        let PushResult::Success {
+            synced_files,
+            skipped_conflicts,
+            ..
+        } = &result
+        else {
+            panic!("push: {result:?}");
+        };
+        assert!(
+            skipped_conflicts.is_empty(),
+            "skipped: {skipped_conflicts:?}"
+        );
+        assert_eq!(*synced_files, 0);
+        assert_eq!(fs::read_to_string(&upstream_file).unwrap(), template_text);
+
+        // Negative control: an edit to the file's other text is published, with the
+        // context's home parameterized back to the placeholder.
+        let mut state = ProjectState::default();
+        state.record_file(
+            Path::new(".gitconfig"),
+            SyncEngine::fingerprint(rendered.as_bytes()),
+            Some(rendered.clone()),
+        );
+        state.save_to_dir(local.path()).unwrap();
+        fs::write(
+            local.path().join(".gitconfig"),
+            format!("{rendered}[ude]\n\tx = 1\n"),
+        )
+        .unwrap();
+        let result = push();
+        let PushResult::Success { synced_files, .. } = &result else {
+            panic!("push: {result:?}");
+        };
+        assert_eq!(*synced_files, 1, "{result:?}");
+        assert_eq!(
+            fs::read_to_string(&upstream_file).unwrap(),
+            format!("{template_text}[ude]\n\tx = 1\n")
+        );
+    }
+
     #[test]
     fn test_push_local_deletion() {
         let engine = SyncEngine::new();

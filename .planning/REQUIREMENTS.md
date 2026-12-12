@@ -35,7 +35,7 @@ Requirements for initial release, mapping directly to remediation tracks from [`
 
 - [ ] **TMPL-01**: All hardcoded personal repository references (`github.com/d10475u5/...`) are decoupled into parameterized `.ude.toml` and manifest variables.
 - [ ] **TMPL-02**: Project re-initialization detects existing customized files and creates timestamped backups before applying template updates.
-- [ ] **TMPL-03**: Minijinja template rendering enables strict undefined variable checking, failing fast with descriptive context on missing variables.
+- [x] **TMPL-03**: Minijinja template rendering enables strict undefined variable checking, failing fast with descriptive context on missing variables.
 - [ ] **TMPL-04**: System wires `.ude.toml` configuration loading, establishing explicit precedence between project settings and global defaults.
 
 ## v2 Requirements
@@ -85,7 +85,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | SEC-05 | Phase 3 | Complete |
 | TMPL-01 | Phase 4 | Pending |
 | TMPL-02 | Phase 4 | Pending |
-| TMPL-03 | Phase 4 | Pending |
+| TMPL-03 | Phase 4 | Complete |
 | TMPL-04 | Phase 4 | Pending |
 
 **Coverage:**

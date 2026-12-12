@@ -9243,7 +9243,7 @@ fn test_take_template_rows() {
         refused(
             &parent_linked,
             "scripts/check-in-container.sh",
-            "symlink",
+            "Cannot resolve scripts/check-in-container.sh",
             "(i)",
         );
         assert_eq!(

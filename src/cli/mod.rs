@@ -116,8 +116,8 @@ pub enum SyncAction {
         #[arg(long)]
         pr: bool,
     },
-    /// Resolve a conflicted file with its current local state, or mark or unmark it as
-    /// project-only
+    /// Resolve a conflicted file with its current local state, mark or unmark it as
+    /// project-only, or replace it with the shared template
     Resolve {
         /// Managed file path relative to the project root
         file: PathBuf,
@@ -129,5 +129,10 @@ pub enum SyncAction {
         /// Make a project-only file publishable again
         #[arg(long)]
         publish: bool,
+
+        /// Replace this file with the current shared template; differing local bytes are
+        /// saved to a .bak first
+        #[arg(long, conflicts_with_all = ["project_only", "publish"])]
+        take_template: bool,
     },
 }

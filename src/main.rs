@@ -506,13 +506,38 @@ fn main() {
 
             match sync_args.action {
                 // Resolve is offline: it reads only state.json and the local file, so it
-                // runs before (and without) any remote cache access or lock.
+                // runs before (and without) any remote cache access or lock. Only
+                // --take-template opens the template store, as status does, and before
+                // anything local is touched: an unreachable store writes nothing.
                 cli::SyncAction::Resolve {
                     file,
                     project_only,
                     publish,
+                    take_template,
                 } => {
-                    if project_only || publish {
+                    if take_template {
+                        let (root_template_dir, _remote_checkout_root, remote_cache) =
+                            open_sync_templates(
+                                &engine,
+                                remote_url.as_deref(),
+                                &branch,
+                                &cache_dir,
+                            );
+                        let engine = match &remote_cache {
+                            Some(cache) => {
+                                engine.with_deletion_history(cache.checkout_dir.clone(), &branch)
+                            }
+                            None => engine,
+                        };
+                        let sync_ctx = sync_context(&local_project, &cfg);
+                        run_sync_take_template(
+                            &engine,
+                            &local_project,
+                            &root_template_dir,
+                            &file,
+                            &sync_ctx,
+                        );
+                    } else if project_only || publish {
                         run_sync_mark(&engine, &local_project, &file, project_only);
                     } else {
                         run_sync_resolve(&engine, &local_project, &file);
@@ -964,6 +989,11 @@ fn main() {
                                         "!".yellow(),
                                         file.display()
                                     );
+                                    let deleted =
+                                        fs::symlink_metadata(local_project.join(file)).is_err();
+                                    for route in override_route_lines(file, deleted) {
+                                        eprintln!("      {route}");
+                                    }
                                 }
                                 for file in &skipped_missing_upstream {
                                     println!(
@@ -1891,6 +1921,82 @@ fn run_sync_mark(engine: &sync::SyncEngine, local_project: &Path, file: &Path, p
             "  {} {shown} still has an open conflict; run ude sync resolve {shown} to resolve it",
             "!".yellow()
         );
+    }
+}
+
+/// `ude sync resolve <file> --take-template`: replaces the file with the shared render
+/// from `template_root` and prints what happened, or the error to stderr with exit
+/// [`EXIT_HARD_FAILURE`] (D-27).
+fn run_sync_take_template(
+    engine: &sync::SyncEngine,
+    local_project: &Path,
+    template_root: &Path,
+    file: &Path,
+    ctx: &template::TemplateContext,
+) {
+    // One UTC stamp, as init builds it, for the backup name (D-08).
+    let backup_stamp = init::utc_backup_stamp(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs()),
+    );
+    let shown = file.display();
+    match engine.take_template(local_project, template_root, file, ctx, &backup_stamp) {
+        Ok(taken) => {
+            if taken.already_matched {
+                println!(
+                    "  {} {shown} already matches the shared template",
+                    "✓".green()
+                );
+            } else if taken.restored {
+                println!(
+                    "  {} Restored {shown} from the shared template",
+                    "✓".green()
+                );
+            } else if let Some(backup) = &taken.backup {
+                println!(
+                    "  {} Replaced {shown} with the shared template; your version is saved as {}",
+                    "✓".green(),
+                    backup.display()
+                );
+            } else {
+                println!(
+                    "  {} Replaced {shown} with the shared template",
+                    "✓".green()
+                );
+            }
+            if taken.was_override {
+                println!(
+                    "  {} {shown} is no longer a project-only override",
+                    "✓".green()
+                );
+            }
+        }
+        Err(e) => {
+            eprintln!("  {} {e}", "✗".red());
+            std::process::exit(EXIT_HARD_FAILURE);
+        }
+    }
+}
+
+/// The two ways out of a project-only override, the shared template first (D-27;
+/// orchestrator decision 2026-12-12): any clone can take the template alone, while
+/// `--publish` puts the local version (or its deletion) over it. `deleted`: the file is
+/// absent locally.
+fn override_route_lines(file: &Path, deleted: bool) -> [String; 2] {
+    let shown = file.display();
+    if deleted {
+        [
+            format!(
+                "to restore it from the shared template: ude sync resolve {shown} --take-template"
+            ),
+            format!("to delete the shared template as well: ude sync resolve {shown} --publish"),
+        ]
+    } else {
+        [
+            format!("to take the shared template: ude sync resolve {shown} --take-template"),
+            format!("to publish your version over it: ude sync resolve {shown} --publish"),
+        ]
     }
 }
 

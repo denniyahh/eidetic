@@ -1693,16 +1693,129 @@ impl SyncEngine {
         Ok(outcome)
     }
 
-    /// Not implemented yet (04-14 Task 3 RED): always refuses.
+    /// Replaces the tracked managed file `rel` with the current shared render (D-27):
+    /// what pull writes for an Upstream Modified file, with a backup instead of a merge.
+    /// Differing local bytes are first saved to `<rel>.ude-<stamp>.bak`
+    /// ([`crate::init::create_backup`], D-08). The render becomes the ancestor and the
+    /// project-only mark is cleared.
+    ///
+    /// Every refusal comes before any write: an unsafe, unmanaged or untracked path, a
+    /// project with no `state.json`, an open conflict, a file with no shared template,
+    /// a symlinked file or parent, and a render failure. Files are committed before the
+    /// state, as in pull (D-05).
     pub fn take_template(
         &self,
-        _local_root: &Path,
-        _upstream_root: &Path,
-        _rel: &Path,
-        _ctx: &crate::template::TemplateContext,
-        _backup_stamp: &str,
+        local_root: &Path,
+        upstream_root: &Path,
+        rel: &Path,
+        ctx: &crate::template::TemplateContext,
+        backup_stamp: &str,
     ) -> Result<TakenTemplate, String> {
-        Err("take_template is not implemented".to_string())
+        let rel = managed_resolve_target(rel)?;
+        require_state_file(local_root)?;
+        let mut state = ProjectState::load_from_dir(local_root)?;
+        if state.get_ancestor_hash(rel).is_none() {
+            return Err(format!(
+                "{} is not tracked; run ude init or ude sync pull first",
+                rel.display()
+            ));
+        }
+        if state.conflict(rel).is_some() {
+            return Err(format!(
+                "{0} has an open conflict; resolve it with ude sync resolve {0} first",
+                rel.display()
+            ));
+        }
+        let no_template = || format!("{} has no shared template to take", rel.display());
+        let upstream_path = map_to_upstream(upstream_root, rel).ok_or_else(no_template)?;
+        if fs::symlink_metadata(&upstream_path).is_err() {
+            return Err(no_template());
+        }
+        let local = read_resolve_local(local_root, rel)?;
+        let target = validate_safe_write_target(local_root, rel)?;
+        let renderer = crate::template::TemplateRenderer::new();
+        let (bytes, hash, ancestor_content) =
+            Self::upstream_write_bytes(&renderer, upstream_root, &upstream_path, &target, ctx)?;
+
+        let mut taken = TakenTemplate {
+            backup: None,
+            restored: local.is_none(),
+            already_matched: false,
+            was_override: state.clear_project_override(rel),
+        };
+        let mut transaction = staging::StagedTransaction::new(local_root);
+        match &local {
+            Some(local) if Self::fingerprint(local) == hash => taken.already_matched = true,
+            local => {
+                if let Some(local) = local {
+                    taken.backup = Some(crate::init::create_backup(
+                        local_root,
+                        rel,
+                        local,
+                        backup_stamp,
+                    )?);
+                }
+                transaction.stage_write(rel, &bytes, staging::file_mode_for(rel, &target))?;
+            }
+        }
+        state.record_file(rel, hash, ancestor_content);
+        let staged_state = state.stage_to_dir(local_root)?;
+        transaction
+            .commit()
+            .map_err(|e| format!("Failed to write {}: {e}", rel.display()))?;
+        staged_state.commit()?;
+        Ok(taken)
+    }
+
+    /// The bytes pull writes for a file from its shared template at `upstream_path`:
+    /// the template read (a symlink under `upstream_root` is refused), rendered with
+    /// `ctx` when [`crate::template::should_render`] says so, in the line endings of the
+    /// existing text file at `target_path` (as rendered when that file is absent or
+    /// binary). Returns the bytes, their fingerprint and the LF ancestor content
+    /// (`None` for a template that is not UTF-8).
+    fn upstream_write_bytes(
+        renderer: &crate::template::TemplateRenderer,
+        upstream_root: &Path,
+        upstream_path: &Path,
+        target_path: &Path,
+        ctx: &crate::template::TemplateContext,
+    ) -> Result<(Vec<u8>, String, Option<String>), String> {
+        let upstream_bytes = refuse_symlink_under(upstream_root, upstream_path)
+            .and_then(|()| fs::read(upstream_path).map_err(|e| e.to_string()))
+            .map_err(|e| {
+                format!(
+                    "Failed to read upstream file {}: {e}",
+                    upstream_path.display()
+                )
+            })?;
+        let (content_bytes, ancestor_content) =
+            if let Ok(raw_str) = std::str::from_utf8(&upstream_bytes) {
+                let rendered = if crate::template::should_render(upstream_path, raw_str) {
+                    renderer
+                        .render_str_checked(raw_str, ctx)
+                        .map_err(|failure| {
+                            format!(
+                                "cannot render shared template {}: {}",
+                                shared_template_display(upstream_root, upstream_path),
+                                failure.describe()
+                            )
+                        })?
+                } else {
+                    raw_str.to_string()
+                };
+                // Keep the local file's line endings; a file absent locally (or binary) is
+                // written exactly as upstream renders it.
+                let rendered_lf = Self::normalize_eol(&rendered);
+                let written = match existing_text_eol_style(target_path) {
+                    Some(style) => apply_eol_style(&rendered_lf, style),
+                    None => rendered,
+                };
+                (written.into_bytes(), Some(rendered_lf))
+            } else {
+                (upstream_bytes, None)
+            };
+        let hash = Self::fingerprint(&content_bytes);
+        Ok((content_bytes, hash, ancestor_content))
     }
 
     /// Ensures a remote git repository is cached locally and updated.
@@ -1980,53 +2093,21 @@ impl SyncEngine {
                     }
                 };
 
-                let upstream_bytes = match refuse_symlink_under(upstream_root, &upstream_path)
-                    .and_then(|()| fs::read(&upstream_path).map_err(|e| e.to_string()))
-                {
-                    Ok(b) => b,
-                    Err(e) => {
+                let (content_bytes, new_hash, ancestor_content) = match Self::upstream_write_bytes(
+                    &renderer,
+                    upstream_root,
+                    &upstream_path,
+                    &target_path,
+                    ctx,
+                ) {
+                    Ok(rendered) => rendered,
+                    Err(reason) => {
                         return PullResult::IoFailed {
                             path: s.relative_path.clone(),
-                            reason: format!(
-                                "Failed to read upstream file {}: {e}",
-                                upstream_path.display()
-                            ),
+                            reason,
                         };
                     }
                 };
-
-                let (content_bytes, ancestor_content) =
-                    if let Ok(raw_str) = std::str::from_utf8(&upstream_bytes) {
-                        let rendered = if crate::template::should_render(&upstream_path, raw_str) {
-                            match renderer.render_str_checked(raw_str, ctx) {
-                                Ok(r) => r,
-                                Err(failure) => {
-                                    return PullResult::IoFailed {
-                                        path: s.relative_path.clone(),
-                                        reason: format!(
-                                            "cannot render shared template {}: {}",
-                                            shared_template_display(upstream_root, &upstream_path),
-                                            failure.describe()
-                                        ),
-                                    };
-                                }
-                            }
-                        } else {
-                            raw_str.to_string()
-                        };
-                        // Keep the local file's line endings; a file absent locally
-                        // (or binary) is written exactly as upstream renders it.
-                        let rendered_lf = Self::normalize_eol(&rendered);
-                        let written = match existing_text_eol_style(&target_path) {
-                            Some(style) => apply_eol_style(&rendered_lf, style),
-                            None => rendered,
-                        };
-                        (written.into_bytes(), Some(rendered_lf))
-                    } else {
-                        (upstream_bytes, None)
-                    };
-
-                let new_hash = Self::fingerprint(&content_bytes);
                 candidates_to_write.push((
                     s.relative_path.clone(),
                     target_path,

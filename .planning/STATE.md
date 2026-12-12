@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 04
 current_phase_name: Templates, Archetypes & Manifest Decoupling
 status: executing
-stopped_at: Phase 04 context gathered
-last_updated: "2026-12-12T02:11:56.590Z"
+stopped_at: Completed 04-01-PLAN.md
+last_updated: "2026-12-12T02:36:29.713Z"
 last_activity: 2026-12-11
-last_activity_desc: Phase 03 complete, transitioned to Phase 4. Phase 03 learnings extracted.
-state_head: ec5e6ff8a8ca914638e770e6f068a660d765f3e7
+last_activity_desc: Phase 04 execution started
+state_head: ef6a77264177ab337e2b22630923e8c8d0d3c97d
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 64
-  completed_plans: 54
+  completed_plans: 55
   percent: 75
 milestone: null
 ---
@@ -24,14 +24,14 @@ milestone: null
 See: `.planning/PROJECT.md` (updated 2026-12-11)
 
 **Core value:** Reliable, hermetic, bidirectional developer environment and agent baseline synchronization with cryptographic ancestor state tracking and zero credential leakage.
-**Current focus:** Phase 4 — Templates, Archetypes & Manifest Decoupling
+**Current focus:** Phase 04 — Templates, Archetypes & Manifest Decoupling
 
 ## Current Position
 
-Phase: 04 (Templates, Archetypes & Manifest Decoupling) — READY TO EXECUTE
-Plan: Not started
+Phase: 04 (Templates, Archetypes & Manifest Decoupling) — EXECUTING
+Plan: 2 of 10
 Status: Ready to execute
-Last activity: 2026-12-11 — Phase 03 complete, transitioned to Phase 4. Phase 03 learnings extracted.
+Last activity: 2026-12-11 — Phase 04 execution started
 
 Progress: [████████░░] 75%
 
@@ -111,6 +111,7 @@ Progress: [████████░░] 75%
 | Phase 03 P09 | 13 min | 2 tasks | 3 files |
 | Phase 03 P10 | 9 min | 2 tasks | 2 files |
 | Phase 03 P07 | 19 min | 3 tasks | 3 files |
+| Phase 04 P01 | 21 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -239,6 +240,9 @@ Recent decisions affecting current work:
 - [Phase 03]: Treat only NotFound as absence during the managed-file baseline read.
 - [Phase 03]: Keep the exit statuses fixed and seed the test home using the host's configuration directory convention.
 - [Phase 03]: Use the existing publication-status fixture in the sync mutation scope after the concurrent fixture substitution recorded in plan 03-08.
+- [Phase 04]: Config diagnostics keep only key names and the serde schema tail; every quoted or backticked value is cut
+- [Phase 04]: Config layer reads follow symlinks; a dangling symlink is an error, never the built-in defaults
+- [Phase 04]: ude_command defaults XDG_CONFIG_HOME to an uncreated per-process temp path; tests needing a global layer set their own
 
 ### Pending Todos
 
@@ -283,6 +287,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-11T23:44:19.165Z
-Stopped at: Phase 04 context gathered
-Resume file: .planning/phases/04-templates-archetypes-manifest-decoupling/04-CONTEXT.md
+Last session: 2026-12-12T02:36:28.800Z
+Stopped at: Completed 04-01-PLAN.md
+Resume file: None

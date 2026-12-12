@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 4
+open_count: 6
 waived_count: 0
 fixed_count: 0
-total_count: 4
-last_updated: 2026-12-10T22:46:09.141Z
+total_count: 6
+last_updated: 2026-12-12T02:36:30.392Z
 ---
 
 # Broken Windows Ledger
@@ -19,6 +19,8 @@ last_updated: 2026-12-10T22:46:09.141Z
 | 2 | 01 | unrun-verify | src/sync/mod.rs |  | 01-03: RemoteLockGuard std File::try_lock path (and the removed non-Unix no-op branch) never compiled or run on Windows; lock tests are cfg(target_os = linux) or ran only on Linux | open |  | 2026-10-18T19:12:45.428Z |  |
 | 3 | 01 | unrun-verify | src/sync/state.rs |  | Windows: staged state.json write (NamedTempFile persist over an existing file, no mode handling) never compiled or run; test_state_save_mode and test_state_save_refuses_symlinked_ude_dir are Unix-only | open |  | 2026-10-18T19:23:59.347Z |  |
 | 4 | 03 | unrun-verify | tests/e2e_lifecycle.rs |  | Plan 03-08 used inert mismatch, deletion and override decision controls in place of request-time mutation tests. Concurrent CLI publication, diagnostics and partial-success behavior remain unverified. | open |  | 2026-12-10T22:46:09.141Z |  |
+| 5 | 04 | stub | src/main.rs |  | _effective_config bound in Init arm, consumed by 04-02/04-10 | open |  | 2026-12-12T02:36:30.147Z |  |
+| 6 | 04 | stub | src/manifest/mod.rs |  | ProjectKind::as_str has no caller until 04-02 | open |  | 2026-12-12T02:36:30.392Z |  |
 
 ````json
 [
@@ -71,6 +73,32 @@ last_updated: 2026-12-10T22:46:09.141Z
     "status": "open",
     "reason": "",
     "recorded_at": "2026-12-10T22:46:09.141Z",
+    "resolved_at": null,
+    "milestone": null
+  },
+  {
+    "id": 5,
+    "kind": "stub",
+    "phase": "04",
+    "file": "src/main.rs",
+    "line": null,
+    "description": "_effective_config bound in Init arm, consumed by 04-02/04-10",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-12-12T02:36:30.147Z",
+    "resolved_at": null,
+    "milestone": null
+  },
+  {
+    "id": 6,
+    "kind": "stub",
+    "phase": "04",
+    "file": "src/manifest/mod.rs",
+    "line": null,
+    "description": "ProjectKind::as_str has no caller until 04-02",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-12-12T02:36:30.392Z",
     "resolved_at": null,
     "milestone": null
   }

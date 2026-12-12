@@ -9137,6 +9137,123 @@ mod tests {
         }
     }
 
+    /// D-27: `--project-only` / `--publish` rows. Marks and unmarks a tracked file,
+    /// writes nothing on a no-op, refuses unsafe, unmanaged and untracked paths and a
+    /// project with no state.json, and leaves an open conflict record as it was.
+    #[test]
+    fn test_resolve_set_project_override_rows() {
+        let engine = SyncEngine::new();
+        let rel = Path::new(".gitconfig");
+        let base = "[a]\n\tone = 1\n";
+        let edited = "[a]\n\tone = local\n";
+        let state_bytes = |dir: &Path| fs::read(dir.join(STATE_FILE_REL)).unwrap();
+
+        // (a) recorded, local bytes equal the ancestor.
+        let (local, _upstream) = override_fixture(base, base, Some(base), false);
+        assert_eq!(
+            engine.set_project_override(local.path(), rel, true),
+            Ok(OverrideMark::Marked {
+                unchanged_locally: true
+            }),
+            "(a)"
+        );
+        assert!(load_state(local.path()).is_project_override(rel), "(a)");
+
+        // (b) recorded and edited.
+        let (local, _upstream) = override_fixture(base, edited, Some(base), false);
+        assert_eq!(
+            engine.set_project_override(local.path(), rel, true),
+            Ok(OverrideMark::Marked {
+                unchanged_locally: false
+            }),
+            "(b)"
+        );
+
+        // (c) marking again is a no-op that writes nothing.
+        let before = state_bytes(local.path());
+        assert_eq!(
+            engine.set_project_override(local.path(), rel, true),
+            Ok(OverrideMark::AlreadyMarked),
+            "(c)"
+        );
+        assert_eq!(
+            state_bytes(local.path()),
+            before,
+            "(c) state.json rewritten"
+        );
+
+        // (d) publish removes the mark.
+        assert_eq!(
+            engine.set_project_override(local.path(), rel, false),
+            Ok(OverrideMark::Unmarked),
+            "(d)"
+        );
+        assert!(!load_state(local.path()).is_project_override(rel), "(d)");
+
+        // (e) publishing again is a no-op that writes nothing.
+        let before = state_bytes(local.path());
+        assert_eq!(
+            engine.set_project_override(local.path(), rel, false),
+            Ok(OverrideMark::NotMarked),
+            "(e)"
+        );
+        assert_eq!(
+            state_bytes(local.path()),
+            before,
+            "(e) state.json rewritten"
+        );
+
+        // (f), (g) unsafe and unmanaged paths.
+        for (target, expected) in [
+            ("../x", "Refusing to resolve unsafe path"),
+            ("README.md", "is not a UDE-managed file"),
+        ] {
+            let err = engine
+                .set_project_override(local.path(), Path::new(target), true)
+                .expect_err(target);
+            assert!(err.contains(expected), "{target}: {err}");
+            assert_eq!(state_bytes(local.path()), before, "{target}");
+        }
+
+        // (h) no state.json: refused, and none is created.
+        let bare = tempdir().unwrap();
+        fs::write(bare.path().join(".gitconfig"), base).unwrap();
+        let err = engine
+            .set_project_override(bare.path(), rel, true)
+            .unwrap_err();
+        assert!(err.contains("run ude init first"), "(h) {err}");
+        assert!(!bare.path().join(STATE_FILE_REL).exists(), "(h)");
+
+        // (i) a managed path with no files record.
+        let err = engine
+            .set_project_override(local.path(), Path::new("mise.toml"), true)
+            .unwrap_err();
+        assert!(err.contains("is not tracked"), "(i) {err}");
+        assert_eq!(state_bytes(local.path()), before, "(i)");
+
+        // (j) an open conflict record survives marking, unchanged.
+        let (conflicted, _upstream) = conflicted_gitconfig(&engine);
+        let recorded = gitconfig_conflict(conflicted.path()).expect("fixture: open conflict");
+        assert!(
+            matches!(
+                engine.set_project_override(conflicted.path(), rel, true),
+                Ok(OverrideMark::Marked { .. })
+            ),
+            "(j)"
+        );
+        let state = load_state(conflicted.path());
+        assert!(state.is_project_override(rel), "(j)");
+        assert_eq!(
+            state.conflict(rel).map(|c| c.upstream_hash.clone()),
+            Some(recorded.upstream_hash),
+            "(j) the conflict record changed"
+        );
+        assert!(
+            conflicted.path().join(".gitconfig.conflict").is_file(),
+            "(j)"
+        );
+    }
+
     #[test]
     fn test_push_updates_clean_with_parameterization() {
         let engine = SyncEngine::new();

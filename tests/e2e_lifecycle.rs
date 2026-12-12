@@ -9201,6 +9201,209 @@ fn test_push_skips_init_kept_override() {
     assert!(out.contains(KEPT_OVERRIDE_LINE), "{out}");
 }
 
+/// `.gitconfig` with an open conflict in a fresh local-templates project: both sides
+/// append a different line. Returns the project.
+fn gitconfig_conflict_project(
+    ude: &impl Fn(&Path, &[&str]) -> Output,
+    root: &Path,
+    name: &str,
+) -> PathBuf {
+    let project = project_with_local_templates(root, name);
+    reinit_rust(ude, &project);
+    append_to(&project.join(".gitconfig"), "# local side\n");
+    append_to(&project.join(GITCONFIG_TEMPLATE), "# upstream side\n");
+    let pull = ude(&project, &["sync", "pull"]);
+    assert_eq!(pull.status.code(), Some(1), "{}", outputs(&pull));
+    assert!(
+        project.join(".gitconfig.conflict").is_file(),
+        "fixture: pull wrote the sidecar: {}",
+        outputs(&pull)
+    );
+    project
+}
+
+/// D-27 edge rows for the mark flags: mutually exclusive, refused without state.json,
+/// idempotent, a no-op unmark, and the hint for an unedited file that pull or re-init
+/// then clears.
+#[test]
+fn test_resolve_project_only_edge_rows() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+
+    // (a) both flags together.
+    let project = project_with_local_templates(temp.path(), "project");
+    reinit_rust(&ude, &project);
+    let both = ude(
+        &project,
+        &[
+            "sync",
+            "resolve",
+            ".gitconfig",
+            "--project-only",
+            "--publish",
+        ],
+    );
+    assert_eq!(both.status.code(), Some(2), "(a) {}", outputs(&both));
+    assert!(
+        String::from_utf8_lossy(&both.stderr).contains("cannot be used with"),
+        "(a) {}",
+        outputs(&both)
+    );
+
+    // (b) no .ude/state.json.
+    let bare = temp.path().join("bare");
+    fs::create_dir_all(&bare).unwrap();
+    fs::write(bare.join(".gitconfig"), "[a]\n").unwrap();
+    let no_state = ude(&bare, &["sync", "resolve", ".gitconfig", "--project-only"]);
+    assert_eq!(
+        no_state.status.code(),
+        Some(2),
+        "(b) {}",
+        outputs(&no_state)
+    );
+    assert!(
+        String::from_utf8_lossy(&no_state.stderr).contains("run ude init first"),
+        "(b) {}",
+        outputs(&no_state)
+    );
+    assert!(
+        !bare.join(".ude/state.json").exists(),
+        "(b) state.json created"
+    );
+
+    // (c) marking twice.
+    append_to(&project.join(".gitconfig"), "# local note\n");
+    let first = ude(
+        &project,
+        &["sync", "resolve", ".gitconfig", "--project-only"],
+    );
+    assert_eq!(first.status.code(), Some(0), "(c) {}", outputs(&first));
+    let state_path = project.join(".ude/state.json");
+    let before = fs::read(&state_path).unwrap();
+    let again = ude(
+        &project,
+        &["sync", "resolve", ".gitconfig", "--project-only"],
+    );
+    assert_eq!(again.status.code(), Some(0), "(c) {}", outputs(&again));
+    assert!(
+        outputs(&again).contains("already a project-only override"),
+        "(c) {}",
+        outputs(&again)
+    );
+    assert_eq!(
+        fs::read(&state_path).unwrap(),
+        before,
+        "(c) state.json rewritten"
+    );
+
+    // (d) --publish on an unmarked file.
+    let unmarked = ude(&project, &["sync", "resolve", "mise.toml", "--publish"]);
+    assert_eq!(
+        unmarked.status.code(),
+        Some(0),
+        "(d) {}",
+        outputs(&unmarked)
+    );
+    assert!(
+        outputs(&unmarked).contains("not a project-only override; nothing to change"),
+        "(d) {}",
+        outputs(&unmarked)
+    );
+    assert_eq!(
+        fs::read(&state_path).unwrap(),
+        before,
+        "(d) state.json rewritten"
+    );
+
+    // (e) an unedited file: the hint, then pull clears the mark; in a second project
+    // re-init clears it instead.
+    let hint = "has no local change, so the next ude sync pull clears this mark, and so does a re-run of ude init while the file matches the shared template";
+    let marked_by_hand = |project: &Path| {
+        let mark = ude(project, &["sync", "resolve", "mise.toml", "--project-only"]);
+        assert_eq!(mark.status.code(), Some(0), "(e) {}", outputs(&mark));
+        assert!(outputs(&mark).contains(hint), "(e) {}", outputs(&mark));
+        assert_eq!(
+            state_json(project)["project_overrides"],
+            serde_json::json!(["mise.toml"]),
+            "(e)"
+        );
+    };
+    let unmarked = |project: &Path| {
+        state_json(project)["project_overrides"]
+            .as_array()
+            .is_none_or(|keys| keys.is_empty())
+    };
+    let by_pull = project_with_local_templates(temp.path(), "by_pull");
+    reinit_rust(&ude, &by_pull);
+    marked_by_hand(&by_pull);
+    let pull = ude(&by_pull, &["sync", "pull"]);
+    assert_eq!(pull.status.code(), Some(0), "(e) {}", outputs(&pull));
+    assert!(
+        unmarked(&by_pull),
+        "(e) pull kept the mark: {}",
+        outputs(&pull)
+    );
+    let by_init = project_with_local_templates(temp.path(), "by_init");
+    reinit_rust(&ude, &by_init);
+    marked_by_hand(&by_init);
+    reinit_rust(&ude, &by_init);
+    assert!(unmarked(&by_init), "(e) re-init kept the mark");
+}
+
+/// D-27: the mark flags never touch an open conflict and say it is still open; plain
+/// resolve of a marked file keeps it project-only instead of promising publication.
+#[test]
+fn test_resolve_keeps_conflict_with_mark_flags() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = gitconfig_conflict_project(&ude, temp.path(), "project");
+
+    let mark = ude(
+        &project,
+        &["sync", "resolve", ".gitconfig", "--project-only"],
+    );
+    let mark_out = outputs(&mark);
+    assert_eq!(mark.status.code(), Some(0), "{mark_out}");
+    assert!(
+        mark_out.contains(
+            ".gitconfig still has an open conflict; run ude sync resolve .gitconfig to resolve it"
+        ),
+        "{mark_out}"
+    );
+    assert!(project.join(".gitconfig.conflict").is_file(), "{mark_out}");
+    assert!(
+        state_json(&project)["conflicts"]
+            .get(".gitconfig")
+            .is_some(),
+        "the mark flag cleared the conflict: {}",
+        state_json(&project)
+    );
+
+    let resolve = ude(&project, &["sync", "resolve", ".gitconfig"]);
+    let resolve_out = outputs(&resolve);
+    assert_eq!(resolve.status.code(), Some(0), "{resolve_out}");
+    let line = line_with(&resolve_out, "Resolved .gitconfig");
+    assert!(
+        line.contains("it stays a project-only override, so push never publishes it"),
+        "{resolve_out}"
+    );
+    assert!(
+        !line.contains("local content will be published on the next push"),
+        "{resolve_out}"
+    );
+
+    // Control: the same conflict without a mark still promises publication.
+    let control = gitconfig_conflict_project(&ude, temp.path(), "control");
+    let resolve = ude(&control, &["sync", "resolve", ".gitconfig"]);
+    assert_eq!(resolve.status.code(), Some(0), "{}", outputs(&resolve));
+    assert!(
+        line_with(&outputs(&resolve), "Resolved .gitconfig")
+            .contains("local content will be published on the next push"),
+        "{}",
+        outputs(&resolve)
+    );
+}
+
 /// D-27: `ude sync resolve <file> --project-only` marks a tracked managed file by hand,
 /// so push skips it and leaves the shared template alone; `--publish` removes the mark,
 /// so the next push publishes the same edit.

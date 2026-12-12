@@ -5716,6 +5716,100 @@ fn test_sync_status_exit_code_follows_drift() {
 }
 
 #[test]
+fn test_template_vars_render_same_for_init_and_status() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    append_to(&project.join(AGENTS_TEMPLATE), "Team: {{ vars.team }}\n");
+    fs::write(project.join(".ude.toml"), "[vars]\nteam = \"alpha\"\n").unwrap();
+    reinit_rust(&ude, &project);
+
+    let agents = fs::read_to_string(project.join(".agents/AGENTS.md")).unwrap();
+    assert!(
+        agents.contains("Team: alpha"),
+        "init must render vars.team:\n{agents}"
+    );
+    let status = ude(&project, &["sync", "status"]);
+    assert_status_exit(&status, 0, "");
+    assert!(
+        outputs(&status).contains(".agents/AGENTS.md: In Sync"),
+        "{}",
+        outputs(&status)
+    );
+
+    // Negative control: changing the value is upstream drift for the rendered file.
+    fs::write(project.join(".ude.toml"), "[vars]\nteam = \"beta\"\n").unwrap();
+    let drift = ude(&project, &["sync", "status"]);
+    assert_status_exit(&drift, 1, ".agents/AGENTS.md: Upstream Updated");
+}
+
+/// A `[vars]` value renders outward only: a push never writes it into the shared
+/// template store (TMPL-01 prohibition, T-04-06).
+#[test]
+fn test_push_never_publishes_vars_values() {
+    const CONTAINER_TEMPLATE: &str = "templates/projects/generic/container/check-in-container.sh";
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+
+    let project = project_with_local_templates(temp.path(), "project");
+    let template = project.join(CONTAINER_TEMPLATE);
+    append_to(&template, "# team: {{ vars.team }}\n");
+    fs::write(
+        project.join(".ude.toml"),
+        "[vars]\nteam = \"vars_sentinel_t8\"\n",
+    )
+    .unwrap();
+    reinit_rust(&ude, &project);
+    let script = project.join("scripts/check-in-container.sh");
+    assert!(
+        fs::read_to_string(&script)
+            .unwrap()
+            .contains("# team: vars_sentinel_t8"),
+        "init must render vars.team into the script"
+    );
+    let template_before = fs::read(&template).unwrap();
+    append_to(&script, "# local edit\n");
+    let push = ude(&project, &["sync", "push"]);
+    let push_text = outputs(&push);
+    assert_eq!(push.status.code(), Some(1), "{push_text}");
+    assert!(push_text.contains("contains template logic"), "{push_text}");
+    assert_eq!(
+        fs::read(&template).unwrap(),
+        template_before,
+        "the template must stay byte-identical. {push_text}"
+    );
+    assert!(
+        !fs::read_to_string(&template)
+            .unwrap()
+            .contains("vars_sentinel_t8"),
+        "{push_text}"
+    );
+
+    // Control (removes the variable): the same edit over a template with no vars
+    // expression and no .ude.toml is published.
+    let control = project_with_local_templates(temp.path(), "control");
+    reinit_rust(&ude, &control);
+    append_to(
+        &control.join("scripts/check-in-container.sh"),
+        "# local edit\n",
+    );
+    let control_push = ude(&control, &["sync", "push"]);
+    assert_eq!(
+        control_push.status.code(),
+        Some(0),
+        "{}",
+        outputs(&control_push)
+    );
+    assert!(
+        fs::read_to_string(control.join(CONTAINER_TEMPLATE))
+            .unwrap()
+            .ends_with("# local edit\n"),
+        "{}",
+        outputs(&control_push)
+    );
+}
+
+#[test]
 fn test_reinit_keeps_ancestor_of_unedited_gitignore() {
     let temp = tempdir().unwrap();
     let ude = sync_cli(temp.path());

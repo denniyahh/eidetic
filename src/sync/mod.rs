@@ -992,6 +992,11 @@ impl SyncEngine {
         self
     }
 
+    /// Whether the managed path `rel` matches the configured `sync.exclude` set.
+    pub fn excludes(&self, rel: &Path) -> bool {
+        self.exclude.is_match(rel)
+    }
+
     /// Adds environment variables to every git/gh command the engine spawns. The
     /// runner still removes the repo-local git variables, so this cannot redirect
     /// git to another repository; it can point git at a global config file.
@@ -1347,7 +1352,12 @@ impl SyncEngine {
         let project_state = ProjectState::load_from_dir(local_root)?;
         let renderer = crate::template::TemplateRenderer::new();
 
-        for rel in MANAGED_FILES.iter().map(PathBuf::from) {
+        // An excluded path is out of status, pull and push alike (D-21).
+        for rel in MANAGED_FILES
+            .iter()
+            .map(PathBuf::from)
+            .filter(|rel| !self.excludes(rel))
+        {
             let local_path = local_root.join(&rel);
             let upstream_path = map_to_upstream(upstream_root, &rel);
 

@@ -78,9 +78,58 @@ impl Default for SyncConfig {
 }
 
 impl SyncConfig {
-    /// The `exclude` patterns compiled into one set (D-21).
+    /// The `exclude` patterns compiled into one set, matched in one pass (D-21).
+    ///
+    /// An error names the entry as `sync.exclude[<index>]` with a fixed reason and
+    /// never the pattern text (D-20).
     pub fn exclude_patterns(&self) -> Result<globset::GlobSet, String> {
-        Ok(globset::GlobSet::empty())
+        let mut builder = globset::GlobSetBuilder::new();
+        for (index, pattern) in self.exclude.iter().enumerate() {
+            let glob = compile_exclude(pattern).map_err(|reason| {
+                format!("sync.exclude[{index}]: invalid glob pattern ({reason})")
+            })?;
+            builder.add(glob);
+        }
+        builder.build().map_err(|err| {
+            format!(
+                "sync.exclude: invalid glob pattern ({})",
+                exclude_error_reason(err.kind())
+            )
+        })
+    }
+}
+
+/// Compiles one `sync.exclude` pattern (D-21).
+///
+/// Every option is set explicitly, so a dependency default cannot widen what a
+/// pattern matches: matching is case-sensitive; `*`, `?` and `[...]` never match
+/// `/`, so only `**` crosses directories (a leading `**/` also matches zero
+/// directories); `\` escapes the next character on every platform; `{a,}` is not
+/// an empty alternative; and an unclosed `[` is an error, not a literal.
+fn compile_exclude(pattern: &str) -> Result<globset::Glob, &'static str> {
+    globset::GlobBuilder::new(pattern)
+        .case_insensitive(false)
+        .literal_separator(true)
+        .backslash_escape(true)
+        .empty_alternates(false)
+        .allow_unclosed_class(false)
+        .build()
+        .map_err(|err| exclude_error_reason(err.kind()))
+}
+
+/// A fixed reason for a glob compile error. globset's own text can quote the pattern
+/// (the error's Display, the range kind and the regex kind all do), and a configured
+/// value is never printed (D-20).
+fn exclude_error_reason(kind: &globset::ErrorKind) -> &'static str {
+    use globset::ErrorKind;
+    match kind {
+        ErrorKind::UnclosedClass => "unclosed character class",
+        ErrorKind::InvalidRange(..) => "invalid character range",
+        ErrorKind::UnopenedAlternates => "unopened alternate group",
+        ErrorKind::UnclosedAlternates => "unclosed alternate group",
+        ErrorKind::TooManyNestedAlternates => "alternate groups nested too deeply",
+        ErrorKind::DanglingEscape => "dangling escape",
+        _ => "the pattern does not compile",
     }
 }
 
@@ -166,7 +215,9 @@ impl UdeManifest {
 /// managers commonly link the global config; a dangling symlink is an error, so a
 /// broken link never silently becomes the built-in defaults (D-20). Any other read
 /// error, malformed TOML, a wrong-typed value or an unknown key is an error of the form
-/// `<path>:<line>: <message>` that never echoes the offending source line.
+/// `<path>:<line>: <message>` that never echoes the offending source line. A
+/// `sync.exclude` pattern that does not compile is
+/// `<path>: sync.exclude[<index>]: invalid glob pattern (<reason>)`, without the pattern.
 pub fn load_layer(path: &Path) -> Result<Option<toml::Table>, String> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
@@ -178,7 +229,13 @@ pub fn load_layer(path: &Path) -> Result<Option<toml::Table>, String> {
         }
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
-    UdeManifest::parse_str(&text).map_err(|e| describe_toml_error(path, &text, &e))?;
+    let manifest =
+        UdeManifest::parse_str(&text).map_err(|e| describe_toml_error(path, &text, &e))?;
+    // Each layer's exclude patterns compile on their own, so the error names this file.
+    manifest
+        .sync
+        .exclude_patterns()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     let table = text
         .parse::<toml::Table>()
         .map_err(|e| describe_toml_error(path, &text, &e))?;

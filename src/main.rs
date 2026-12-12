@@ -767,7 +767,6 @@ fn main() {
             }
         }
         cli::Commands::Sync(sync_args) => {
-            let engine = sync::SyncEngine::new();
             let base_dirs = directories::BaseDirs::new();
             let user_home = base_dirs
                 .as_ref()
@@ -790,6 +789,15 @@ fn main() {
                         std::process::exit(EXIT_HARD_FAILURE);
                     }
                 };
+            // sync.exclude filters every scan: status, pull and push (D-21).
+            let exclude = match cfg.sync.exclude_patterns() {
+                Ok(exclude) => exclude,
+                Err(e) => {
+                    eprintln!("  {} Invalid configuration: {e}", "✗".red());
+                    std::process::exit(EXIT_HARD_FAILURE);
+                }
+            };
+            let engine = sync::SyncEngine::new().with_exclude(exclude);
 
             // CLI flags are the top layer (D-17).
             let remote_url = sync_args.remote.or_else(|| cfg.sync.central_repo.clone());
@@ -1495,6 +1503,10 @@ fn typesafe_push_approval(
         sync::AgentRules::Withheld
     };
     let rel = Path::new(TYPESAFE_AGENTS);
+    // An excluded agent-rule file is never scanned or published, so nothing is sent.
+    if engine.excludes(rel) {
+        return fallback;
+    }
     let candidate_rules = local_project.join(rel);
     let Some(upstream_rules) = sync::map_to_upstream(root_template_dir, rel) else {
         return fallback;

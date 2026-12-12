@@ -368,6 +368,45 @@ fn main() {
                 std::process::exit(EXIT_HARD_FAILURE);
             }
 
+            // D-08: a managed file with no record, not committed and not the kept
+            // .gitignore, whose bytes differ from what init writes, is copied to a
+            // timestamped backup before init replaces it. One stamp per run.
+            let backup_stamp = init::utc_backup_stamp(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |elapsed| elapsed.as_secs()),
+            );
+            for rel in &managed_rels {
+                let rel_str = rel.to_string_lossy();
+                if tracked(&rel_str) || keep(&rel_str) || rel.as_path() == Path::new(".gitignore") {
+                    continue;
+                }
+                let Ok(existing) = fs::read(project_path.join(rel)) else {
+                    continue;
+                };
+                match kept_ancestor(&renderer, root_template_dir.as_deref(), rel, &ctx) {
+                    Ok(Some(bytes)) if bytes != existing => {
+                        match init::create_backup(&project_path, rel, &existing, &backup_stamp) {
+                            Ok(backup) => println!(
+                                "  {} Backed up {} to {}",
+                                "✓".green(),
+                                rel.display(),
+                                backup.display()
+                            ),
+                            Err(e) => {
+                                eprintln!("  {} Initialization failed: {e}", "✗".red());
+                                std::process::exit(EXIT_HARD_FAILURE);
+                            }
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        eprintln!("  {} Initialization failed: {e}", "✗".red());
+                        std::process::exit(EXIT_HARD_FAILURE);
+                    }
+                }
+            }
+
             // 1. Create target project folders
             let hooks_dir = project_path.join("scripts/hooks");
             let scratch_dir = project_path.join("scratch");

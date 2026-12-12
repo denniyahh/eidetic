@@ -19,51 +19,44 @@ pub struct UdeManifest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, default)]
 pub struct EnvironmentConfig {
     pub version: String,
     pub profile: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, default)]
 pub struct MatrixConfig {
     pub universal: UniversalConfig,
     pub project: ProjectConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, default)]
 pub struct UniversalConfig {
     pub generic: bool,
-    #[serde(default)]
     pub agents: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, default)]
 pub struct ProjectConfig {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub project_type: Option<ProjectKind>,
-    #[serde(default)]
     pub features: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, default)]
 pub struct SyncConfig {
-    #[serde(default)]
     pub strategy: SyncStrategy,
-    #[serde(default = "default_true")]
+    /// Reserved: parsed and type-checked, but no behaviour reads it yet (D-22).
     pub allow_overrides: bool,
-    #[serde(default)]
     pub central_repo: Option<String>,
-    #[serde(default = "default_branch")]
     pub branch: String,
-    #[serde(default)]
     pub auto_pr: bool,
-    #[serde(default)]
     pub exclude: Vec<String>,
-}
-
-fn default_branch() -> String {
-    "main".to_string()
 }
 
 impl Default for SyncConfig {
@@ -72,7 +65,7 @@ impl Default for SyncConfig {
             strategy: SyncStrategy::default(),
             allow_overrides: true,
             central_repo: None,
-            branch: default_branch(),
+            branch: "main".to_string(),
             auto_pr: false,
             exclude: vec![
                 "*.local.*".to_string(),
@@ -112,10 +105,6 @@ impl ProjectKind {
             Self::Generic => "generic",
         }
     }
-}
-
-fn default_true() -> bool {
-    true
 }
 
 impl Default for EnvironmentConfig {
@@ -195,8 +184,45 @@ pub fn global_config_path(config_dir: &Path) -> PathBuf {
 }
 
 /// A toml error message with every user value cut out.
+///
+/// The schema tail after the last `, expected ` is kept: serde builds it from type,
+/// field and variant names, never from input. A head naming an unknown or missing
+/// field is kept, because the diagnostic must name the key (D-20). Any other head is
+/// cut at its first double quote or backtick and reduced to its first line, so
+/// `invalid type: string "yes"` becomes `invalid type: string`. A message shape this
+/// does not know loses detail but never prints a value. The split is at the last
+/// occurrence because a quoted value can itself hold `, expected `.
 fn redact_toml_message(message: &str) -> String {
-    message.to_string()
+    const TAIL: &str = ", expected ";
+    let (head, tail) = match message.rfind(TAIL) {
+        Some(at) => message.split_at(at),
+        None => (message, ""),
+    };
+    let head = if head.starts_with("unknown field ") || head.starts_with("missing field ") {
+        head
+    } else {
+        let cut = head.find(['"', '`']).map_or(head, |at| &head[..at]);
+        cut.lines().next().unwrap_or("").trim()
+    };
+    format!("{head}{tail}").trim_end().to_string()
+}
+
+/// Overlays `over` on `base`: two tables merge key by key, recursively; any other
+/// value, arrays included, replaces the base value wholesale (D-17).
+fn merge_tables(base: &mut toml::Table, over: toml::Table) {
+    for (key, value) in over {
+        match value {
+            toml::Value::Table(over_table) => match base.get_mut(&key) {
+                Some(toml::Value::Table(base_table)) => merge_tables(base_table, over_table),
+                _ => {
+                    base.insert(key, toml::Value::Table(over_table));
+                }
+            },
+            value => {
+                base.insert(key, value);
+            }
+        }
+    }
 }
 
 /// `<path>:<line>: <message>` for a toml error in `text`, read from `path`.
@@ -215,21 +241,31 @@ fn describe_toml_error(path: &Path, text: &str, err: &toml::de::Error) -> String
     }
 }
 
-/// Loads the effective configuration for `project_dir`: the built-in defaults
-/// overlaid with `<project_dir>/.ude.toml`. An invalid layer is an error naming the
-/// file and line; it never falls back to the defaults (D-20).
+/// Loads the effective configuration for `project_dir`.
+///
+/// Layers, lowest first: the built-in defaults, the global
+/// `<global_config_dir>/ude/config.toml` (when a directory is given), then
+/// `<project_dir>/.ude.toml` (no upward search, D-18). Each file is validated alone, so
+/// an error names the file at fault; tables merge key by key and every other value
+/// replaces the lower layer's (D-17). CLI flags, the top layer, are applied by the
+/// caller. A missing file is skipped; an invalid one is an error, never a fallback to
+/// the defaults (D-20).
 pub fn load_effective_config(
     project_dir: &Path,
     global_config_dir: Option<&Path>,
 ) -> Result<UdeManifest, String> {
-    let _ = global_config_dir;
-    let path = project_dir.join(".ude.toml");
-    match load_layer(&path)? {
-        Some(table) => toml::Value::Table(table)
-            .try_into::<UdeManifest>()
-            .map_err(|_| format!("{}: invalid configuration", path.display())),
-        None => Ok(UdeManifest::default()),
+    let mut merged = toml::Table::try_from(UdeManifest::default())
+        .map_err(|_| "the built-in default configuration could not be built".to_string())?;
+    let global = global_config_dir.map(global_config_path);
+    let project = project_dir.join(".ude.toml");
+    for path in global.iter().chain(std::iter::once(&project)) {
+        if let Some(layer) = load_layer(path)? {
+            merge_tables(&mut merged, layer);
+        }
     }
+    toml::Value::Table(merged)
+        .try_into::<UdeManifest>()
+        .map_err(|_| "the merged configuration layers are invalid".to_string())
 }
 
 #[cfg(test)]

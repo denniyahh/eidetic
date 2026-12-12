@@ -5894,6 +5894,135 @@ mod tests {
         fs::write(path, content).unwrap();
     }
 
+    /// A project whose `.gitconfig` is recorded at `base` (with content) and is
+    /// optionally marked as a project-only override, with local copy `local` and an
+    /// upstream `gitconfig.repo` of `upstream` (`None`: no template).
+    fn override_fixture(
+        base: &str,
+        local: &str,
+        upstream: Option<&str>,
+        marked: bool,
+    ) -> (tempfile::TempDir, tempfile::TempDir) {
+        let local_dir = tempdir().unwrap();
+        let upstream_dir = tempdir().unwrap();
+        let mut state = ProjectState::default();
+        state.record_file(
+            Path::new(".gitconfig"),
+            SyncEngine::fingerprint(base.as_bytes()),
+            Some(base.to_string()),
+        );
+        if marked {
+            state.mark_project_override(Path::new(".gitconfig"));
+        }
+        state.save_to_dir(local_dir.path()).unwrap();
+        fs::write(local_dir.path().join(".gitconfig"), local).unwrap();
+        if let Some(upstream) = upstream {
+            write_upstream_gitconfig(upstream_dir.path(), upstream.as_bytes());
+        }
+        (local_dir, upstream_dir)
+    }
+
+    /// D-26: pull clears a mark exactly when it leaves the file equal to the shared
+    /// render (In Sync, Upstream Modified); every other status keeps it, and ending
+    /// tracking (Upstream Deleted) drops it with the record.
+    #[test]
+    fn test_pull_clears_override_rows() {
+        let engine = SyncEngine::new();
+        let rel = Path::new(".gitconfig");
+        let gitconfig = vec![PathBuf::from(".gitconfig")];
+        let base = "[a]\n\tone = 1\n[b]\n\ttwo = 2\n[c]\n\tthree = 3\n[d]\n\tfour = 4\n";
+        let local_edit = base.replace("one = 1", "one = local");
+        let upstream_edit = base.replace("four = 4", "four = upstream");
+        let upstream_same_line = base.replace("one = 1", "one = upstream");
+        let pull = |local: &tempfile::TempDir, upstream: &tempfile::TempDir| {
+            let ctx =
+                crate::template::TemplateContext::detect_for_project(local.path(), "p", "rust");
+            match engine.pull_updates(local.path(), upstream.path(), &ctx) {
+                PullResult::Success(report) => report,
+                other => panic!("pull failed: {other:?}"),
+            }
+        };
+        let marked = |local: &tempfile::TempDir| {
+            ProjectState::load_from_dir(local.path())
+                .unwrap()
+                .is_project_override(rel)
+        };
+
+        // (a) In Sync: the only change is the clear, and it is still written.
+        let (local, upstream) = override_fixture(base, base, Some(base), true);
+        let report = pull(&local, &upstream);
+        assert_eq!(report.cleared_overrides, gitconfig, "(a) {report:?}");
+        assert!(!marked(&local), "(a) In Sync file kept its mark");
+        assert_eq!(
+            ProjectState::load_from_dir(local.path()).unwrap().version,
+            3,
+            "(a) the state version must stay 3"
+        );
+
+        // (b) Upstream Modified: pull writes the render, so the mark goes.
+        let (local, upstream) = override_fixture(base, base, Some(&upstream_edit), true);
+        let report = pull(&local, &upstream);
+        assert_eq!(
+            fs::read_to_string(local.path().join(".gitconfig")).unwrap(),
+            upstream_edit,
+            "(b)"
+        );
+        assert_eq!(report.cleared_overrides, gitconfig, "(b) {report:?}");
+        assert!(!marked(&local), "(b) overwritten file kept its mark");
+
+        // (c) Locally Modified: the file still differs, so the mark stays.
+        let (local, upstream) = override_fixture(base, &local_edit, Some(base), true);
+        let report = pull(&local, &upstream);
+        assert!(report.cleared_overrides.is_empty(), "(c) {report:?}");
+        assert!(marked(&local), "(c) Locally Modified file lost its mark");
+
+        // (d) Merged: the file holds both changes and still differs from the render.
+        let (local, upstream) = override_fixture(base, &local_edit, Some(&upstream_edit), true);
+        let report = pull(&local, &upstream);
+        let merged = fs::read_to_string(local.path().join(".gitconfig")).unwrap();
+        assert!(
+            merged.contains("one = local") && merged.contains("four = upstream"),
+            "(d) not merged: {report:?}\n{merged}"
+        );
+        assert!(report.cleared_overrides.is_empty(), "(d) {report:?}");
+        assert!(marked(&local), "(d) merged file lost its mark");
+
+        // (e) Conflicted: left untouched, mark kept.
+        let (local, upstream) =
+            override_fixture(base, &local_edit, Some(&upstream_same_line), true);
+        let report = pull(&local, &upstream);
+        assert_eq!(report.conflicts, gitconfig, "(e) {report:?}");
+        assert!(report.cleared_overrides.is_empty(), "(e) {report:?}");
+        assert!(marked(&local), "(e) conflicted file lost its mark");
+
+        // (f) Negative control: an unmarked In Sync file clears nothing, and the early
+        // return leaves state.json byte for byte.
+        let (local, upstream) = override_fixture(base, base, Some(base), false);
+        let state_path = local.path().join(STATE_FILE_REL);
+        let before = fs::read(&state_path).unwrap();
+        let report = pull(&local, &upstream);
+        assert_eq!(report, PullReport::default(), "(f)");
+        assert_eq!(
+            fs::read(&state_path).unwrap(),
+            before,
+            "(f) state rewritten"
+        );
+
+        // (g) Upstream Deleted: the unchanged file is deleted, tracking ends with a
+        // tombstone, and the mark ends with it.
+        let (local, upstream) = override_fixture(base, base, None, true);
+        let report = pull(&local, &upstream);
+        assert_eq!(report.deleted, gitconfig, "(g) {report:?}");
+        assert!(report.cleared_overrides.is_empty(), "(g) {report:?}");
+        assert!(!local.path().join(".gitconfig").exists(), "(g)");
+        let state = ProjectState::load_from_dir(local.path()).unwrap();
+        assert!(state.tombstone(rel).is_some(), "(g) no tombstone");
+        assert!(
+            !state.is_project_override(rel),
+            "(g) mark outlived tracking"
+        );
+    }
+
     #[test]
     fn test_scan_crlf_only_difference_in_sync() {
         let engine = SyncEngine::new();

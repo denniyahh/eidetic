@@ -436,6 +436,23 @@ mod tests {
         assert_eq!(loaded, state);
     }
 
+    /// D-26, WR-01: ending tracking of a file ends its project-only mark.
+    #[test]
+    fn test_remove_file_drops_override() {
+        let rel = Path::new(".gitconfig");
+        let mut state = ProjectState::default();
+        state.record_file(rel, "abc123hash".to_string(), None);
+        state.mark_project_override(rel);
+        state.remove_file(rel);
+        assert!(!state.is_project_override(rel), "remove_file kept the mark");
+
+        // Control: removing a different path leaves an unrelated mark in place.
+        let mut state = ProjectState::default();
+        state.mark_project_override(Path::new(".gitignore"));
+        state.remove_file(rel);
+        assert!(state.is_project_override(Path::new(".gitignore")));
+    }
+
     #[test]
     fn test_project_state_load_nonexistent_returns_default() {
         let dir = tempdir().unwrap();

@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 04
 current_phase_name: Templates, Archetypes & Manifest Decoupling
 status: executing
-stopped_at: Completed 04-06-PLAN.md
-last_updated: "2026-12-12T03:57:23.683Z"
+stopped_at: Completed 04-04-PLAN.md
+last_updated: "2026-12-12T11:49:14.383Z"
 last_activity: 2026-12-11
 last_activity_desc: Phase 04 execution started
-state_head: 142bedae4b2bf644355e453cab61b3495baf6bf9
+state_head: b809fa9797b1c860eeffc6b84bdf57ec7c30eb2c
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 64
-  completed_plans: 59
+  completed_plans: 60
   percent: 75
 milestone: null
 ---
@@ -29,7 +29,7 @@ See: `.planning/PROJECT.md` (updated 2026-12-11)
 ## Current Position
 
 Phase: 04 (Templates, Archetypes & Manifest Decoupling) — EXECUTING
-Plan: 6 of 10
+Plan: 7 of 10
 Status: Ready to execute
 Last activity: 2026-12-11 — Phase 04 execution started
 
@@ -116,6 +116,7 @@ Progress: [████████░░] 75%
 | Phase 04 P03 | 19 min | 3 tasks | 4 files |
 | Phase 04 P05 | 13 min | 3 tasks | 7 files |
 | Phase 04 P06 | 7min | 2 tasks | 8 files |
+| Phase 04 P04 | 22min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -257,6 +258,8 @@ Recent decisions affecting current work:
 - [Phase 04]: 04-06: the legacy template/ tree mirrors templates/ (LEGACY_MIRROR byte identity; AGENTS.md = empty-vars render), guarded by test_legacy_template_mirror_matches_shipped; retiring template/ deletes that one test
 - [Phase 04]: 04-06: test_no_personal_references_in_template_corpus scans templates/ and template/ for the nine D-02 needles; a needle's negative control checks membership because /var/home/ also holds /home/
 - [Phase 04]: 04-06: legacy template/scratch/ci-mac.sh takes its base ref from GSD_PUBLISH_BASE_REF (default origin/main), carried into the remote run script by the PREAMBLE heredoc
+- [Phase 04]: Task 2 resolved by operator (Dennis Kim): use globset instead of glob, reason: UDE must scale to very large, complex systems (GlobSet matches many patterns in one pass).
+- [Phase 04]: sync.exclude glob errors map globset ErrorKind to fixed reasons; ErrorKind Display quotes pattern characters (InvalidRange, Regex), so it is never printed.
 
 ### Pending Todos
 
@@ -301,6 +304,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-12T03:57:22.794Z
-Stopped at: Completed 04-06-PLAN.md
+Last session: 2026-12-12T11:49:13.625Z
+Stopped at: Completed 04-04-PLAN.md
 Resume file: None

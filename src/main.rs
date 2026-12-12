@@ -207,9 +207,9 @@ fn main() {
                 std::process::exit(EXIT_HARD_FAILURE);
             }
 
-            // An invalid config stops init before its first write (D-20). Plans 04-02
-            // and 04-10 consume the result.
-            let _effective_config =
+            // An invalid config stops init before its first write (D-20). Its vars
+            // reach the render context below; plan 04-10 consumes central_repo.
+            let effective_config =
                 match manifest::load_effective_config(&project_path, Some(&user_config_dir())) {
                     Ok(config) => config,
                     Err(e) => {
@@ -329,10 +329,12 @@ fn main() {
                 .bold()
             );
 
-            let ctx = template::TemplateContext::detect_for_project(
+            let ctx = template::TemplateContext::build(
                 &project_path,
+                &template::ContextRoots::from_host(),
                 &project_name,
                 &project_type,
+                effective_config.vars.clone(),
             );
             let renderer = template::TemplateRenderer::new();
 
@@ -811,10 +813,17 @@ fn main() {
                             branch
                         );
                     }
-                    let sync_ctx = template::TemplateContext::detect_for_project(
+                    let sync_ctx = template::TemplateContext::build(
                         &local_project,
+                        &template::ContextRoots::from_host(),
                         "project",
-                        "generic",
+                        &template::TemplateContext::detect_for_project(
+                            &local_project,
+                            "project",
+                            "generic",
+                        )
+                        .project_type,
+                        config.vars.clone(),
                     );
                     let states = match engine.scan_project(
                         &local_project,

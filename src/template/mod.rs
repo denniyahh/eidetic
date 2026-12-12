@@ -1,7 +1,8 @@
 use directories::BaseDirs;
 use minijinja::Environment;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
+use std::path::Path;
 
 /// Nested user path variables for structured template access (e.g. {{ user.home }})
 #[derive(Debug, Clone, Serialize)]
@@ -26,23 +27,27 @@ pub struct TemplateContext {
     pub maintainer_ssh_pubkey: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_ssh_pubkey: Option<String>,
-    #[serde(flatten)]
-    pub extra: HashMap<String, String>,
+    /// The effective config's `[vars]` table, reachable in templates only as
+    /// `vars.<name>` (D-03), so a user key can never shadow a built-in. It always
+    /// serializes, even empty, so `vars.x is defined` guards evaluate (RESEARCH F2).
+    pub vars: BTreeMap<String, String>,
 }
 
-impl TemplateContext {
-    /// Detects host defaults from system environment and git config for a specific project directory
-    ///
-    /// The home and XDG config roots are normalized with `sanitizer::normalize_root`
-    /// like `push_updates` normalizes them, so init, status and pull render the
-    /// placeholders push writes with the same spelling (CR-01).
-    pub fn detect_for_project(
-        project_dir: &std::path::Path,
-        project_name: &str,
-        default_project_type: &str,
-    ) -> Self {
+/// The home and XDG roots a context is built from. Commands take them from the host
+/// with [`ContextRoots::from_host`]; tests pass their own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextRoots {
+    pub home: String,
+    pub xdg_config: String,
+    pub xdg_data: String,
+}
+
+impl ContextRoots {
+    /// The host's home, XDG config and XDG data directories (`BaseDirs`), with a
+    /// `HOME` / `USERPROFILE` / `.` fallback for the home when none is found.
+    pub fn from_host() -> Self {
         let base_dirs = BaseDirs::new();
-        let user_home = base_dirs
+        let home = base_dirs
             .as_ref()
             .map(|b| b.home_dir().to_string_lossy().to_string())
             .unwrap_or_else(|| {
@@ -50,63 +55,88 @@ impl TemplateContext {
                     .or_else(|_| std::env::var("USERPROFILE"))
                     .unwrap_or_else(|_| ".".to_string())
             });
-        let user_home = crate::sanitizer::normalize_root(&user_home).to_string();
-
         let xdg_config = base_dirs
             .as_ref()
             .map(|b| b.config_dir().to_string_lossy().to_string())
-            .unwrap_or_else(|| format!("{}/.config", user_home));
-        let xdg_config = crate::sanitizer::normalize_root(&xdg_config).to_string();
-
+            .unwrap_or_else(|| format!("{home}/.config"));
         let xdg_data = base_dirs
             .as_ref()
             .map(|b| b.data_dir().to_string_lossy().to_string())
-            .unwrap_or_else(|| format!("{}/.local/share", user_home));
+            .unwrap_or_else(|| format!("{home}/.local/share"));
+        Self {
+            home,
+            xdg_config,
+            xdg_data,
+        }
+    }
+}
 
-        let mut name_cmd = std::process::Command::new("git");
-        name_cmd
-            .current_dir(project_dir)
-            .args(["config", "--get", "user.name"]);
-        let git_user_name = crate::process::run_bounded(
-            name_cmd,
-            "git config user.name",
-            crate::process::LOCAL_TIMEOUT,
-        )
-        .ok()
-        .and_then(|out| {
-            if out.status.success() {
-                Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
-            } else {
-                None
-            }
-        })
-        .unwrap_or_else(|| "Developer".to_string());
+/// `git config --get <key>` run in `project_dir`, bounded; `fallback` when git fails.
+fn git_config_value(project_dir: &Path, key: &str, fallback: &str) -> String {
+    let mut cmd = std::process::Command::new("git");
+    cmd.current_dir(project_dir).args(["config", "--get", key]);
+    crate::process::run_bounded(
+        cmd,
+        &format!("git config {key}"),
+        crate::process::LOCAL_TIMEOUT,
+    )
+    .ok()
+    .and_then(|out| {
+        if out.status.success() {
+            Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        } else {
+            None
+        }
+    })
+    .unwrap_or_else(|| fallback.to_string())
+}
 
-        let mut email_cmd = std::process::Command::new("git");
-        email_cmd
-            .current_dir(project_dir)
-            .args(["config", "--get", "user.email"]);
-        let git_email = crate::process::run_bounded(
-            email_cmd,
-            "git config user.email",
-            crate::process::LOCAL_TIMEOUT,
-        )
-        .ok()
-        .and_then(|out| {
-            if out.status.success() {
-                Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
-            } else {
-                None
-            }
-        })
-        .unwrap_or_else(|| "developer@example.com".to_string());
+impl TemplateContext {
+    /// The one context builder for init, status, pull and push (D-06).
+    ///
+    /// The home and XDG config roots are normalized with `sanitizer::normalize_root`
+    /// like push's gate 3 expects, so every command renders the placeholders push
+    /// writes with the same spelling (CR-01). `project_type` is used as given: the
+    /// type chain is [`resolve_project_type`].
+    pub fn build(
+        project_dir: &Path,
+        roots: &ContextRoots,
+        project_name: &str,
+        project_type: &str,
+        vars: BTreeMap<String, String>,
+    ) -> Self {
+        let user_home = crate::sanitizer::normalize_root(&roots.home).to_string();
+        let xdg_config = crate::sanitizer::normalize_root(&roots.xdg_config).to_string();
+        let xdg_data = roots.xdg_data.clone();
+        let git_user_name = git_config_value(project_dir, "user.name", "Developer");
+        let git_email = git_config_value(project_dir, "user.email", "developer@example.com");
+        Self {
+            user: UserContext {
+                home: user_home.clone(),
+                xdg_config: xdg_config.clone(),
+                xdg_data: xdg_data.clone(),
+            },
+            user_home,
+            xdg_config,
+            xdg_data,
+            git_user_name,
+            git_email,
+            project_name: project_name.to_string(),
+            project_type: project_type.to_string(),
+            maintainer_ssh_pubkey: None,
+            agent_ssh_pubkey: None,
+            vars,
+        }
+    }
 
-        let user = UserContext {
-            home: user_home.clone(),
-            xdg_config: xdg_config.clone(),
-            xdg_data: xdg_data.clone(),
-        };
-
+    /// Detects host defaults for a specific project directory: [`Self::build`] with
+    /// the host roots, empty vars and the legacy type fallback (a "generic" or empty
+    /// type falls back to the recorded type, then Cargo.toml, then package.json).
+    pub fn detect_for_project(
+        project_dir: &Path,
+        project_name: &str,
+        default_project_type: &str,
+    ) -> Self {
         let effective_project_type = if default_project_type != "generic"
             && !default_project_type.is_empty()
         {
@@ -123,25 +153,18 @@ impl TemplateContext {
         } else {
             default_project_type.to_string()
         };
-
-        Self {
-            user,
-            user_home,
-            xdg_config,
-            xdg_data,
-            git_user_name,
-            git_email,
-            project_name: project_name.to_string(),
-            project_type: effective_project_type,
-            maintainer_ssh_pubkey: None,
-            agent_ssh_pubkey: None,
-            extra: HashMap::new(),
-        }
+        Self::build(
+            project_dir,
+            &ContextRoots::from_host(),
+            project_name,
+            &effective_project_type,
+            BTreeMap::new(),
+        )
     }
 
     /// Detects host defaults from system environment and git config in the current working directory
     pub fn detect(project_name: &str, project_type: &str) -> Self {
-        Self::detect_for_project(std::path::Path::new("."), project_name, project_type)
+        Self::detect_for_project(Path::new("."), project_name, project_type)
     }
 }
 
@@ -265,7 +288,7 @@ mod tests {
             project_type: "rust".to_string(),
             maintainer_ssh_pubkey: Some("AAAAC3NzaC1lZDI1NTE5AAAA...".to_string()),
             agent_ssh_pubkey: Some("AAAAC3NzaC1lZDI1NTE5AAAA_AGENT...".to_string()),
-            extra: HashMap::new(),
+            vars: BTreeMap::new(),
         };
 
         let tmpl = "{{ git_email }} ssh-ed25519 {{ maintainer_ssh_pubkey }} maintainer\n{{ user.home }}/.config/git/allowed_signers\n{{ user.xdg_config }}";
@@ -291,7 +314,7 @@ mod tests {
             project_type: "generic".to_string(),
             maintainer_ssh_pubkey: None,
             agent_ssh_pubkey: None,
-            extra: HashMap::new(),
+            vars: BTreeMap::new(),
         }
     }
 

@@ -750,7 +750,7 @@ mod tests {
             project_type: "generic".to_string(),
             maintainer_ssh_pubkey: None,
             agent_ssh_pubkey: None,
-            extra: std::collections::HashMap::new(),
+            vars: std::collections::BTreeMap::new(),
         }
     }
 

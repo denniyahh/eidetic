@@ -8859,7 +8859,7 @@ mod tests {
             project_type: "generic".to_string(),
             maintainer_ssh_pubkey: None,
             agent_ssh_pubkey: None,
-            extra: std::collections::HashMap::new(),
+            vars: std::collections::BTreeMap::new(),
         };
         let states = engine
             .scan_project(local_dir.path(), upstream_dir.path(), Some(&ctx))
@@ -9027,7 +9027,7 @@ mod tests {
             project_type: "generic".to_string(),
             maintainer_ssh_pubkey: None,
             agent_ssh_pubkey: None,
-            extra: std::collections::HashMap::new(),
+            vars: std::collections::BTreeMap::new(),
         }
     }
 

@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 04
 current_phase_name: Templates, Archetypes & Manifest Decoupling
 status: executing
-stopped_at: Completed 04-07-PLAN.md
-last_updated: "2026-12-12T12:17:02.493Z"
+stopped_at: Completed 04-08-PLAN.md
+last_updated: "2026-12-12T12:38:53.174Z"
 last_activity: 2026-12-11
 last_activity_desc: Phase 04 execution started
-state_head: f1541dea4b299ade00fb5a44e512802f28ff3f52
+state_head: 25282ea383e6bf212b7ebd8541e4d6e482155d65
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 64
-  completed_plans: 61
+  completed_plans: 62
   percent: 75
 milestone: null
 ---
@@ -29,7 +29,7 @@ See: `.planning/PROJECT.md` (updated 2026-12-11)
 ## Current Position
 
 Phase: 04 (Templates, Archetypes & Manifest Decoupling) — EXECUTING
-Plan: 8 of 10
+Plan: 9 of 10
 Status: Ready to execute
 Last activity: 2026-12-11 — Phase 04 execution started
 
@@ -118,6 +118,7 @@ Progress: [████████░░] 75%
 | Phase 04 P06 | 7min | 2 tasks | 8 files |
 | Phase 04 P04 | 22min | 3 tasks | 7 files |
 | Phase 04 P07 | 22 min | 3 tasks | 4 files |
+| Phase 04 P08 | 17 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -263,6 +264,9 @@ Recent decisions affecting current work:
 - [Phase 04]: sync.exclude glob errors map globset ErrorKind to fixed reasons; ErrorKind Display quotes pattern characters (InvalidRange, Regex), so it is never printed.
 - [Phase 04]: 04-07: init plans every read, render and refusal before its first write; a missing template for a file init writes exits 2 (D-10)
 - [Phase 04]: 04-07: init backs up a differing unrecorded uncommitted managed file to <file>.ude-<UTC stamp>.bak with create_new before replacing it (D-08)
+- [Phase 04]: Re-init registers in the git index only the hooks it wrote in this run (WR-03); recorded, kept or skipped hooks are never passed to update-index.
+- [Phase 04]: An explicit --type change exits 1 only when a recorded file renders differently, with the hint "run `ude sync pull` to apply" (WR-02).
+- [Phase 04]: Re-init restores the exec bit (mode only, via file_mode_for) of every managed hook it does not write that lacks the owner execute bit (IN-01).
 
 ### Pending Todos
 
@@ -307,6 +311,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-12T12:17:01.788Z
-Stopped at: Completed 04-07-PLAN.md
+Last session: 2026-12-12T12:38:52.262Z
+Stopped at: Completed 04-08-PLAN.md
 Resume file: None

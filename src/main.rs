@@ -589,13 +589,21 @@ fn main() {
                                 );
                             }
                             sync::SyncStatus::LocallyModified => {
-                                let hint =
-                                    locally_modified_hint(&root_template_dir, &s.relative_path);
+                                let hint = locally_modified_hint(
+                                    &root_template_dir,
+                                    &s.relative_path,
+                                    s.project_override,
+                                );
                                 println!(
                                     "  {} {}: Locally Modified ({hint})",
                                     "!".yellow(),
                                     s.relative_path.display()
                                 );
+                                if s.project_override {
+                                    for route in override_route_lines(&s.relative_path, false) {
+                                        println!("      {route}");
+                                    }
+                                }
                             }
                             sync::SyncStatus::UpstreamModified => {
                                 println!(
@@ -629,6 +637,10 @@ fn main() {
                                 let logic_template =
                                     logic_template(&root_template_dir, &s.relative_path);
                                 let hint = match (push_boundary(&s.relative_path), logic_template) {
+                                    // Push checks the mark before the boundary and logic gates.
+                                    _ if s.project_override => {
+                                        "project-only override, deletion not published".to_string()
+                                    }
                                     (PushBoundary::Never, _) => {
                                         "local-only path, push never publishes it; restore it to clear".to_string()
                                     }
@@ -648,6 +660,11 @@ fn main() {
                                     "!".yellow(),
                                     s.relative_path.display()
                                 );
+                                if s.project_override {
+                                    for route in override_route_lines(&s.relative_path, true) {
+                                        println!("      {route}");
+                                    }
+                                }
                             }
                             sync::SyncStatus::UpstreamDeleted => {
                                 println!(
@@ -762,7 +779,27 @@ fn main() {
                                     file.display()
                                 );
                             }
+                            // A state that cannot be read leaves the advice as it was.
+                            let pull_state = if report.locally_deleted_pending.is_empty() {
+                                None
+                            } else {
+                                sync::ProjectState::load_from_dir(&local_project).ok()
+                            };
                             for file in &report.locally_deleted_pending {
+                                if pull_state
+                                    .as_ref()
+                                    .is_some_and(|state| state.is_project_override(file))
+                                {
+                                    println!(
+                                        "  {} {}: deleted locally — a project-only override, deletion not published",
+                                        "!".yellow(),
+                                        file.display()
+                                    );
+                                    for route in override_route_lines(file, true) {
+                                        println!("      {route}");
+                                    }
+                                    continue;
+                                }
                                 let logic = logic_template(&root_template_dir, file);
                                 let advice = match push_boundary(file) {
                                     PushBoundary::Publishable | PushBoundary::ForceOnly
@@ -1534,9 +1571,13 @@ fn push_boundary(path: &Path) -> PushBoundary {
 }
 
 /// Status hint for a locally modified `file`, in the order `ude sync push` checks it:
-/// a local-only path first, then the template-logic gate (CR-02), which `--force`
-/// cannot clear, then the `--force` requirement for agent rules.
-fn locally_modified_hint(template_root: &Path, file: &Path) -> String {
+/// a project-only override first (D-13, D-28), then a local-only path, then the
+/// template-logic gate (CR-02), which `--force` cannot clear, then the `--force`
+/// requirement for agent rules.
+fn locally_modified_hint(template_root: &Path, file: &Path, project_override: bool) -> String {
+    if project_override {
+        return "project-only override, not published".to_string();
+    }
     let boundary = push_boundary(file);
     if matches!(boundary, PushBoundary::Never) {
         return "local-only path, never pushed".to_string();

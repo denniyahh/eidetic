@@ -8832,6 +8832,54 @@ fn test_init_keeps_uncommitted_gitignore_when_template_is_absent() {
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     let kept = fs::read_to_string(project.join(".gitignore")).unwrap();
     assert!(kept.starts_with("secrets/\n"), "{kept}");
+    // Push must not create the shared template from the kept file (D-13).
+    let push = ude(&project, &["sync", "push"]);
+    assert!(
+        !project.join(GITIGNORE_TEMPLATE).exists(),
+        "push created the shared template from a kept .gitignore: {}",
+        outputs(&push)
+    );
+    assert_eq!(push.status.code(), Some(1), "{}", outputs(&push));
+    assert!(
+        outputs(&push).contains(KEPT_OVERRIDE_LINE),
+        "{}",
+        outputs(&push)
+    );
+}
+
+/// What push prints for the kept `.gitignore` it never publishes (D-13).
+const KEPT_OVERRIDE_LINE: &str =
+    ".gitignore: kept by init as a project-only override, never published";
+
+#[test]
+fn test_push_skips_init_kept_override() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    fs::write(project.join(".gitignore"), "custom_rule_one/\n").unwrap();
+    reinit_rust(&ude, &project);
+    let template = project.join(GITIGNORE_TEMPLATE);
+    let before = fs::read(&template).unwrap();
+    append_to(
+        &project.join("scripts/check-in-container.sh"),
+        "# ordinary edit\n",
+    );
+
+    let push = ude(&project, &["sync", "push"]);
+    let out = outputs(&push);
+    // Negative control: an ordinary local edit in the same push still publishes.
+    let published = fs::read_to_string(project.join(CONTAINER_TEMPLATE)).unwrap();
+    assert!(
+        published.ends_with("# ordinary edit\n"),
+        "{out}\n{published}"
+    );
+    assert_eq!(
+        fs::read(&template).unwrap(),
+        before,
+        "push published the kept .gitignore as the shared template: {out}"
+    );
+    assert_eq!(push.status.code(), Some(1), "{out}");
+    assert!(out.contains(KEPT_OVERRIDE_LINE), "{out}");
 }
 
 const CONTAINER_TEMPLATE: &str = "templates/projects/generic/container/check-in-container.sh";

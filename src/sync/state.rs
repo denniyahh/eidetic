@@ -1,6 +1,6 @@
 use super::SyncEngine;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -57,6 +57,10 @@ pub struct ProjectState {
     /// Open conflicts, keyed like `files`. Cleared by resolve or convergence.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub conflicts: BTreeMap<String, ConflictRecord>,
+    /// Files init kept over the shared template, keyed like `files`: project-only
+    /// overrides push never publishes and pull still merges into (D-13).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub project_overrides: BTreeSet<String>,
 }
 
 /// Newest `.ude/state.json` schema version this build reads and writes.
@@ -110,6 +114,7 @@ impl Default for ProjectState {
             files: BTreeMap::new(),
             tombstones: BTreeMap::new(),
             conflicts: BTreeMap::new(),
+            project_overrides: BTreeSet::new(),
         }
     }
 }
@@ -320,6 +325,14 @@ impl ProjectState {
             || self.conflicts.contains_key(&key)
     }
 
+    /// Marks `rel_path` as a project-only override (D-13). RED stub.
+    pub fn mark_project_override(&mut self, _rel_path: &Path) {}
+
+    /// Whether `rel_path` is a project-only override (D-13). RED stub.
+    pub fn is_project_override(&self, _rel_path: &Path) -> bool {
+        false
+    }
+
     /// Removes a file record from tracked state.
     pub fn remove_file(&mut self, rel_path: &Path) {
         self.files.remove(&state_key(rel_path));
@@ -373,6 +386,29 @@ mod tests {
         );
         assert_eq!(loaded.get_ancestor_content(Path::new("mise.toml")), None);
         assert_eq!(loaded.get_ancestor_hash(Path::new("nonexistent")), None);
+    }
+
+    #[test]
+    fn test_project_overrides_roundtrip() {
+        let dir = tempdir().unwrap();
+        let mut state = ProjectState::default();
+        state.record_file(Path::new("mise.toml"), "def456hash".to_string(), None);
+        // An empty override set is not serialized: the file is unchanged byte for byte.
+        let plain = serde_json::to_string_pretty(&state).unwrap();
+        assert!(!plain.contains("project_overrides"), "{plain}");
+        state.save_to_dir(dir.path()).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join(STATE_FILE_REL)).unwrap(),
+            plain
+        );
+
+        state.mark_project_override(Path::new(".gitignore"));
+        state.save_to_dir(dir.path()).unwrap();
+        let loaded = ProjectState::load_from_dir(dir.path()).unwrap();
+        assert!(loaded.is_project_override(Path::new(".gitignore")));
+        // Negative control: an unmarked path is not an override.
+        assert!(!loaded.is_project_override(Path::new("mise.toml")));
+        assert_eq!(loaded, state);
     }
 
     #[test]

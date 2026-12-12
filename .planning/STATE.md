@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 04
 current_phase_name: Templates, Archetypes & Manifest Decoupling
 status: executing
-stopped_at: Completed 04-12-PLAN.md
-last_updated: "2026-12-12T16:41:55.401Z"
+stopped_at: Completed 04-13-PLAN.md
+last_updated: "2026-12-12T16:55:48.332Z"
 last_activity: 2026-12-11
 last_activity_desc: Phase 04 execution started
-state_head: b163aa2aac3a27fb3df442cbf19227d0089e44c2
+state_head: 8bc0f65da495835368d1f803f85fb562b14f6274
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 69
-  completed_plans: 66
+  completed_plans: 67
   percent: 75
 milestone: null
 ---
@@ -123,6 +123,7 @@ Progress: [████████░░] 75%
 | Phase 04 P10 | 15min | 2 tasks | 2 files |
 | Phase 04 P11 | 8 min | 2 tasks | 2 files |
 | Phase 04 P12 | 7min | 2 tasks | 8 files |
+| Phase 04 P13 | 8 min | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -278,6 +279,9 @@ Recent decisions affecting current work:
 - [Phase 04]: 04-11: an unreadable committed managed file stops init in the pre-flight whether or not it has a template (D-10)
 - [Phase 04]: 04-12: AGENTS.local.md pointer is a plain line in section 2 of agents.md.jinja; vars guards and push gate unchanged (D-29)
 - [Phase 04]: 04-12: GSD_PUBLISH_BASE_REF is normalized once (strip refs/remotes/) and shape-checked before any fetch, worktree or diff in the scratch scripts and ci-mac.sh (D-30, #17)
+- [Phase 04]: 04-13: pull clears a project-only mark only for In Sync and Upstream Modified files; every other status keeps it (D-26)
+- [Phase 04]: 04-13: ProjectState::remove_file drops the mark, so every end-of-tracking path ends it (WR-01)
+- [Phase 04]: 04-13: re-init clears the mark of a recorded file whose bytes match the render; absent, unreadable, symlinked, template-less or unrenderable files keep it
 
 ### Pending Todos
 
@@ -322,6 +326,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-12T16:41:53.082Z
-Stopped at: Completed 04-12-PLAN.md
+Last session: 2026-12-12T16:55:47.397Z
+Stopped at: Completed 04-13-PLAN.md
 Resume file: None

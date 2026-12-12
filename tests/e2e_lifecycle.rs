@@ -9168,6 +9168,39 @@ fn test_reinit_recorded_file_gets_no_backup() {
     assert_eq!(fs::read_to_string(&backups[0]).unwrap(), edited);
 }
 
+/// Re-init registers only the hooks it wrote in this run (D-12 WR-03): an uncommitted
+/// edit to a committed, recorded hook never reaches the git index.
+#[test]
+fn test_reinit_does_not_stage_hook_edit() {
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    git.run(temp.path(), &["init", "-q", &project.to_string_lossy()]);
+    reinit_rust(&ude, &project);
+    // Control: the first init wrote the hooks, so it still registers them executable.
+    let entry = git.output(
+        &project,
+        &["ls-files", "-s", "--", "scripts/hooks/pre-push"],
+    );
+    assert!(
+        entry.starts_with("100755 "),
+        "pre-push index entry: {entry}"
+    );
+    git.run(&project, &["add", "-A"]);
+    commit_without_project_hooks(&git, &project, "chore: baseline");
+    let hook = project.join("scripts/hooks/pre-push");
+    let edited = append_to(&hook, "# wip\n");
+
+    let init = init_rust(&ude, &project);
+    let text = outputs(&init);
+    assert_eq!(init.status.code(), Some(0), "{text}");
+    let staged = git.output(&project, &["diff", "--cached", "--name-only"]);
+    assert!(staged.is_empty(), "re-init staged: {staged}\n{text}");
+    assert_eq!(fs::read_to_string(&hook).unwrap(), edited, "{text}");
+    assert!(edited.ends_with("# wip\n"));
+}
+
 #[cfg(unix)]
 #[test]
 fn test_init_refuses_unreadable_committed_file_without_template() {

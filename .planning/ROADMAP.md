@@ -214,7 +214,7 @@ Plans:
   3. Minijinja rendering fails fast with descriptive diagnostics whenever an undefined template variable is encountered.
   4. `.ude.toml` is parsed and establishes deterministic precedence over global machine defaults.
 
-**Plans**: 11/15 plans executed (04-11..04-15: gap closure, D-25..D-31)
+**Plans**: 12/15 plans executed (04-11..04-15: gap closure, D-25..D-31)
 
 Plans:
 **Wave 1**
@@ -247,7 +247,7 @@ Plans:
 - [x] 04-11-PLAN.md — init marks a kept file only when it differs from the render; clone -> init -> edit -> push e2e (D-25, D-31)
 
 **Wave 10** *(blocked on Wave 9 completion)*
-- [ ] 04-12-PLAN.md — AGENTS.local.md pointer in the shared template; refs/remotes base ref in the scratch scripts and legacy ci-mac.sh (D-29, D-30)
+- [x] 04-12-PLAN.md — AGENTS.local.md pointer in the shared template; refs/remotes base ref in the scratch scripts and legacy ci-mac.sh (D-29, D-30)
 
 **Wave 11** *(blocked on Wave 10 completion)*
 - [ ] 04-13-PLAN.md — project-only marks clear themselves at pull, re-init and end of tracking (D-26)
@@ -268,7 +268,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 | 1. Sync Engine & State Hermeticity | 11/11 | Complete    | 2026-10-22 |
 | 2. Sanitizer, Boundaries & Security Hardening | 28/28 | Complete    | 2026-11-04 |
 | 3. Doctor & CLI Hardening | 15/15 | Complete    | 2026-12-11 |
-| 4. Templates, Archetypes & Manifest Decoupling | 11/15 | In Progress | - |
+| 4. Templates, Archetypes & Manifest Decoupling | 12/15 | In Progress | - |
 
 ## Backlog
 

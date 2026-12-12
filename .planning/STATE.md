@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 04
 current_phase_name: Templates, Archetypes & Manifest Decoupling
 status: executing
-stopped_at: Completed 04-11-PLAN.md
-last_updated: "2026-12-12T16:28:26.894Z"
+stopped_at: Completed 04-12-PLAN.md
+last_updated: "2026-12-12T16:41:55.401Z"
 last_activity: 2026-12-11
 last_activity_desc: Phase 04 execution started
-state_head: bb216fa69c13e1f403b06f652d4895462e4a3321
+state_head: b163aa2aac3a27fb3df442cbf19227d0089e44c2
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 69
-  completed_plans: 65
+  completed_plans: 66
   percent: 75
 milestone: null
 ---
@@ -122,6 +122,7 @@ Progress: [████████░░] 75%
 | Phase 04 P09 | 31min | 3 tasks | 6 files |
 | Phase 04 P10 | 15min | 2 tasks | 2 files |
 | Phase 04 P11 | 8 min | 2 tasks | 2 files |
+| Phase 04 P12 | 7min | 2 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -275,6 +276,8 @@ Recent decisions affecting current work:
 - [Phase 04]: Init reads the central_repo remote cache (same function and lock as sync) when central_repo is set; local root otherwise (D-24, #15)
 - [Phase 04]: 04-11: init marks a kept file as a project-only override only when kept_differs holds (no template, or CRLF-insensitive fingerprint differs from the render) (D-25)
 - [Phase 04]: 04-11: an unreadable committed managed file stops init in the pre-flight whether or not it has a template (D-10)
+- [Phase 04]: 04-12: AGENTS.local.md pointer is a plain line in section 2 of agents.md.jinja; vars guards and push gate unchanged (D-29)
+- [Phase 04]: 04-12: GSD_PUBLISH_BASE_REF is normalized once (strip refs/remotes/) and shape-checked before any fetch, worktree or diff in the scratch scripts and ci-mac.sh (D-30, #17)
 
 ### Pending Todos
 
@@ -319,6 +322,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-12T16:28:24.321Z
-Stopped at: Completed 04-11-PLAN.md
+Last session: 2026-12-12T16:41:53.082Z
+Stopped at: Completed 04-12-PLAN.md
 Resume file: None

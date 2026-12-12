@@ -1,4 +1,17 @@
-# Universal Development Environment & Configuration System (`ude`)
+# Eidetic
+
+Eidetic helps developers understand, compare and reproduce development environments across workstations, virtual machines and containers.
+
+**[Read the v.1 candidate PRD](docs/PRD-v0.1.md)** for the proposed system scanner, versioned profiles, history and cross-platform cloning workflow.
+
+## Current implementation
+
+Eidetic incorporates the Universal Development Environment (UDE) project. The CLI still runs as `ude` and uses `.ude.toml` and `.ude/state.json`. The sections below describe the existing UDE implementation. The system inventory and cloning features are proposed work.
+
+- [UDE CLI and sync specification](docs/SPECIFICATION.md)
+- [Environment history and profile examples](docs/ENVIRONMENT_HISTORY.md)
+- [Original Eidetic design brief](docs/EIDETIC_ORIGINAL.md)
+- [Original architecture options](SPECIFICATION.md) and [decision log](DECISIONS.md)
 
 An auditable, iterable, and bidirectionally synchronizable AI development environment system. Configures host-wide developer baselines and bootstraps zero-drift, high-assurance repositories across Linux, macOS, and Windows.
 

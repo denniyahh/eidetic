@@ -1,12 +1,15 @@
 ---
 phase: 03-doctor-cli-hardening
-verified: 2026-12-11T12:05:45Z
+verified: 2026-12-12T19:32:40Z
 status: passed
 score: 46/47 must-haves verified
 behavior_unverified: 1
 overrides_applied: 0
-verified_revision: fc68a3a21fcc10c9be4d9af4af8dac66d036bbd7
+verified_revision: 2b4f3be377a4cc0c5d865360315edfa7aece644e
 covered_files:
+  - ".config/nextest.toml"
+  - ".planning/REQUIREMENTS.md"
+  - ".planning/ROADMAP.md"
   - ".planning/phases/03-doctor-cli-hardening/03-01-PLAN.md"
   - ".planning/phases/03-doctor-cli-hardening/03-01-SUMMARY.md"
   - ".planning/phases/03-doctor-cli-hardening/03-02-PLAN.md"
@@ -37,21 +40,32 @@ covered_files:
   - ".planning/phases/03-doctor-cli-hardening/03-14-SUMMARY.md"
   - ".planning/phases/03-doctor-cli-hardening/03-15-PLAN.md"
   - ".planning/phases/03-doctor-cli-hardening/03-15-SUMMARY.md"
+  - ".planning/phases/03-doctor-cli-hardening/03-CONTEXT.md"
+  - ".planning/phases/03-doctor-cli-hardening/03-REVIEW-DISPOSITION.md"
+  - ".planning/phases/03-doctor-cli-hardening/03-REVIEW.md"
+  - ".planning/phases/03-doctor-cli-hardening/03-SECURITY.md"
+  - ".planning/phases/03-doctor-cli-hardening/03-UAT.md"
+  - ".planning/phases/03-doctor-cli-hardening/03-VALIDATION.md"
   - "Cargo.lock"
   - "Cargo.toml"
   - "README.md"
+  - "deny.toml"
+  - "mise.toml"
   - "src/audit/mod.rs"
   - "src/audit/ssh.rs"
   - "src/cli/mod.rs"
   - "src/main.rs"
+  - "src/manifest/mod.rs"
   - "src/process.rs"
   - "src/sanitizer/mod.rs"
   - "src/semantic/mod.rs"
   - "src/sync/mod.rs"
   - "src/sync/staging.rs"
+  - "src/sync/state.rs"
+  - "src/template/mod.rs"
   - "tests/e2e_lifecycle.rs"
   - "tests/fixtures/allowed_signers_rows.txt"
-covered_digest: "v4:sha256:82f938d7e3bfa2719698ae686dfe625e2e754ec750a8b836aa6be83bea90193d"
+covered_digest: "v4:sha256:a1d4f26bbedaaa600f1e2451551f8413abb442c61e64cf837b5bdd5eccdb0875"
 decision_coverage:
   honored: 21
   total: 21
@@ -129,6 +143,26 @@ human_verification:
 ---
 
 # Phase 3 Doctor & CLI Hardening Verification Report
+
+## Verification at `2b4f3be`
+
+GSD resumed at the gates with all 15 plans summarized and the roadmap already marked complete. All 42 artifact entries matched. The TDD checkpoint passed all 14 applicable plans, and the decision check accounted for all 21 tracked decisions. The ASVS L1 security register retains zero blocking threats. The defensive review covered the current CLI dispatch, template context and publication preparation changes. The existing review disposition ledger remains the record of historical findings.
+
+| Requirement | Current implementation and evidence |
+|---|---|
+| CLI-01 | Host doctor still passes signer bytes to the strict parser. The valid opaque-comment and malformed-structure CLI controls ran, including the comparison against local OpenSSH. |
+| CLI-02 | Doctor still combines the filesystem and Git-index observations. The compound disk/index, exact stage-zero and effective hooks-path tests ran. |
+| CLI-03 | Doctor still resolves the include using Git-reported origins and paths. The nested and linked-worktree controls ran. |
+| CLI-04 | The exit contract and refusal-before-side-effects controls ran through the CLI. The prior chmod failure fixture name no longer registers after the init refactor. The current init path propagates file-mode errors, and the active suite covers Git step failures and restored hook executability. |
+| SEC-05 | The configured confidence and margin checks, HTTP status gate and eligibility controls remain in the request path. Request preparation checks the captured texts before transport, and approval binds the original, local and prepared versions. The loopback and stub controls, snapshot checks and cooperating-lock lifecycle test ran. |
+
+The prior-phase regression gate reused the complete Linux run `2d712a40-7e7d-4c86-91f7-319b3395b20d`. It exited 0 with 789 passes and one ignored test. Formatting, Clippy, cargo-machete and the pinned offline dependency-policy check exited 0. Logs, JUnit coverage and exit records are under `target/reverify-01-03-2b4f3be/`. The current results cover Linux. Prior Windows compilation, live TypeSafe evidence and mutation results retain their original revision scope.
+
+The phase remains **passed within the accepted coordination scope**, with 46 of 47 must-haves supported. The Nyquist map retains its two partial rows for the same external-writer scenario. The completed [03-UAT.md](03-UAT.md) records the operator's acceptance of coordination among cooperating UDE pushes sharing a canonical template root. Concurrent writers outside that lock remain unverified and tracked in [issue #12](https://github.com/denniyahhco/universal-dev-env/issues/12).
+
+## Historical verification at `fc68a3a`
+
+The following evidence and review dispositions record the earlier Phase 03 report.
 
 - **Status** Accepted scope. The technical evidence still covers 46 of 47 checks.
 - **Verified revision** `fc68a3a21fcc10c9be4d9af4af8dac66d036bbd7`

@@ -1,3 +1,2 @@
-# Per-checkout DevFlow configuration (operator, 2026-11-21).
-# Phase worktrees fork from the branch that tracks .planning/; develop has none.
-base_branch = "workspace/denniyahh"
+# Local integration branch with the imported UDE planning history.
+base_branch = "migration/ude"

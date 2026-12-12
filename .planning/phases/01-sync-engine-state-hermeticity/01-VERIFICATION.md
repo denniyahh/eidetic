@@ -1,10 +1,11 @@
 ---
 phase: 01-sync-engine-state-hermeticity
-verified: 2026-12-11T20:18:49Z
+verified: 2026-12-12T19:23:07Z
+verified_revision: 2b4f3be377a4cc0c5d865360315edfa7aece644e
 status: passed
 score: 25/28 must-haves verified
-covered_files: [".config/nextest.toml",".planning/phases/01-sync-engine-state-hermeticity/01-01-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-01-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-02-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-02-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-03-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-03-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-04-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-04-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-05-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-05-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-06-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-06-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-07-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-07-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-08-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-08-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-09-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-09-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-10-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-10-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-11-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-11-SUMMARY.md","Cargo.lock","Cargo.toml","deny.toml","scripts/hooks/pre-push","src/audit/mod.rs","src/cli/mod.rs","src/main.rs","src/process.rs","src/sanitizer/mod.rs","src/semantic/mod.rs","src/sync/merge.rs","src/sync/mod.rs","src/sync/staging.rs","src/sync/state.rs","src/template/mod.rs","templates/projects/generic/gitignore.repo","tests/e2e_lifecycle.rs"]
-covered_digest: "v4:sha256:5404fa200101e75ffad52552af4e7fcb57795e85d7737dc992308d1e2c985deb"
+covered_files: [".config/nextest.toml",".planning/REQUIREMENTS.md",".planning/ROADMAP.md",".planning/phases/01-sync-engine-state-hermeticity/01-01-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-01-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-02-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-02-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-03-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-03-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-04-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-04-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-05-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-05-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-06-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-06-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-07-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-07-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-08-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-08-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-09-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-09-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-10-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-10-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-11-PLAN.md",".planning/phases/01-sync-engine-state-hermeticity/01-11-SUMMARY.md",".planning/phases/01-sync-engine-state-hermeticity/01-CONTEXT.md",".planning/phases/01-sync-engine-state-hermeticity/01-REVIEW-DISPOSITION.md",".planning/phases/01-sync-engine-state-hermeticity/01-REVIEW.md",".planning/phases/01-sync-engine-state-hermeticity/01-SECURITY.md",".planning/phases/01-sync-engine-state-hermeticity/01-UAT.md",".planning/phases/01-sync-engine-state-hermeticity/01-VALIDATION.md","Cargo.lock","Cargo.toml","deny.toml","mise.toml","scripts/hooks/pre-push","src/audit/mod.rs","src/cli/mod.rs","src/init.rs","src/main.rs","src/manifest/mod.rs","src/process.rs","src/sanitizer/mod.rs","src/semantic/mod.rs","src/sync/merge.rs","src/sync/mod.rs","src/sync/staging.rs","src/sync/state.rs","src/template/mod.rs","templates/projects/generic/gitignore.repo","tests/e2e_lifecycle.rs"]
+covered_digest: "v4:sha256:e4c37993807e93405317349f6573bec39b84f649edaca5d8022dedbd42a1dc04"
 behavior_unverified: 3
 overrides_applied: 1
 overrides:
@@ -14,9 +15,9 @@ overrides:
     accepted_at: "2026-10-21T22:00:00Z"
 re_verification:
   previous_status: passed
-  previous_score: 18/18
-  previous_head: 07be2c22564400554508e957c6125ce1d1e8ad89
-  current_head: c44fde4a76fd65dec35e9d1c5628636d6e9c89df
+  previous_score: 25/28
+  previous_head: c44fde4a76fd65dec35e9d1c5628636d6e9c89df
+  current_head: 2b4f3be377a4cc0c5d865360315edfa7aece644e
   gaps_closed: []
   gaps_remaining: []
   regressions: []
@@ -48,25 +49,29 @@ behavior_unverified_items:
     test: "Induce a ledger persist failure after successful sidecar removal in a disposable project with an open conflict, then run pull after restoring access."
     expected: "Resolve exits 2, the prior conflict record stays open, and the next pull recreates the sidecar."
     why_human: "The active failure test fails sidecar removal before commit. The later persist failure and subsequent recovery were not jointly exercised."
-human_verification:
-  - test: "Run two UDE CLI commands against the same disposable local remote and branch. Hold the first after it acquires the cache lock."
-    expected: "The second does not access the cache until the first releases the lock. The approved prefetch head read may occur before acquisition."
-    why_human: "The active tests exercise guard contention, holder death and descriptor inheritance. They do not observe two UDE CLI processes through the command lifecycle."
-  - test: "In a disposable project, stop pull between staged preparation and its first persist, terminate the process, and compare targets and state.json with the before snapshot."
-    expected: "Managed targets and the existing ledger retain their bytes. Staging files may remain after process termination."
-    why_human: "The active staging-failure test returns a handled error and exercises cleanup. It does not terminate a process at this boundary."
-  - test: "Induce a ledger persist failure after successful sidecar removal in a disposable project with an open conflict, then run pull after restoring access."
-    expected: "Resolve exits 2, the prior conflict record stays open, and the next pull recreates the sidecar."
-    why_human: "The active failure test fails sidecar removal before commit. The later persist failure and subsequent recovery were not jointly exercised."
 ---
 
 # Phase 1: Sync Engine & State Hermeticity Verification Report
 
 **Phase goal** — Ensure bidirectional synchronization is hermetic, crash-resilient, and atomic without phantom drift or zombie file resurrections.
 
-**Verdict** — `human_needed`. All six roadmap criteria are supported on Linux within the Phase 01 acceptances. Three plan-specific runtime assertions need evidence or an explicit operator disposition. No Phase 01 implementation blocker was established.
+**Verdict** — `passed` at `2b4f3be377a4cc0c5d865360315edfa7aece644e`. All six roadmap criteria have current Linux evidence. The three remaining runtime scenarios retain their completed UAT dispositions at `a970b1f`. Windows runtime checks retain the existing waiver and backlog entry.
 
-**Source** — `c44fde4a76fd65dec35e9d1c5628636d6e9c89df` on `gsd/phase-03-doctor-cli-hardening`, checked 2026-12-11. Later phases changed CLI dispatch, staging, sync and lifecycle tests. This verification checks their current behavior against Phase 01's contract.
+## Verification at `2b4f3be`
+
+GSD resumed at the gates with 11 of 11 plans summarized and the roadmap already marked complete. The requirements trace covers SYNC-01 through SYNC-06. The decision-coverage gate accounted for all 18 trackable decisions, and the TDD history checkpoint passed all 10 applicable plans. The first-phase regression step has no preceding phase suite.
+
+Eight exact-name Linux checks passed in `target/reverify-01-03-2b4f3be/01-spotchecks.log` with exit 0. They cover upstream deletion, a staging failure before replacement, process-group timeout, CRLF-only CLI status, plural conflicts, a changed upstream ref, v2 state compatibility and rejection of a future version. The source trace confirms that pull stages managed paths and state before committing paths, then persists state after the files. Resolve stages state before sidecar removal and reports a late persist failure. The status and pull entry point still keeps the remote cache guard alive during sync, and push retains the guard returned with its fetched baseline.
+
+The artifact query matched 31 of 32 plan entries literally. Phase 04 intentionally raised the writer to version 3 to protect project-only marks. `test_state_v2_loads_as_v3` confirms old ledgers retain their content when loaded. The v1 fingerprint migration and future-version rejection remain in the same load path. The validation map and defensive security register retain their existing dispositions, with zero blocking threats recorded. The review checked the changed CLI dispatch, staging, cache and ledger paths against that scope.
+
+The three scenarios below the automated score are the recorded passes in [01-UAT.md](01-UAT.md) for cache contention, pre-replacement process termination and a resolve ledger failure. That run at `a970b1f` remains the runtime evidence for those specific scenarios. The current checks corroborate the relevant production wiring and exercise adjacent behavior.
+
+The completed host suite at this revision later corroborated the spot checks with 789 passes and one ignored corpus generator. The JUnit inventory matched all active cases. Formatting, Clippy, cargo-machete and the pinned offline dependency-policy check also exited 0. The records are under `target/reverify-01-03-2b4f3be/`.
+
+## Historical verification at `c44fde4`
+
+The remainder records the 2026-12-11 verification at `c44fde4a76fd65dec35e9d1c5628636d6e9c89df`. Its open human checks were subsequently resolved in UAT.
 
 ## Goal achievement
 
@@ -155,7 +160,7 @@ The tests inspected assert bytes, reference values, ledger contents and exit cod
 
 No Phase 01 requirement was orphaned. The five test-tier prohibitions have active enforcement evidence. `test_staged_write_modes` and `test_state_save_mode` cover mode policy, `test_pull_deletion_conflicts_write_sidecars` covers local byte preservation, `test_sidecar_mode_follows_local` covers sidecar mode, `test_push_skips_conflicts_and_merged` and `test_sync_push_skips_unresolved_conflict_exit_1` cover push filtering, and `test_force_does_not_bypass_upstream_moved` and the production refspecs cover no force push. No judgment-tier prohibition is declared.
 
-### Human verification required
+### Human checks later resolved in UAT
 
 1. **Whole-command remote cache contention**. Run two UDE CLI commands against the same disposable local remote and branch. Hold the first after it acquires the cache lock. The second does not access the cache until the first releases the lock. The approved prefetch head read may occur before acquisition. The active tests exercise guard contention, holder death and descriptor inheritance. They do not observe two UDE CLI processes through the command lifecycle.
 2. **Pre-replacement pull termination**. In a disposable project, stop pull between staged preparation and its first persist, terminate the process, and compare targets and state.json with the before snapshot. Managed targets and the existing ledger retain their bytes. Staging files may remain after process termination. The active staging-failure test returns a handled error and exercises cleanup. It does not terminate a process at this boundary.

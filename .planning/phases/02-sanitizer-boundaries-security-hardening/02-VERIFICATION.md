@@ -1,12 +1,16 @@
 ---
 phase: 02-sanitizer-boundaries-security-hardening
-verified: 2026-12-10T19:46:48Z
+verified: 2026-12-12T19:31:08Z
+verified_revision: 2b4f3be377a4cc0c5d865360315edfa7aece644e
 status: passed
 score: 113/113 must-haves verified
 covered_files:
+  - ".config/nextest.toml"
   - ".github/secret_scanning.yml"
   - ".github/workflows/hygiene.yml"
   - ".github/workflows/supply-chain.yml"
+  - ".planning/REQUIREMENTS.md"
+  - ".planning/ROADMAP.md"
   - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-01-PLAN.md"
   - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-01-SUMMARY.md"
   - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-02-PLAN.md"
@@ -63,24 +67,33 @@ covered_files:
   - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-27-SUMMARY.md"
   - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-28-PLAN.md"
   - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-28-SUMMARY.md"
+  - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-CONTEXT.md"
   - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-REVIEW-DISPOSITION.md"
   - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-REVIEW.md"
   - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-SECURITY.md"
   - ".planning/phases/02-sanitizer-boundaries-security-hardening/02-VALIDATION.md"
   - "Cargo.lock"
   - "Cargo.toml"
+  - "deny.toml"
   - "docs/ARCHITECTURE.md"
+  - "mise.toml"
+  - "scripts/hooks/pre-commit"
+  - "scripts/hooks/pre-push"
+  - "src/cli/mod.rs"
+  - "src/init.rs"
   - "src/main.rs"
+  - "src/manifest/mod.rs"
   - "src/process.rs"
   - "src/sanitizer/entropy.rs"
   - "src/sanitizer/gitleaks.rs"
   - "src/sanitizer/mod.rs"
   - "src/sanitizer/rules/LICENSE-gitleaks"
   - "src/sanitizer/rules/gitleaks.toml"
+  - "src/semantic/mod.rs"
   - "src/sync/mod.rs"
   - "src/template/mod.rs"
   - "tests/e2e_lifecycle.rs"
-covered_digest: "v4:sha256:c9e60a86ed35345cae3049e4d71d6b01cb19ec465f77df9c06de93cbcc918469"
+covered_digest: "v4:sha256:53bdf53137f6dac32aae1f69f7a669d80acaac6393e30793bebc35c1a7beca96"
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:
@@ -99,6 +112,27 @@ re_verification:
 ---
 
 # Phase 2: Sanitizer, Boundaries & Security Hardening Verification Report
+
+## Verification at `2b4f3be`
+
+GSD resumed at the gates with all 28 plans summarized and the roadmap already marked complete. The decision check accounted for all five tracked decisions. The TDD history checkpoint passed all 21 applicable plans. The Nyquist map remains validated, and the defensive review of the ASVS L1 register retained zero blocking threats and the recorded risk dispositions.
+
+| Requirement | Current implementation and evidence |
+|---|---|
+| SEC-01 | `Sanitizer::scan_bytes` reaches the entropy and token checks. The candidate publication bytes are checked before staging. The seeded entropy, delimiter and inert token checks ran in the current suite. |
+| SEC-02 | The vendored matcher validates its rule digest. The publication pipeline checks the staged index against the recorded bytes, reads the changed committed blobs through verified tree listings and checks the staged tree identity. Direct and proposal publication share these checks. The Linux suite ran the scanner, object-tree, refusal and rollback controls. The pinned Gitleaks scan also reported no leaks across 864 commits through this revision. |
+| SEC-03 | `parameterize_paths` applies the path-boundary checks before publication. Boundary and substring-preservation tests remain active. |
+| SEC-04 | Publish preparation and the init planner use the shared render policy. The return-trip comparison runs before staging. The round-trip and static-template controls ran in the current suite. |
+
+GSD matched 87 of 91 plan artifact entries literally. The current wiring accounts for the four renamed or replaced checks. Phase 04 moved init materialization to the init planner and shared renderer. The later Phase 02 publication work replaced `remote_branch_is_at` with destination confirmation and replaced `listed_tree_ids` and `verify_ancestor_trees` with `verified_tree_listing` and the committed-tree comparison. The requirement and plan scope remains the previously scored 113 checks.
+
+The prior-phase regression gate reused the complete Linux run `2d712a40-7e7d-4c86-91f7-319b3395b20d` at this revision. It exited 0 with 789 passes and one ignored corpus generator. The JUnit cases matched the complete active test inventory. The initial serial run reached its wall-clock limit and is retained as partial evidence. Formatting, Clippy and cargo-machete exited 0. The pinned offline cargo-deny check passed all four policy categories against the recorded advisory database revision, with existing dependency warnings. The updated lockfile uses serde_json 1.0.157. Current exact-revision evidence is under `target/reverify-01-03-2b4f3be/`.
+
+The saved WR-800 supplemental timing limitation and WR-801 hosted digest-gate warning remain advisory. The refresh used existing defensive controls and static source review. No new operator choice arose. Hosted settings, other-platform runtime and earlier mutation and parity runs remain outside the current evidence.
+
+## Historical verification at `4dfe168`
+
+The dated evidence below applies to the earlier checked-out revision.
 
 **Phase Goal:** Screen and redact all confidential tokens, raw credentials, and user-specific paths before any remote git staging or push.
 **Verified:** 2026-12-10T19:46:48Z at `4dfe168193fed84629eeccc34a81f370944594df` on Linux

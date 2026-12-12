@@ -23,3 +23,13 @@ graphify-out/
 
 # MemPalace capture staging (GSD)
 .planning/.mempalace-stage/
+
+# Eidetic local data and runtime artifacts
+*.db-wal
+*.db-shm
+*.log
+*.tmp
+/data/*.db
+/.devflow/
+/.worktrees/
+/.gsd/

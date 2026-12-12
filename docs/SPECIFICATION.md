@@ -174,8 +174,19 @@ names the key at fault but never prints the offending value. An invalid file nev
 back to the defaults.
 
 **Keys.**
-- `sync.exclude` entries are glob patterns matched case-sensitively against managed paths;
-  `*` does not cross `/`.
+- `sync.exclude` entries are glob patterns matched case-sensitively against managed paths
+  (project-relative, `/`-separated). `*`, `?` and `[...]` never match `/`; only `**`
+  crosses directories, and a leading `**/` also matches at the project root. A bare
+  directory name is not a prefix match: `scratch` excludes nothing, while `scratch/**`
+  excludes every managed path under `scratch/`. `\` escapes the next character. The
+  patterns are compiled into one set, so each managed path is matched once however many
+  patterns there are. An excluded path is left out of `ude sync status`, `pull` and `push`.
+  A pattern that does not compile stops the command with exit 2 and
+  `<file>: sync.exclude[<index>]: invalid glob pattern (<reason>)`, naming the layer file at
+  fault but never the pattern.
+- `sync.auto_pr = true` makes a plain `ude sync push` open a pull request exactly as
+  `--pr` does, including the exit-2 refusal when no remote is set (`--remote` or
+  `sync.central_repo`). There is no flag to turn it off for a single push.
 - `sync.allow_overrides` is reserved: it is parsed and type-checked but has no behaviour yet.
 - `[vars]` holds string values only. Templates read user values only as `vars.<name>`.
 

@@ -131,6 +131,38 @@ Built from the `<threat_model>` blocks of 04-01..04-10-PLAN.md (41 rows, 32 dist
 | T-04-30 | D | low | accept | CLOSED (accepted) | Rationale checked: exit 2 with the tree unchanged (`test_init_central_repo_fetch_failure_writes_nothing`). |
 | T-04-SC (04-01/02/03/05/06/07/08/09/10) | T | high | accept | CLOSED (accepted) | Rationale checked: during phase 04, only 2a83fe3 (04-04) touched Cargo.toml or Cargo.lock. There is no chrono or time crate (Cargo.toml `[dependencies]`). |
 
+### Gap round (plans 04-11..04-15) — audited 2026-12-12
+
+Scope: T-04-32..T-04-47 and the five per-plan T-04-SC entries. One run of the 22 named tests: `cargo nextest run --workspace --no-fail-fast -E '<the 22 names>'` exit 0, 22 passed. templates/ and template/ unchanged after the run. The auditor wrote no files.
+
+| Threat ID | Category | Severity | Disposition | Status | Evidence |
+|-----------|----------|----------|-------------|--------|----------|
+| T-04-32 (04-11) | Denial of service | high | mitigate | closed | `kept_differs` marks a kept file only when it differs (src/init.rs:320-324, 443-445, 481-483, 618-620); test_clone_init_edit_push_publishes with the original checkout as control |
+| T-04-33 (04-11) | Tampering | high | mitigate | closed | A file with no template still counts as differing and is marked; push gate src/sync/mod.rs:2519-2527; test_fresh_clone_marks_only_differing_committed_files, test_push_skips_init_kept_override, test_init_keeps_uncommitted_gitignore_when_template_is_absent |
+| T-04-34 (04-11) | Tampering | medium | mitigate | closed | The clone e2e gives the clone its own store and asserts the source checkout templates/ is byte-identical (tests/e2e_lifecycle.rs:8871-8942); the fallback itself is issue #16 (open, out of scope) |
+| T-04-35 (04-12) | Tampering | low | accept | closed (accepted) | Pointer line only; `.local` files read as Overridden and push skips them (sync/mod.rs:2529-2532); AR-04-14 |
+| T-04-36 (04-12) | Denial of service | medium | mitigate | closed | new-worktree.sh:18-26 normalizes and checks the shape before the fetch; test_new_worktree_fetches_remote_tracking_base_ref |
+| T-04-37 (04-12) | Tampering | medium | mitigate | closed | check-publish-boundary.sh:5-13 exits 1 on a bad shape, values quoted; ci-mac.sh:8-16; test_publish_boundary_base_ref_rows, test_legacy_ci_mac_normalizes_base_ref |
+| T-04-38 (04-13) | Tampering | high | mitigate | closed | Pull clears only In Sync and Upstream Modified (sync/mod.rs:2207-2214); re-init clears only on fingerprint equality (init.rs:626-644); test_pull_clears_override_rows, test_plan_init_clears_matching_override |
+| T-04-39 (04-13) | Denial of service | medium | mitigate | closed | Marks cleared by pull, re-init and remove_file (state.rs:362-366); test_stale_clone_override_clears_after_pull, test_reinit_clears_override_once_file_matches, test_remove_file_drops_override |
+| T-04-40 (04-13) | Tampering | medium | mitigate | closed | Clears live in the staged state, committed after the files (sync/mod.rs:2318-2340); closed on code reading at L1, no failure-injection test |
+| T-04-41 (04-14) | Tampering | medium | mitigate | closed | Path and symlink checks run before the local read, which runs before the backup (sync/mod.rs:1669, 1714, 1734, 1751, 4841-4921; init.rs:125-126); test_resolve_set_project_override_rows (f)-(g), test_take_template_rows (f), (h), (i), (j) with (g) as control |
+| T-04-42 (04-14) | Tampering | high | mitigate | closed | `override_route_lines` lists the template route first and labels --publish "over it" (main.rs:2047-2062, 1023-1034); test_stale_clone_takes_template_alone |
+| T-04-43 (04-14) | Repudiation | low | mitigate | **open (low, below block_on)** | The mark flags never change the conflict record (covered by tests), but with an open conflict `--publish` prints "the next ude sync push publishes your local version" (main.rs:1957-1961) while push skips conflicted files; SPECIFICATION §2.3 says the notice is given. Found by code reading, not run; no test |
+| T-04-44 (04-15) | Information disclosure | high | mitigate | closed | Early return before `scan_agent_rule_snapshot` (main.rs:1300-1319); test_typesafe_skips_project_only_agent_rules rows (a), (c), (e): 0 connections |
+| T-04-45 (04-15) | Denial of service | medium | mitigate | closed | Same early return; rows (a), (c) assert .gitconfig is published; controls (b), (d) |
+| T-04-46 (04-15) | Tampering | high | mitigate | closed | Mark checked first in status and pull hints (main.rs:1597-1600, 641-643); test_status_never_says_ready_to_push_for_override, test_pull_advice_honours_override. Residual wording: see WR-06 below |
+| T-04-47 (04-14) | Tampering | medium | mitigate | closed | `create_backup` runs before `stage_write`, uses create_new and never overwrites (sync/mod.rs:1747-1758; init.rs:135-155); test_stale_clone_takes_template_alone, test_take_template_rows (g) |
+| T-04-SC (04-11..04-15) | Tampering | high | accept | closed (accepted) | No Cargo.toml, Cargo.lock or other package manifest changed in 7b3a7d8..HEAD; AR-04-15..AR-04-19 |
+
+Earlier threats: none reopened. T-04-25 was narrowed on purpose by D-25 (a kept file equal to the render is no longer marked); its evidence lines above predate the gap round, and the current locations are init.rs:443-445, 481-483, 618-620, sync/mod.rs:2519-2527 and main.rs:1023-1034.
+
+Review findings without a threat id (04-REVIEW.md), auditor's reading:
+- **WR-05 — security-relevant, not blocking; proposed T-04-48 (Tampering, medium), not registered: operator decision.** For a kept `.gitignore` with no shared template and no state record, `--take-template` refuses, `--publish` is the only route that works, the next push then creates the shared template from the project's own file, and the mark cannot be set again. The push gates still apply and the user must act explicitly. The publish step is from the reviewer's probe; the auditor did not re-run it.
+- **WR-06 — residual of T-04-46, low.** The `--publish` route line and confirmation promise publication for local-only paths and logic templates; push still skips those files, so it fails closed.
+- IN-06..IN-10: not security threats.
+- Not in the review: `template/scratch/ci-mac.sh:161, 207` put `BASE_REF` into generated remote-script text. Predates this round (850dff6), legacy tree only, the value is the user's own environment; no trust boundary crossed.
+
 ### Unregistered Flags
 None. No SUMMARY has a `## Threat Flags` section; I checked with grep.
 
@@ -162,6 +194,12 @@ None. No SUMMARY has a `## Threat Flags` section; I checked with grep.
 | AR-04-11 | T-04-SC (04-09) | No package is added in this plan | plan-time disposition (gsd-planner, plan checker passed); rationale confirmed in code by gsd-security-auditor 2026-12-12 | 2026-12-12 |
 | AR-04-12 | T-04-30 (04-10) | Init exits 2 before any write when the remote cannot be fetched (D-24); the user can fix the URL or remove `central_repo` | plan-time disposition (gsd-planner, plan checker passed); rationale confirmed in code by gsd-security-auditor 2026-12-12 | 2026-12-12 |
 | AR-04-13 | T-04-SC (04-10) | No package is added in this plan | plan-time disposition (gsd-planner, plan checker passed); rationale confirmed in code by gsd-security-auditor 2026-12-12 | 2026-12-12 |
+| AR-04-14 | T-04-35 (04-12) | The AGENTS template gains one pointer line to `.agents/AGENTS.local.md`; a `.local` file is never published and the push gate is unchanged | plan-time disposition (gsd-planner, plan checker passed); rationale confirmed in code by gsd-security-auditor 2026-12-12 (gap round) | 2026-12-12 |
+| AR-04-15 | T-04-SC (04-11) | No package is added in this plan | plan-time disposition (gsd-planner, plan checker passed); rationale confirmed in code by gsd-security-auditor 2026-12-12 (gap round) | 2026-12-12 |
+| AR-04-16 | T-04-SC (04-12) | No package is added in this plan | plan-time disposition (gsd-planner, plan checker passed); rationale confirmed in code by gsd-security-auditor 2026-12-12 (gap round) | 2026-12-12 |
+| AR-04-17 | T-04-SC (04-13) | No package is added in this plan | plan-time disposition (gsd-planner, plan checker passed); rationale confirmed in code by gsd-security-auditor 2026-12-12 (gap round) | 2026-12-12 |
+| AR-04-18 | T-04-SC (04-14) | No package is added in this plan | plan-time disposition (gsd-planner, plan checker passed); rationale confirmed in code by gsd-security-auditor 2026-12-12 (gap round) | 2026-12-12 |
+| AR-04-19 | T-04-SC (04-15) | No package is added in this plan | plan-time disposition (gsd-planner, plan checker passed); rationale confirmed in code by gsd-security-auditor 2026-12-12 (gap round) | 2026-12-12 |
 
 *Accepted risks do not resurface in future audit runs.*
 
@@ -172,6 +210,7 @@ None. No SUMMARY has a `## Threat Flags` section; I checked with grep.
 | Audit Date | Threats Total | Closed | Open | Run By |
 |------------|---------------|--------|------|--------|
 | 2026-12-12 | 41 | 41 | 0 | gsd-security-auditor (opus), /gsd-secure-phase 04 |
+| 2026-12-12 (gap round, 04-11..04-15) | 21 (62 cumulative) | 20 (61 cumulative) | 1 low: T-04-43, below block_on high (threats_open stays 0) | gsd-security-auditor (opus), read-only; register updated by the orchestrator |
 
 ---
 
@@ -182,4 +221,4 @@ None. No SUMMARY has a `## Threat Flags` section; I checked with grep.
 - [x] `threats_open: 0` confirmed
 - [x] `status: verified` set in frontmatter
 
-**Approval:** verified 2026-12-12
+**Approval:** verified 2026-12-12; gap round re-verified 2026-12-12 (one low threat, T-04-43, open and non-blocking; WR-05 awaits an operator decision on registration)

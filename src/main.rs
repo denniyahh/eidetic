@@ -782,9 +782,9 @@ fn main() {
             // invalid file exits 2 instead of falling back to defaults (D-20). The
             // loader reads local files only, so Resolve stays offline.
             // The project file is ./.ude.toml: no upward search (D-18).
-            let config =
+            let cfg =
                 match manifest::load_effective_config(Path::new("."), Some(&user_config_dir())) {
-                    Ok(config) => config,
+                    Ok(cfg) => cfg,
                     Err(e) => {
                         eprintln!("  {} Invalid configuration: {e}", "✗".red());
                         std::process::exit(EXIT_HARD_FAILURE);
@@ -792,12 +792,8 @@ fn main() {
                 };
 
             // CLI flags are the top layer (D-17).
-            let remote_url = sync_args
-                .remote
-                .or_else(|| config.sync.central_repo.clone());
-            let branch = sync_args
-                .branch
-                .unwrap_or_else(|| config.sync.branch.clone());
+            let remote_url = sync_args.remote.or_else(|| cfg.sync.central_repo.clone());
+            let branch = sync_args.branch.unwrap_or_else(|| cfg.sync.branch.clone());
 
             let local_project = PathBuf::from(".");
 
@@ -826,7 +822,7 @@ fn main() {
                             branch
                         );
                     }
-                    let sync_ctx = sync_context(&local_project, &config);
+                    let sync_ctx = sync_context(&local_project, &cfg);
                     let states = match engine.scan_project(
                         &local_project,
                         &root_template_dir,
@@ -989,7 +985,7 @@ fn main() {
                             branch
                         );
                     }
-                    let sync_ctx = sync_context(&local_project, &config);
+                    let sync_ctx = sync_context(&local_project, &cfg);
                     match engine.pull_updates(&local_project, &root_template_dir, &sync_ctx) {
                         sync::PullResult::Success(report) => {
                             if report.applied.is_empty()
@@ -1086,17 +1082,28 @@ fn main() {
                         }
                     }
                 }
-                cli::SyncAction::Push { force, pr } => {
+                cli::SyncAction::Push { force, pr: pr_flag } => {
+                    // sync.auto_pr makes a plain push open a pull request, exactly as --pr
+                    // does; folded in before the remote guard so it can never skip the
+                    // refusal (D-21). There is no --no-pr flag.
+                    let pr = pr_flag || cfg.sync.auto_pr;
                     if missing_proposal_remote(pr, remote_url.as_deref()) {
-                        eprintln!(
-                            "  {} sync push --pr requires a remote. Pass --remote or set sync.central_repo in .ude.toml.",
-                            "✗".red()
-                        );
+                        if pr_flag {
+                            eprintln!(
+                                "  {} sync push --pr requires a remote. Pass --remote or set sync.central_repo in .ude.toml.",
+                                "✗".red()
+                            );
+                        } else {
+                            eprintln!(
+                                "  {} sync push opens a pull request (sync.auto_pr = true in the effective config) and requires a remote. Pass --remote or set sync.central_repo in .ude.toml.",
+                                "✗".red()
+                            );
+                        }
                         std::process::exit(EXIT_HARD_FAILURE);
                     }
                     let (templates, _remote_checkout_root, remote_cache) =
                         open_push_templates(&engine, remote_url.as_deref(), &branch, &cache_dir);
-                    let push_ctx = sync_context(&local_project, &config);
+                    let push_ctx = sync_context(&local_project, &cfg);
                     let push = |root_template_dir: &Path| {
                         // The same deletion check as status and pull, so push agrees with them.
                         let engine = match &remote_cache {

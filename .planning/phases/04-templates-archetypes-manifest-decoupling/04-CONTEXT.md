@@ -67,6 +67,14 @@ The phase adds no new archetypes, no new commands, and no new sync behaviour bey
 - Where the config loader lives (extend `src/manifest/mod.rs` or add a sibling) and how the merged config reaches `main.rs` call sites.
 - Checkpoint files were not written: `--auto` resolves every area in one pass.
 
+**Resolved after research (auto, recommended defaults; 04-RESEARCH.md Open Questions):**
+- `templates/universal/` stays out of the D-15 render table: no code renders that tree.
+- The D-02 check is content-only, over both trees and including hidden files (reuse `template_corpus_files()`). It also matches `upstream/next`, which `new-worktree.sh` hard-codes and which gets parameterized under D-04. The legacy files under `template/scratch/` stay until `template/` is retired.
+- The D-13 state change bumps `.ude/state.json` to version 3 with Phase 1's forward guard. This is rated one-way: older binaries refuse the file.
+- `check` task: polyglot runs both the rust and node checks. Generic runs `sh -n` over the shipped shell scripts and hooks.
+- D-10 "required assets": the bundled archetype files init materializes for the chosen type. Phase 1's "managed file with no template" path for kept and committed files is unchanged.
+- The plan count can exceed the roadmap's 3. Research suggests 6: config loader, context builder with Strict, template cleanup, two-phase init, re-init side effects with kept files, IN-04.
+
 ### Folded Todos
 - **Never publish files that init kept over the shared template** (`.planning/todos/pending/2026-10-19-never-publish-files-that-init-kept-over-the-shared-template.md`): see D-13. It is also a Phase 1 verification truth deferred to Phase 4.
 - **Make init refusals happen before any file is written** (`.planning/todos/pending/2026-10-21-make-init-refusals-happen-before-any-file-is-written.md`): see D-10. The ordering half remains; the exit-code half was fixed in 7e44cf1.

@@ -10738,6 +10738,62 @@ fn test_manifest_invalid_init_writes_nothing() {
     assert_eq!(out.status.code(), Some(0), "{}", outputs(&out));
 }
 
+/// IN-04 (D-24): with `sync.central_repo` set, init reads its templates from the same
+/// remote cache sync uses, so a managed file the local template root lacks but the
+/// remote has is not kept unmanaged, and the first status reads In Sync. Row B is the
+/// control: without `central_repo`, init uses the incomplete local root.
+#[test]
+fn test_init_uses_central_repo_template_root() {
+    const BOUNDARY: &str = "scratch/check-publish-boundary.sh";
+    let temp = tempdir().unwrap();
+    let git = GitFixture::new();
+    let ude = sync_cli(temp.path());
+    let bare = seed_full_template_remote(&git, temp.path(), "remote");
+    let agents_templates = Path::new("templates/projects/agents");
+    let template = fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(agents_templates)
+            .join(BOUNDARY),
+    )
+    .unwrap();
+    // Local templates without the boundary script, and a pre-existing, edited copy of it.
+    let incomplete_project = |name: &str| {
+        let project = project_with_local_templates(temp.path(), name);
+        fs::remove_file(project.join(agents_templates).join(BOUNDARY)).unwrap();
+        fs::create_dir_all(project.join("scratch")).unwrap();
+        let mut local = template.clone();
+        local.extend_from_slice(b"# local edit\n");
+        fs::write(project.join(BOUNDARY), local).unwrap();
+        project
+    };
+
+    // Row A: central_repo set, so init and sync read the remote's templates.
+    let project = incomplete_project("with-remote");
+    let url = format!("file://{}", bare.display());
+    fs::write(project.join(".ude.toml"), sync_remote_toml(&url)).unwrap();
+    let init = init_output(&ude, &project);
+    let status = ude(&project, &["sync", "status"]);
+    let text = outputs(&status);
+    assert_eq!(
+        status.status.code(),
+        Some(0),
+        "init: {init}\nstatus: {text}"
+    );
+    assert!(
+        line_with(&text, "scratch/check-publish-boundary.sh:").contains("In Sync"),
+        "{text}"
+    );
+    assert!(!init.contains("no shared template"), "{init}");
+
+    // Row B (control): no central_repo, so init uses the incomplete local root.
+    let project = incomplete_project("local-only");
+    let init = init_output(&ude, &project);
+    assert!(
+        init.contains("no shared template, so sync leaves it unmanaged"),
+        "{init}"
+    );
+}
+
 #[test]
 fn test_ude_command_isolates_global_config() {
     let bin = env!("CARGO_BIN_EXE_ude");

@@ -2,17 +2,17 @@
 gsd_state_version: "1.0"
 current_phase: 04
 current_phase_name: Templates, Archetypes & Manifest Decoupling
-status: executing
-stopped_at: Completed 04-14-PLAN.md
-last_updated: "2026-12-12T17:18:37.914Z"
+status: verifying
+stopped_at: Completed 04-15-PLAN.md
+last_updated: "2026-12-12T17:47:40.851Z"
 last_activity: 2026-12-11
 last_activity_desc: Phase 04 execution started
-state_head: 2f9837179292fa1ef8833212c82615609863fb39
+state_head: 55a1e7b30b23756359be29966f40b5502a8f2a47
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 69
-  completed_plans: 68
+  completed_plans: 69
   percent: 75
 milestone: null
 ---
@@ -30,7 +30,7 @@ See: `.planning/PROJECT.md` (updated 2026-12-11)
 
 Phase: 04 (Templates, Archetypes & Manifest Decoupling) — READY TO EXECUTE
 Plan: 10 of 10
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-11 — Phase 04 execution started
 
 Progress: [████████░░] 75%
@@ -125,6 +125,7 @@ Progress: [████████░░] 75%
 | Phase 04 P12 | 7min | 2 tasks | 8 files |
 | Phase 04 P13 | 8 min | 3 tasks | 5 files |
 | Phase 04 P14 | 15 min | 3 tasks | 4 files |
+| Phase 04 P15 | 16 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -286,6 +287,8 @@ Recent decisions affecting current work:
 - [Phase 04]: 04-14: ude sync resolve gains --project-only, --publish and --take-template (mutually exclusive); only --take-template opens the template store, before anything local is touched (D-27)
 - [Phase 04]: 04-14: --take-template saves differing local bytes to <file>.ude-<stamp>.bak before staging the render, records the render as the ancestor and clears the mark; every refusal writes nothing
 - [Phase 04]: 04-14: push lists the shared-template route first under each skipped override and labels --publish as publishing your version over it (orchestrator decision 2026-12-12)
+- [Phase 04]: 04-15: status keeps exit 1 for a differing project-only override (status_needs_attention unchanged, documented as drift); exit 0 for a marked file is an open operator question
+- [Phase 04]: 04-15: typesafe_push_approval returns before any snapshot when AGENTS.md is a project-only override or .ude/state.json is unreadable, so nothing is sent
 
 ### Pending Todos
 
@@ -330,6 +333,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-12T17:18:35.545Z
-Stopped at: Completed 04-14-PLAN.md
+Last session: 2026-12-12T17:47:38.193Z
+Stopped at: Completed 04-15-PLAN.md
 Resume file: None

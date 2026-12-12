@@ -1878,7 +1878,12 @@ fn recognised_repository(project: &Path) -> Result<bool, String> {
     Ok(out.status.success() || String::from_utf8_lossy(&out.stderr).contains("dubious ownership"))
 }
 
-fn register_init_git_config(project: &Path) -> Result<(), String> {
+/// Points git at the project's `.gitconfig` and `scripts/hooks`, then registers each
+/// hook in `written_hooks` (file names below `scripts/hooks/`) as executable in the
+/// index. Only hooks init wrote in this run are listed: `update-index --add` stages the
+/// working-tree content, so a recorded or kept hook with an uncommitted edit would have
+/// that edit staged (D-12 WR-03).
+fn register_init_git_config(project: &Path, written_hooks: &[&str]) -> Result<(), String> {
     const ROOT_INCLUDE: &str = "../.gitconfig";
     let git = |args: &[&str]| {
         let mut command = Command::new("git");
@@ -1900,7 +1905,7 @@ fn register_init_git_config(project: &Path) -> Result<(), String> {
         "git config core.hooksPath",
     )?;
 
-    for hook in ["commit-msg", "pre-commit", "pre-push"] {
+    for hook in written_hooks {
         let relative = format!("scripts/hooks/{hook}");
         let path = project.join(&relative);
         match fs::symlink_metadata(&path) {

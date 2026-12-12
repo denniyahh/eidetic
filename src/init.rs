@@ -25,6 +25,9 @@ pub const MANAGED_RELS: [&str; 11] = [
     ".agents/AGENTS.md",
 ];
 
+/// The directory of the managed git hooks.
+const HOOKS_DIR: &str = "scripts/hooks";
+
 /// Directories init creates even when it writes nothing into them.
 const SCAFFOLD_DIRS: [&str; 4] = ["scripts/hooks", "scratch", ".agents", "scripts"];
 
@@ -225,6 +228,22 @@ impl InitPlan {
         self.actions.iter().filter_map(|(rel, action)| {
             matches!(action, InitAction::BackupThenWrite { .. }).then_some(rel.as_path())
         })
+    }
+
+    /// File names of the hooks below [`HOOKS_DIR`] this plan writes. A recorded, kept
+    /// or skipped hook is never listed (D-12 WR-03).
+    pub fn written_hooks(&self) -> Vec<&str> {
+        self.actions
+            .iter()
+            .filter(|(rel, action)| {
+                rel.parent() == Some(Path::new(HOOKS_DIR))
+                    && matches!(
+                        action,
+                        InitAction::Write { .. } | InitAction::BackupThenWrite { .. }
+                    )
+            })
+            .filter_map(|(rel, _)| rel.file_name()?.to_str())
+            .collect()
     }
 
     /// The state init saves: [`Self::state`] with [`Self::records`] applied.
@@ -587,9 +606,10 @@ pub fn apply_init_plan(project: &Path, plan: &InitPlan) -> Result<ApplyReport, S
     };
     transaction.commit()?;
 
-    // Git settings after the baseline files exist and before state is saved.
+    // Git settings after the baseline files exist and before state is saved. Only the
+    // hooks written above are registered in the index (D-12 WR-03).
     if project.join(".git").exists() {
-        crate::register_init_git_config(project)?;
+        crate::register_init_git_config(project, &plan.written_hooks())?;
     }
     // Without state.json the unmanaged markers are lost and push would treat a user's
     // own file as publishable.

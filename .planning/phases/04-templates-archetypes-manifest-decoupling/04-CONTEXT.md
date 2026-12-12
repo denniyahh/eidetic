@@ -82,6 +82,18 @@ The phase adds no new archetypes, no new commands, and no new sync behaviour bey
 
 **Deviation from the `--auto` todo rule:** the rule folds every todo scoring 0.4 or more, and 16 matched. 13 matched only on generic keywords (`src`, `mod`, `main`, `phase`) and belong to sync, doctor, security or tooling work. Folding them would double the phase. Only the three above relate to the phase boundary. The rest are listed under Reviewed Todos.
 
+### Gap-closure decisions (operator, 2026-12-12, after 04-VERIFICATION.md gaps_found and 04-REVIEW.md)
+
+- **D-25:** Init marks a kept file (`KeepCommitted`, `KeepGitignore`) as a project-only override only when the kept bytes differ from what init would have written for it. A kept file identical to the render is not an override and stays publishable (CR-01).
+- **D-26:** Override marks are self-clearing: a mark is dropped once the file matches the template render again (for example after a pull leaves it In Sync), so a mark set in a clone whose committed files were merely stale cannot stick.
+- **D-27:** There is a user-facing way to mark and to unmark a file as project-only by hand, documented in `docs/SPECIFICATION.md` (command or flag shape is planner's discretion). It is the removal path WR-01 asks for and the way to protect files kept by an init that ran before this phase; no separate follow-up todo is created for those.
+- **D-28:** `ude sync status` and the TypeSafe push approval honour override marks: status never reports "ready to push" for a file push will skip, and a file push will not publish is never sent to the external API nor allowed to stop the push (WR-02, WR-03).
+- **D-29:** Local edits to `.agents/AGENTS.md` stay unpushable (the template-logic gate is unchanged). The shipped AGENTS template gains one line telling agents to also read `AGENTS.local.md` when present; the legacy mirror follows so the mirror test keeps passing.
+- **D-30:** The worktree helper and the publish-boundary check accept a `refs/remotes/<remote>/<branch>` value of `GSD_PUBLISH_BASE_REF` and fetch/hint correctly for it (WR-04), in the shipped scripts and their legacy mirrors.
+- **D-31:** The new clone → init → edit → push e2e gives the clone its own template store and asserts the source checkout's `templates/` is unchanged afterwards. The build-time template-store fallback itself is not fixed in this round; it is tracked as GitHub issue #16 (high priority, breaking change, needs its own decision).
+
+Informational (not tracked by plans): recording project-only files in the committed `.ude.toml` so every clone agrees is the preferred long-term design and is deferred to a todo; the two untrailered 04-05 docs commits are accepted as logged (no history rewrite).
+
 </decisions>
 
 <canonical_refs>

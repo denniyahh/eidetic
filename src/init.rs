@@ -604,6 +604,143 @@ mod tests {
     use super::*;
     use std::fs;
 
+    /// Every file and directory under `root` with each file's bytes.
+    fn listing(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+        walkdir::WalkDir::new(root)
+            .sort_by_file_name()
+            .into_iter()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let bytes = entry
+                    .file_type()
+                    .is_file()
+                    .then(|| fs::read(entry.path()).unwrap());
+                (
+                    entry.path().strip_prefix(root).unwrap().to_path_buf(),
+                    bytes,
+                )
+            })
+            .collect()
+    }
+
+    /// A copy of this repository's `templates/` under `dest`.
+    fn copy_templates(dest: &Path) {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+        for entry in walkdir::WalkDir::new(&source) {
+            let entry = entry.unwrap();
+            let target = dest.join(entry.path().strip_prefix(&source).unwrap());
+            if entry.file_type().is_dir() {
+                fs::create_dir_all(&target).unwrap();
+            } else {
+                fs::copy(entry.path(), &target).unwrap();
+            }
+        }
+    }
+
+    fn action_for<'p>(plan: &'p InitPlan, rel: &str) -> &'p InitAction {
+        &plan
+            .actions
+            .iter()
+            .find(|(path, _)| path == Path::new(rel))
+            .unwrap_or_else(|| panic!("no action for {rel}"))
+            .1
+    }
+
+    #[test]
+    fn test_plan_init_classifies_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("templates");
+        copy_templates(&root);
+        fs::remove_file(root.join("projects/generic/container/check-in-container.sh")).unwrap();
+        let project = temp.path().join("project");
+        fs::create_dir_all(project.join("scripts")).unwrap();
+        let fixture_roots = template::ContextRoots {
+            home: temp.path().join("home").to_string_lossy().into_owned(),
+            xdg_config: temp.path().join("config").to_string_lossy().into_owned(),
+            xdg_data: temp.path().join("data").to_string_lossy().into_owned(),
+        };
+        let ctx = template::TemplateContext::build(
+            &project,
+            &fixture_roots,
+            "project",
+            "rust",
+            std::collections::BTreeMap::new(),
+        );
+        let renderer = template::TemplateRenderer::new();
+        let gitconfig = crate::kept_ancestor(&renderer, Some(&root), Path::new(".gitconfig"), &ctx)
+            .unwrap()
+            .unwrap();
+        fs::write(project.join(".gitconfig"), &gitconfig).unwrap();
+        fs::write(project.join(".gitignore"), "secrets/\n").unwrap();
+        fs::write(project.join("mise.toml"), "custom\n").unwrap();
+        fs::write(project.join("scripts/check-in-container.sh"), "#!/bin/sh\n").unwrap();
+        let mut prior = sync::ProjectState::default();
+        prior.record_file(
+            Path::new("scripts/hooks/pre-push"),
+            sync::SyncEngine::fingerprint(b"recorded\n"),
+            None,
+        );
+        let inputs = InitInputs {
+            project: &project,
+            prior_state: &prior,
+            ctx: &ctx,
+            renderer: &renderer,
+            template_root: &root,
+            mempalace: true,
+            graphify: true,
+            backup_stamp: "20000229T000000Z",
+        };
+
+        let before = listing(&project);
+        let plan = plan_init(&inputs).unwrap();
+        let again = plan_init(&inputs).unwrap();
+        assert_eq!(plan, again, "planning twice gives the same plan");
+        assert_eq!(listing(&project), before, "the planner writes nothing");
+
+        assert!(matches!(
+            action_for(&plan, "scripts/hooks/commit-msg"),
+            InitAction::Write { .. }
+        ));
+        assert!(matches!(
+            action_for(&plan, "mise.toml"),
+            InitAction::BackupThenWrite { original, .. } if original == b"custom\n"
+        ));
+        assert_eq!(
+            action_for(&plan, ".gitconfig"),
+            &InitAction::Write { bytes: gitconfig }
+        );
+        assert!(matches!(
+            action_for(&plan, ".gitignore"),
+            InitAction::KeepGitignore { append: Some(_) }
+        ));
+        assert_eq!(
+            action_for(&plan, "scripts/hooks/pre-push"),
+            &InitAction::Skip
+        );
+        assert_eq!(
+            action_for(&plan, "scripts/check-in-container.sh"),
+            &InitAction::KeepUnmanaged
+        );
+        assert_eq!(action_for(&plan, "scripts"), &InitAction::CreateDir);
+        assert_eq!(plan.backups().collect::<Vec<_>>(), [Path::new("mise.toml")]);
+        assert_eq!(
+            plan.report.unmanaged_local,
+            [PathBuf::from("scripts/check-in-container.sh")]
+        );
+
+        // Control (removes the difference): mise.toml holding the render needs no backup.
+        let InitAction::BackupThenWrite { bytes, .. } = action_for(&plan, "mise.toml") else {
+            unreachable!()
+        };
+        fs::write(project.join("mise.toml"), bytes).unwrap();
+        let identical = plan_init(&inputs).unwrap();
+        assert!(matches!(
+            action_for(&identical, "mise.toml"),
+            InitAction::Write { .. }
+        ));
+        assert_eq!(identical.backups().count(), 0);
+    }
+
     #[test]
     fn test_utc_backup_stamp_rows() {
         for (secs, expected) in [

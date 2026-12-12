@@ -810,4 +810,149 @@ mod tests {
         assert!(!secret_failure.describe().contains(&secret));
         assert!(!format!("{secret_failure:?}").contains(&secret));
     }
+
+    /// `templates/projects/agents/<rel>` in the shipped store.
+    fn shipped_agents(rel: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("templates/projects/agents")
+            .join(rel)
+    }
+
+    /// Renders a shipped agents template the way init does: `TemplateContext::build`
+    /// with fixed roots, under Strict.
+    fn render_shipped(
+        rel: &str,
+        project_type: &str,
+        vars: BTreeMap<String, String>,
+    ) -> Result<String, RenderFailure> {
+        let text = fs::read_to_string(shipped_agents(rel)).unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let ctx = TemplateContext::build(
+            project.path(),
+            &roots("/srv/u"),
+            "project",
+            project_type,
+            vars,
+        );
+        TemplateRenderer::new().render_str_checked(&text, &ctx)
+    }
+
+    /// A command whose environment holds only `PATH=/usr/bin:/bin`.
+    fn scrubbed_command(program: &str) -> std::process::Command {
+        let mut cmd = std::process::Command::new(program);
+        cmd.env_clear().env("PATH", "/usr/bin:/bin");
+        cmd
+    }
+
+    /// Copies every file of `from` into `to` (created), keeping the file names.
+    fn copy_dir_files(from: &std::path::Path, to: &std::path::Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_file() {
+                fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+            }
+        }
+    }
+
+    /// D-05: the shipped `check` task runs each archetype's own checks. Node mentions
+    /// neither cargo nor the Mac CI script anywhere in its mise.toml. Generic is one POSIX
+    /// sh loop that syntax-checks the shipped hooks and scripts; a broken copy fails it.
+    #[test]
+    fn test_shipped_mise_check_task_per_archetype() {
+        let npm = ["npm test", "npm run lint"];
+        let cargo = ["cargo test", "cargo clippy --all-targets -- -D warnings"];
+        let polyglot: Vec<&str> = npm.iter().chain(cargo.iter()).copied().collect();
+        let array = |cmds: &[&str]| {
+            toml::Value::Array(
+                cmds.iter()
+                    .map(|c| toml::Value::String((*c).to_string()))
+                    .collect(),
+            )
+        };
+        let check_run = |project_type: &str| -> (String, toml::Value) {
+            let rendered = render_shipped("mise.toml.jinja", project_type, BTreeMap::new())
+                .unwrap_or_else(|f| panic!("{project_type}: {}", f.describe()));
+            let doc: toml::Value = toml::from_str(&rendered)
+                .unwrap_or_else(|e| panic!("{project_type}: rendered mise.toml is not TOML: {e}"));
+            let run = doc
+                .get("tasks")
+                .and_then(|t| t.get("check"))
+                .and_then(|c| c.get("run"))
+                .cloned()
+                .unwrap_or_else(|| panic!("{project_type}: no tasks.check.run"));
+            (rendered, run)
+        };
+
+        let (node_render, node_run) = check_run("node");
+        assert_eq!(node_run, array(&npm), "node check task");
+        assert!(
+            !node_render.contains("cargo") && !node_render.contains("ci-mac"),
+            "node mise.toml mentions cargo or the Mac CI script:\n{node_render}"
+        );
+        assert_eq!(check_run("rust").1, array(&cargo), "rust check task");
+        assert_eq!(
+            check_run("polyglot").1,
+            array(&polyglot),
+            "polyglot check task"
+        );
+
+        let generic = match check_run("generic").1 {
+            toml::Value::String(script) => script,
+            other => panic!("generic check task must be one string, got {other:?}"),
+        };
+        let parsed = scrubbed_command("sh")
+            .args(["-n", "-c", &generic])
+            .output()
+            .unwrap();
+        assert!(
+            parsed.status.success(),
+            "generic check is not valid sh: {}",
+            String::from_utf8_lossy(&parsed.stderr)
+        );
+
+        // Run the loop over copies of what init writes: scripts/hooks/*,
+        // scripts/check-in-container.sh and scratch/*.sh.
+        let store = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates/projects");
+        let work = tempfile::tempdir().unwrap();
+        copy_dir_files(
+            &store.join("generic/hooks"),
+            &work.path().join("scripts/hooks"),
+        );
+        fs::copy(
+            store.join("generic/container/check-in-container.sh"),
+            work.path().join("scripts/check-in-container.sh"),
+        )
+        .unwrap();
+        copy_dir_files(&store.join("agents/scratch"), &work.path().join("scratch"));
+        let run_check = || {
+            scrubbed_command("sh")
+                .args(["-c", &generic])
+                .current_dir(work.path())
+                .output()
+                .unwrap()
+        };
+        let clean = run_check();
+        assert!(
+            clean.status.success(),
+            "generic check fails on the shipped scripts: {}",
+            String::from_utf8_lossy(&clean.stderr)
+        );
+
+        // Negative control: one copy with an unclosed `if` fails the check.
+        let broken = work.path().join("scratch/new-worktree.sh");
+        let mut text = fs::read_to_string(&broken).unwrap();
+        text.push_str("\nif true; then\n");
+        fs::write(&broken, text).unwrap();
+        let failed = run_check();
+        assert!(
+            !failed.status.success(),
+            "generic check passed a script with an unclosed if"
+        );
+        assert!(
+            String::from_utf8_lossy(&failed.stderr).contains("scratch/new-worktree.sh"),
+            "generic check failure does not name the broken script: {}",
+            String::from_utf8_lossy(&failed.stderr)
+        );
+    }
 }

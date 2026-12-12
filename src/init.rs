@@ -309,6 +309,17 @@ fn ancestor_record(bytes: &[u8]) -> InitRecord {
     }
 }
 
+/// Whether a file init keeps is this project's own rather than the shared template:
+/// it has no template, or its bytes differ from what init would have written (D-25).
+/// The comparison uses [`sync::SyncEngine::fingerprint`], the CRLF-insensitive hash
+/// scan compares: status reads a CRLF-only difference as In Sync, so such a file has
+/// not been kept over the template and is no override.
+fn kept_differs(kept: &[u8], template: Option<&[u8]>) -> bool {
+    template.is_none_or(|template| {
+        sync::SyncEngine::fingerprint(kept) != sync::SyncEngine::fingerprint(template)
+    })
+}
+
 fn unmanaged_record(bytes: &[u8]) -> InitRecord {
     InitRecord::Unmanaged {
         hash: sync::SyncEngine::fingerprint(bytes),
@@ -352,7 +363,10 @@ fn missing_template(root: &Path, template: &Path, rel: &Path) -> String {
 /// A managed path is skipped when recorded (D-07), kept when committed or when it is
 /// an existing `.gitignore`, kept unmanaged when it exists with no template, written
 /// when absent or identical, and backed up then written when it differs (D-08). A
-/// file init must write whose template is missing is an error.
+/// file init must write whose template is missing is an error. A kept committed file
+/// is marked a project-only override only when it differs from the render or has no
+/// template (D-25): a fresh clone's committed files that equal the render stay
+/// publishable.
 pub fn plan_init(inputs: &InitInputs) -> Result<InitPlan, String> {
     let InitInputs {
         project,
@@ -407,6 +421,8 @@ pub fn plan_init(inputs: &InitInputs) -> Result<InitPlan, String> {
         .collect();
     let mut records = Vec::new();
     let mut report = InitReport::default();
+    // Kept paths that are this project's own (D-25), marked as overrides below.
+    let mut overrides: Vec<PathBuf> = Vec::new();
     for rel in &rels {
         if prior_state.has_record(rel) {
             actions.push((rel.clone(), InitAction::Skip));
@@ -417,15 +433,20 @@ pub fn plan_init(inputs: &InitInputs) -> Result<InitPlan, String> {
         let template = crate::kept_ancestor(renderer, Some(root), rel, ctx)?;
         if kept_committed.contains(&rel) {
             report.kept_committed.push(rel.clone());
+            // The kept bytes decide whether the file is an override, so an unreadable
+            // one stops init in the pre-flight rather than lose that marker (D-10).
+            let kept = fs::read(&target)
+                .map_err(|e| format!("Cannot read committed {}: {e}", rel.display()))?;
+            if kept_differs(&kept, template.as_deref()) {
+                overrides.push(rel.clone());
+            }
             match template {
                 Some(bytes) => records.push((rel.clone(), ancestor_record(&bytes))),
                 // No template: a fresh clone cannot tell a template deleted upstream
                 // from one that never existed, so the file is left unmanaged (a kept
-                // tombstone). An unreadable one stops init rather than lose that marker.
+                // tombstone).
                 None => {
-                    let bytes = fs::read(&target)
-                        .map_err(|e| format!("Cannot read committed {}: {e}", rel.display()))?;
-                    records.push((rel.clone(), unmanaged_record(&bytes)));
+                    records.push((rel.clone(), unmanaged_record(&kept)));
                     report.unmanaged_kept.push(rel.clone());
                 }
             }
@@ -453,6 +474,7 @@ pub fn plan_init(inputs: &InitInputs) -> Result<InitPlan, String> {
             if let Some(bytes) = template {
                 records.push((rel.clone(), ancestor_record(&bytes)));
             }
+            overrides.push(rel.clone());
             actions.push((rel.clone(), InitAction::KeepGitignore { append }));
             continue;
         }
@@ -581,15 +603,11 @@ pub fn plan_init(inputs: &InitInputs) -> Result<InitPlan, String> {
     // The type that was rendered: "generic" resolves to a detected type, and sync must
     // render the same one or mise.toml reads as changed upstream.
     state.project_type = Some(ctx.project_type.clone());
-    // Every file init keeps over the shared template is this project's own: push never
-    // publishes it, with or without a template (D-13). Pull still merges into it.
-    for (rel, action) in &actions {
-        if matches!(
-            action,
-            InitAction::KeepCommitted | InitAction::KeepGitignore { .. }
-        ) {
-            state.mark_project_override(rel);
-        }
+    // A kept file that differs from the render, or has no template, is this project's
+    // own: push never publishes it (D-13, D-25). Pull still merges into it. A kept file
+    // equal to the render is not marked, so it publishes like any other.
+    for rel in &overrides {
+        state.mark_project_override(rel);
     }
     Ok(InitPlan {
         actions,

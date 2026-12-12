@@ -6579,13 +6579,28 @@ fn test_reinit_keeps_open_conflict_with_no_ancestor() {
     let template = project.join(PRE_PUSH_TEMPLATE);
     let hook = project.join("scripts/hooks/pre-push");
 
-    // The template is missing at first init, so the hook gets no record; the user
-    // writes their own, and the template then appears with different content.
+    // A missing required template stops init before any write (D-10), so the hook
+    // can no longer end up unrecorded that way.
     let parked = temp.path().join("parked-pre-push");
     fs::rename(&template, &parked).unwrap();
-    reinit_rust(&ude, &project);
-    fs::write(&hook, "#!/bin/sh\n# user hook\n").unwrap();
+    let tree = snapshot_tree(&project);
+    let refused = init_rust(&ude, &project);
+    let refused_text = outputs(&refused);
+    assert_eq!(refused.status.code(), Some(2), "{refused_text}");
+    assert_tree_unchanged(&project, &tree, &refused_text);
     fs::rename(&parked, &template).unwrap();
+
+    // The hook has no record (its record is dropped from state.json); the user writes
+    // their own, which differs from the template.
+    reinit_rust(&ude, &project);
+    let mut state = state_json(&project);
+    state["files"]
+        .as_object_mut()
+        .unwrap()
+        .remove("scripts/hooks/pre-push")
+        .unwrap();
+    fs::write(project.join(".ude/state.json"), state.to_string()).unwrap();
+    fs::write(&hook, "#!/bin/sh\n# user hook\n").unwrap();
     let pull = ude(&project, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(1), "{}", outputs(&pull));
     let before = state_json(&project);
@@ -9166,6 +9181,13 @@ fn test_init_refuses_unreadable_committed_file_without_template() {
     let gitconfig = project.join(".gitconfig");
     fs::write(&gitconfig, "[alias]\n\tco = checkout\n").unwrap();
     git.run(&project, &["add", ".gitconfig"]);
+    // No detached auto-maintenance after the commit: its transient lock under
+    // .git/objects would race the tree snapshot below.
+    git.run(
+        &project,
+        &["config", "--local", "maintenance.auto", "false"],
+    );
+    git.run(&project, &["config", "--local", "gc.auto", "0"]);
     commit_without_project_hooks(&git, &project, "chore: own gitconfig");
     let before = snapshot_tree(&project);
     fs::set_permissions(&gitconfig, fs::Permissions::from_mode(0o200)).unwrap();
@@ -9296,13 +9318,26 @@ fn test_init_exits_2_when_a_git_step_fails() {
             &["config", "--local", "--add", "include.path", include],
         );
     }
-    fs::remove_file(project.join("templates/projects/agents/scratch/new-worktree.sh")).unwrap();
+    // A missing required template stops init before any git step or write (D-10).
+    let worktree_template = project.join(NEW_WORKTREE_TEMPLATE);
+    let parked = temp.path().join("parked-new-worktree.sh");
+    fs::rename(&worktree_template, &parked).unwrap();
+    let tree = snapshot_tree(&project);
+    let refused = init(&ude, &project);
+    let refused_text = outputs(&refused);
+    assert_eq!(refused.status.code(), Some(2), "{refused_text}");
+    assert!(
+        refused_text.contains("projects/agents/scratch/new-worktree.sh"),
+        "{refused_text}"
+    );
+    assert_tree_unchanged(&project, &tree, &refused_text);
+    fs::rename(&parked, &worktree_template).unwrap();
 
     for pass in ["first init", "re-init"] {
         let out = init(&ude, &project);
         assert_eq!(out.status.code(), Some(0), "{pass}: {}", outputs(&out));
         assert!(!String::from_utf8_lossy(&out.stderr).contains("Initialization failed"));
-        assert!(!project.join("scratch/new-worktree.sh").exists());
+        assert!(project.join("scratch/new-worktree.sh").exists());
         let includes = git.output(
             &project,
             &["config", "--local", "--get-all", "include.path"],
@@ -9372,6 +9407,7 @@ fn test_init_exits_2_when_it_cannot_read_or_compare() {
         let mise = project.join("mise.toml");
         let fixture = "# Initial write-only fixture\n";
         fs::write(&mise, fixture).unwrap();
+        let tree = snapshot_tree(&project);
         let permissions = fs::metadata(&mise).unwrap().permissions();
         fs::set_permissions(&mise, fs::Permissions::from_mode(0o200)).unwrap();
         let probe = fs::read(&mise);
@@ -9382,10 +9418,9 @@ fn test_init_exits_2_when_it_cannot_read_or_compare() {
             matches!(probe, Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied),
             "fixture mise.toml is readable; run as non-root"
         );
-        assert!(
-            !fs::read_to_string(&mise).unwrap().contains(fixture.trim()),
-            "init did not reach the template write"
-        );
+        // The read is part of the pre-flight, so nothing was written (D-10).
+        assert_eq!(fs::read_to_string(&mise).unwrap(), fixture);
+        assert_tree_unchanged(&project, &tree, &outputs(&failed));
         let recorded_state = project.join(".ude/state.json").exists();
         let restored = init(&ude, &project);
         assert_eq!(restored.status.code(), Some(0), "{}", outputs(&restored));

@@ -219,15 +219,6 @@ fn main() {
                     }
                 };
 
-            if let Err(e) = fs::create_dir_all(&project_path) {
-                eprintln!(
-                    "  {} Failed to create project directory {}: {e}",
-                    "✗".red(),
-                    project_path.display()
-                );
-                std::process::exit(EXIT_HARD_FAILURE);
-            }
-
             // Records of an earlier `ude init` or sync. Unreadable state is never reset
             // (D-06), so init stops before touching any file.
             let prior_state = match sync::ProjectState::load_from_dir(&project_path) {
@@ -237,11 +228,6 @@ fn main() {
                     std::process::exit(EXIT_HARD_FAILURE);
                 }
             };
-            // A managed file with any record (ancestor, tombstone or open conflict)
-            // belongs to sync: a re-run of init neither writes it nor replaces its
-            // record, so it cannot discard a local edit, resurrect a deletion or drop
-            // an open conflict. Pull brings it up to date.
-            let tracked = |rel: &str| prior_state.has_record(Path::new(rel));
             // The D-23 type chain: --type, the recorded type, the manifest type, file
             // detection, then rust. A re-run without --type keeps the recorded type, so
             // the next pull does not rewrite mise.toml for another type.
@@ -266,72 +252,6 @@ fn main() {
                 }
                 _ => None,
             };
-            let managed_rels = [
-                std::path::PathBuf::from(".gitconfig"),
-                std::path::PathBuf::from(".gitignore"),
-                std::path::PathBuf::from("scripts/hooks/commit-msg"),
-                std::path::PathBuf::from("scripts/hooks/pre-commit"),
-                std::path::PathBuf::from("scripts/hooks/pre-push"),
-                std::path::PathBuf::from("scripts/check-in-container.sh"),
-                std::path::PathBuf::from("scratch/check-publish-boundary.sh"),
-                std::path::PathBuf::from("scratch/new-worktree.sh"),
-                std::path::PathBuf::from("scratch/sync-personal-env.sh"),
-                std::path::PathBuf::from("mise.toml"),
-                std::path::PathBuf::from(".agents/AGENTS.md"),
-            ];
-            // A managed file with no record that git already tracks is kept as committed
-            // (a fresh clone has no state.json, which is per machine): its recorded
-            // ancestor is the template, so a committed edit reads as a local change
-            // instead of being overwritten.
-            let committed = match committed_paths(&project_path, &managed_rels) {
-                Ok(paths) => paths,
-                Err(e) => {
-                    eprintln!("  {} Initialization failed: {e}", "✗".red());
-                    std::process::exit(EXIT_HARD_FAILURE);
-                }
-            };
-            let kept_committed: Vec<&PathBuf> = managed_rels
-                .iter()
-                .filter(|rel| {
-                    !prior_state.has_record(rel)
-                        && committed.contains(*rel)
-                        && fs::symlink_metadata(project_path.join(rel)).is_ok()
-                })
-                .collect();
-            let keep = |rel: &str| {
-                kept_committed
-                    .iter()
-                    .any(|kept| kept.as_path() == Path::new(rel))
-            };
-
-            // Init writes only inside the project: a symlinked destination, or a
-            // symlinked directory on the way to one, would be written through. Every
-            // path init may create or write is checked before anything is touched.
-            // This is a one-time check, not race-safe: a symlink created while init
-            // runs is still followed (a Phase 2 todo).
-            let mut write_targets: Vec<PathBuf> = ["scripts/hooks", "scratch", ".agents"]
-                .iter()
-                .map(PathBuf::from)
-                .collect();
-            write_targets.extend(
-                managed_rels
-                    .iter()
-                    .filter(|rel| !prior_state.has_record(rel) && !kept_committed.contains(rel))
-                    .cloned(),
-            );
-            if init_args.mempalace {
-                write_targets.push(PathBuf::from(".planning/.mempalace-stage/mempalace.yaml"));
-            }
-            if init_args.graphify {
-                write_targets.push(PathBuf::from("graphify-out/.graphify_root"));
-            }
-            for rel in &write_targets {
-                if let Err(e) = sync::refuse_symlink_under(&project_path, &project_path.join(rel)) {
-                    eprintln!("  {} Initialization failed: {e}", "✗".red());
-                    std::process::exit(EXIT_HARD_FAILURE);
-                }
-            }
-
             let project_name = template::project_name_for(&project_path);
 
             println!(
@@ -347,8 +267,11 @@ fn main() {
                 println!("{notice}");
             }
 
+            // Git identity comes from the project's git config. The project directory
+            // may not exist before the write phase; git resolves the same config from
+            // its nearest existing ancestor.
             let ctx = template::TemplateContext::build(
-                &project_path,
+                &init::nearest_existing_dir(&project_path),
                 &template::ContextRoots::from_host(),
                 &project_name,
                 &project_type,
@@ -359,357 +282,62 @@ fn main() {
             // Locate canonical templates directory. Without one init would write
             // nothing yet record the user's files as managed, and the next pull would
             // delete them.
-            let root_template_dir = find_templates_dir();
-            if root_template_dir.is_none() {
+            let Some(root_template_dir) = find_templates_dir() else {
                 eprintln!(
                     "  {} Initialization failed: no ude templates directory found",
                     "✗".red()
                 );
                 std::process::exit(EXIT_HARD_FAILURE);
-            }
+            };
 
-            // D-08: a managed file with no record, not committed and not the kept
-            // .gitignore, whose bytes differ from what init writes, is copied to a
-            // timestamped backup before init replaces it. One stamp per run.
+            // Two phases (D-10): every read, render and refusal first, with no write;
+            // only a complete plan is applied. A managed file with any record belongs
+            // to sync and is never written (D-07); a differing unrecorded, uncommitted
+            // one is backed up before it is replaced (D-08). One stamp per run.
             let backup_stamp = init::utc_backup_stamp(
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |elapsed| elapsed.as_secs()),
             );
-            for rel in &managed_rels {
-                let rel_str = rel.to_string_lossy();
-                if tracked(&rel_str) || keep(&rel_str) || rel.as_path() == Path::new(".gitignore") {
-                    continue;
-                }
-                let Ok(existing) = fs::read(project_path.join(rel)) else {
-                    continue;
-                };
-                match kept_ancestor(&renderer, root_template_dir.as_deref(), rel, &ctx) {
-                    Ok(Some(bytes)) if bytes != existing => {
-                        match init::create_backup(&project_path, rel, &existing, &backup_stamp) {
-                            Ok(backup) => println!(
-                                "  {} Backed up {} to {}",
-                                "✓".green(),
-                                rel.display(),
-                                backup.display()
-                            ),
-                            Err(e) => {
-                                eprintln!("  {} Initialization failed: {e}", "✗".red());
-                                std::process::exit(EXIT_HARD_FAILURE);
-                            }
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(e) => {
-                        eprintln!("  {} Initialization failed: {e}", "✗".red());
-                        std::process::exit(EXIT_HARD_FAILURE);
-                    }
-                }
-            }
-
-            // 1. Create target project folders
-            let hooks_dir = project_path.join("scripts/hooks");
-            let scratch_dir = project_path.join("scratch");
-            let agents_dir = project_path.join(".agents");
-            let container_dir = project_path.join("scripts");
-            if let Err(e) = fs::create_dir_all(&hooks_dir) {
-                eprintln!("  {} Initialization failed: {e}", "✗".red());
-                std::process::exit(EXIT_HARD_FAILURE);
-            }
-            if let Err(e) = fs::create_dir_all(&scratch_dir) {
-                eprintln!("  {} Initialization failed: {e}", "✗".red());
-                std::process::exit(EXIT_HARD_FAILURE);
-            }
-            if let Err(e) = fs::create_dir_all(&agents_dir) {
-                eprintln!("  {} Initialization failed: {e}", "✗".red());
-                std::process::exit(EXIT_HARD_FAILURE);
-            }
-            if let Err(e) = fs::create_dir_all(&container_dir) {
-                eprintln!("  {} Initialization failed: {e}", "✗".red());
-                std::process::exit(EXIT_HARD_FAILURE);
-            }
-
-            // A pre-existing .gitignore init kept instead of materializing; its template
-            // becomes the recorded ancestor (CR-03).
-            let mut kept_gitignore = false;
-
-            // 2. Materialize .gitconfig include & .gitignore
-            if let Some(ref tdir) = root_template_dir {
-                if !tracked(".gitconfig")
-                    && !keep(".gitconfig")
-                    && let Err(e) = materialize_template(
-                        &renderer,
-                        tdir,
-                        &tdir.join("projects/generic/gitconfig.repo"),
-                        &project_path.join(".gitconfig"),
-                        &ctx,
-                    )
-                {
+            let plan = match init::plan_init(&init::InitInputs {
+                project: &project_path,
+                prior_state: &prior_state,
+                ctx: &ctx,
+                renderer: &renderer,
+                template_root: &root_template_dir,
+                mempalace: init_args.mempalace,
+                graphify: init_args.graphify,
+                backup_stamp: &backup_stamp,
+            }) {
+                Ok(plan) => plan,
+                Err(e) => {
                     eprintln!("  {} Initialization failed: {e}", "✗".red());
                     std::process::exit(EXIT_HARD_FAILURE);
                 }
-
-                // Preserve existing customized .gitignore rules if already present
-                let target_gitignore = project_path.join(".gitignore");
-                let src_gitignore = tdir.join("projects/generic/gitignore.repo");
-                if tracked(".gitignore") || keep(".gitignore") {
-                    // Sync owns it, or git does; init's graphify append would read as a
-                    // local edit.
-                } else if target_gitignore.exists() {
-                    kept_gitignore = true;
-                    // Opaque bytes: a non-UTF-8 file is appended to, and an unreadable
-                    // one stops init instead of being replaced by the block alone.
-                    let existing = match fs::read(&target_gitignore) {
-                        Ok(bytes) => bytes,
-                        Err(e) => {
-                            eprintln!("  {} Cannot read existing .gitignore: {e}", "✗".red());
-                            std::process::exit(EXIT_HARD_FAILURE);
-                        }
-                    };
-                    let marker = b"graphify-out/*";
-                    if !existing.windows(marker.len()).any(|w| w == marker) {
-                        let append_block = "\n# Generated knowledge graphs / reports (allowlist pattern)\ngraphify-out/*\n!graphify-out/graph.json\n!graphify-out/manifest.json\n";
-                        let mut updated = existing;
-                        if !updated.ends_with(b"\n") {
-                            updated.push(b'\n');
-                        }
-                        updated.extend_from_slice(append_block.as_bytes());
-                        if let Err(e) = fs::write(&target_gitignore, updated) {
-                            eprintln!("  {} Failed to update existing .gitignore: {e}", "✗".red());
-                            std::process::exit(EXIT_HARD_FAILURE);
-                        }
-                    }
-                } else if src_gitignore.exists()
-                    && let Err(e) = materialize_template(
-                        &renderer,
-                        tdir,
-                        &src_gitignore,
-                        &target_gitignore,
-                        &ctx,
-                    )
-                {
+            };
+            let applied = match init::apply_init_plan(&project_path, &plan) {
+                Ok(applied) => applied,
+                Err(e) => {
                     eprintln!("  {} Initialization failed: {e}", "✗".red());
                     std::process::exit(EXIT_HARD_FAILURE);
                 }
+            };
 
-                // Materialize hook suite
-                for hook in &["commit-msg", "pre-commit", "pre-push"] {
-                    let rel = format!("scripts/hooks/{hook}");
-                    if tracked(&rel) || keep(&rel) {
-                        continue;
-                    }
-                    let src_hook = tdir.join(format!("projects/generic/hooks/{hook}"));
-                    let dst_hook = hooks_dir.join(hook);
-                    if let Err(e) =
-                        materialize_template(&renderer, tdir, &src_hook, &dst_hook, &ctx)
-                            .and_then(|wrote| set_executable_if_written(wrote, &dst_hook))
-                    {
-                        eprintln!("  {} Initialization failed: {e}", "✗".red());
-                        std::process::exit(EXIT_HARD_FAILURE);
-                    }
-                }
-
-                // Materialize container parity check
-                if !tracked("scripts/check-in-container.sh")
-                    && !keep("scripts/check-in-container.sh")
-                {
-                    let src_cont = tdir.join("projects/generic/container/check-in-container.sh");
-                    let dst_cont = container_dir.join("check-in-container.sh");
-                    if let Err(e) =
-                        materialize_template(&renderer, tdir, &src_cont, &dst_cont, &ctx)
-                            .and_then(|wrote| set_executable_if_written(wrote, &dst_cont))
-                    {
-                        eprintln!("  {} Initialization failed: {e}", "✗".red());
-                        std::process::exit(EXIT_HARD_FAILURE);
-                    }
-                }
-
-                // Materialize scratch scripts
-                for s in &[
-                    "check-publish-boundary.sh",
-                    "new-worktree.sh",
-                    "sync-personal-env.sh",
-                ] {
-                    let rel = format!("scratch/{s}");
-                    if tracked(&rel) || keep(&rel) {
-                        continue;
-                    }
-                    let src_s = tdir.join(format!("projects/agents/scratch/{s}"));
-                    let dst_s = scratch_dir.join(s);
-                    if let Err(e) = materialize_template(&renderer, tdir, &src_s, &dst_s, &ctx)
-                        .and_then(|wrote| set_executable_if_written(wrote, &dst_s))
-                    {
-                        eprintln!("  {} Initialization failed: {e}", "✗".red());
-                        std::process::exit(EXIT_HARD_FAILURE);
-                    }
-                }
-
-                // Materialize rendered templates (mise.toml, agents.md, mempalace)
-                if !tracked("mise.toml")
-                    && !keep("mise.toml")
-                    && let Err(e) = render_and_write(
-                        &renderer,
-                        tdir,
-                        &tdir.join("projects/agents/mise.toml.jinja"),
-                        &project_path.join("mise.toml"),
-                        &ctx,
-                    )
-                {
-                    eprintln!("  {} Initialization failed: {e}", "✗".red());
-                    std::process::exit(EXIT_HARD_FAILURE);
-                }
-
-                if !tracked(".agents/AGENTS.md")
-                    && !keep(".agents/AGENTS.md")
-                    && let Err(e) = render_and_write(
-                        &renderer,
-                        tdir,
-                        &tdir.join("projects/agents/agents.md.jinja"),
-                        &agents_dir.join("AGENTS.md"),
-                        &ctx,
-                    )
-                {
-                    eprintln!("  {} Initialization failed: {e}", "✗".red());
-                    std::process::exit(EXIT_HARD_FAILURE);
-                }
-
-                if init_args.mempalace {
-                    let stage_dir = project_path.join(".planning/.mempalace-stage");
-                    if let Err(e) = fs::create_dir_all(&stage_dir) {
-                        eprintln!("  {} Initialization failed: {e}", "✗".red());
-                        std::process::exit(EXIT_HARD_FAILURE);
-                    }
-                    if let Err(e) = render_and_write(
-                        &renderer,
-                        tdir,
-                        &tdir.join("projects/agents/mempalace.yaml.jinja"),
-                        &stage_dir.join("mempalace.yaml"),
-                        &ctx,
-                    ) {
-                        eprintln!("  {} Initialization failed: {e}", "✗".red());
-                        std::process::exit(EXIT_HARD_FAILURE);
-                    }
-                }
-
-                if init_args.graphify {
-                    let graphify_dir = project_path.join("graphify-out");
-                    if let Err(e) = fs::create_dir_all(&graphify_dir) {
-                        eprintln!("  {} Initialization failed: {e}", "✗".red());
-                        std::process::exit(EXIT_HARD_FAILURE);
-                    }
-                    if let Err(e) = fs::write(graphify_dir.join(".graphify_root"), ".\n") {
-                        eprintln!("  {} Initialization failed: {e}", "✗".red());
-                        std::process::exit(EXIT_HARD_FAILURE);
-                    }
-                }
-            }
-
-            // 3. Prepare baseline ancestor checksums. Every prior
-            // record (files, tombstones, open conflicts) is carried forward unchanged.
-            let mut project_state = prior_state.clone();
-            // The type that was rendered: "generic" resolves to a detected type, and
-            // sync must render the same one or mise.toml reads as changed upstream.
-            project_state.project_type = Some(ctx.project_type.clone());
-            let mut unmanaged_kept: Vec<&PathBuf> = Vec::new();
-            let mut unmanaged_local: Vec<&PathBuf> = Vec::new();
-            for rel in &managed_rels {
-                // A tracked file keeps its prior record: init did not write it, and a
-                // replacement ancestor (the current template or the local bytes) would
-                // turn a stale file into a local edit, or a local edit into In Sync.
-                if prior_state.has_record(rel) {
-                    continue;
-                }
-                // A kept file (a pre-existing .gitignore, or any file git tracks) records
-                // what init would have written from the template as its ancestor, so
-                // kept content reads as a local modification: pull then merges or
-                // conflicts instead of replacing it (CR-03). With no readable template, a
-                // fresh clone cannot tell a template deleted upstream from one that never
-                // existed, so a committed file is left unmanaged (a kept tombstone): pull
-                // never deletes it, push never resurrects or creates a template from it.
-                // An unreadable one stops init rather than lose that marker. A file init
-                // did not write because it has no template is the user's own and is left
-                // unmanaged the same way. An uncommitted kept .gitignore records nothing.
-                let committed_keep = keep(&rel.to_string_lossy());
-                let kept =
-                    committed_keep || (kept_gitignore && rel.as_path() == Path::new(".gitignore"));
-                let template = || {
-                    kept_ancestor(&renderer, root_template_dir.as_deref(), rel, &ctx)
-                        .unwrap_or_else(|e| {
-                            eprintln!("  {} Initialization failed: {e}", "✗".red());
-                            std::process::exit(EXIT_HARD_FAILURE);
-                        })
-                };
-                let recorded = if kept {
-                    match template() {
-                        None if committed_keep => {
-                            let bytes = fs::read(project_path.join(rel)).unwrap_or_else(|e| {
-                                eprintln!(
-                                    "  {} Cannot read committed {}: {e}",
-                                    "✗".red(),
-                                    rel.display()
-                                );
-                                std::process::exit(EXIT_HARD_FAILURE);
-                            });
-                            let hash = sync::SyncEngine::fingerprint(&bytes);
-                            project_state.record_tombstone(rel, hash, true);
-                            unmanaged_kept.push(rel);
-                            None
-                        }
-                        bytes => bytes,
-                    }
-                } else {
-                    match fs::read(project_path.join(rel)) {
-                        Ok(bytes) if template().is_none() => {
-                            let hash = sync::SyncEngine::fingerprint(&bytes);
-                            project_state.record_tombstone(rel, hash, true);
-                            unmanaged_local.push(rel);
-                            None
-                        }
-                        Ok(bytes) => Some(bytes),
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                        Err(error) => {
-                            eprintln!(
-                                "  {} Initialization failed: cannot read {}: {error}",
-                                "✗".red(),
-                                rel.display()
-                            );
-                            std::process::exit(EXIT_HARD_FAILURE);
-                        }
-                    }
-                };
-                if let Some(bytes) = recorded {
-                    let hash = sync::SyncEngine::fingerprint(&bytes);
-                    let content = String::from_utf8(bytes)
-                        .ok()
-                        .map(|text| sync::SyncEngine::normalize_eol(&text));
-                    project_state.record_file(rel, hash, content);
-                }
-            }
-
-            // 4. Register Git settings after reading baseline files and before saving state.
-            if project_path.join(".git").exists()
-                && let Err(e) = register_init_git_config(&project_path)
-            {
-                eprintln!("  {} Initialization failed: {e}", "✗".red());
-                std::process::exit(EXIT_HARD_FAILURE);
-            }
-            // Without state.json the unmanaged markers are lost and push would treat
-            // a user's own file as publishable.
-            if let Err(e) = project_state.save_to_dir(&project_path) {
-                eprintln!(
-                    "  {} Initialization failed: cannot persist .ude/state.json: {e}",
-                    "✗".red()
-                );
-                std::process::exit(EXIT_HARD_FAILURE);
-            } else {
+            for (rel, backup) in &applied.backups {
                 println!(
-                    "  {} Recorded baseline ancestor state in .ude/state.json",
-                    "✓".green()
+                    "  {} Backed up {} to {}",
+                    "✓".green(),
+                    rel.display(),
+                    backup.display()
                 );
             }
-
-            for rel in &kept_committed {
-                if unmanaged_kept.contains(rel) {
+            println!(
+                "  {} Recorded baseline ancestor state in .ude/state.json",
+                "✓".green()
+            );
+            let report = &plan.report;
+            for rel in &report.kept_committed {
+                if report.unmanaged_kept.contains(rel) {
                     println!(
                         "  {} Kept committed {} (not overwritten); no shared template, so sync leaves it unmanaged until one is published",
                         "✓".green(),
@@ -723,7 +351,7 @@ fn main() {
                     );
                 }
             }
-            for rel in &unmanaged_local {
+            for rel in &report.unmanaged_local {
                 println!(
                     "  {} Kept existing {} (not overwritten); no shared template, so sync leaves it unmanaged until one is published",
                     "✓".green(),
@@ -733,27 +361,10 @@ fn main() {
 
             // A tracked file that is missing stays missing (D-15). Say so, and what
             // push will do with it, instead of reporting it as set up.
-            let missing = missing_tracked_files(&project_path, &prior_state, &managed_rels);
-            // What sync sees for each missing file decides what push will do with it.
-            let scanned = match (&root_template_dir, missing.is_empty()) {
-                (Some(tdir), false) => sync::SyncEngine::new()
-                    .scan_project(&project_path, tdir, Some(&ctx))
-                    .unwrap_or_else(|e| {
-                        eprintln!(
-                            "  {} Initialization failed: could not compare missing files with their templates: {e}",
-                            "✗".red()
-                        );
-                        std::process::exit(EXIT_HARD_FAILURE);
-                    }),
-                _ => Vec::new(),
-            };
-            for rel in &missing {
-                let status = scanned
-                    .iter()
-                    .find(|state| &state.relative_path == rel)
-                    .map(|state| &state.status);
-                print_missing_tracked_warning(root_template_dir.as_deref(), rel, status);
+            for (rel, status) in &report.missing {
+                print_missing_tracked_warning(Some(&root_template_dir), rel, status.as_ref());
             }
+            let missing: Vec<&PathBuf> = report.missing.iter().map(|(rel, _)| rel).collect();
             // (line when every file is present, label when some are missing, which
             // managed paths the line covers)
             type InitStep = (&'static str, &'static str, fn(&str) -> bool);
@@ -2149,75 +1760,6 @@ fn first_ude_templates(candidates: impl IntoIterator<Item = PathBuf>) -> Option<
         .find(|candidate| is_ude_templates(candidate))
 }
 
-/// Materializes the template `src` (below `root`) at `dst`: rendered with `ctx` when
-/// it is UTF-8 and [`template::should_render`] holds, otherwise copied byte for byte.
-/// Returns true after writing `dst` and false when the optional source is absent.
-fn materialize_template(
-    renderer: &template::TemplateRenderer,
-    root: &Path,
-    src: &Path,
-    dst: &Path,
-    ctx: &template::TemplateContext,
-) -> Result<bool, String> {
-    sync::refuse_symlink_under(root, src)?;
-    let bytes = match fs::read(src) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => {
-            return Err(format!(
-                "Failed to read template {}: {error}",
-                src.display()
-            ));
-        }
-    };
-    let rendered = match std::str::from_utf8(&bytes) {
-        Ok(text) if template::should_render(src, text) => Some(
-            renderer
-                .render_str_checked(text, ctx)
-                .map_err(|failure| render_failure_message(root, src, &failure))?,
-        ),
-        _ => None,
-    };
-    if let Some(parent) = dst.parent() {
-        fs::create_dir_all(parent).map_err(|e| {
-            format!(
-                "Failed to create parent directory {}: {e}",
-                parent.display()
-            )
-        })?;
-    }
-    match rendered {
-        Some(text) => {
-            fs::write(dst, text).map_err(|e| format!("Failed to write {}: {e}", dst.display()))
-        }
-        None => fs::copy(src, dst)
-            .map(|_| ())
-            .map_err(|e| format!("Failed to copy {} to {}: {e}", src.display(), dst.display())),
-    }?;
-    Ok(true)
-}
-
-fn render_and_write(
-    renderer: &template::TemplateRenderer,
-    root: &Path,
-    src: &Path,
-    dst: &Path,
-    ctx: &template::TemplateContext,
-) -> Result<(), String> {
-    if let Some(rendered) = rendered_template(renderer, root, src, ctx)? {
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent).map_err(|e| {
-                format!(
-                    "Failed to create parent directory {}: {e}",
-                    parent.display()
-                )
-            })?;
-        }
-        fs::write(dst, rendered).map_err(|e| format!("Failed to write {}: {e}", dst.display()))?;
-    }
-    Ok(())
-}
-
 /// The template `src` (below `root`) rendered with `ctx`, `None` when it does not exist.
 fn rendered_template(
     renderer: &template::TemplateRenderer,
@@ -2254,7 +1796,7 @@ fn render_failure_message(
 
 /// What init would have written for the managed file `rel` from its template under
 /// `template_root` (rendered whenever [`template::should_render`] holds, as
-/// [`materialize_template`] writes it); `None` without a template.
+/// init writes it); `None` without a template.
 fn kept_ancestor(
     renderer: &template::TemplateRenderer,
     template_root: Option<&Path>,
@@ -2418,29 +1960,6 @@ fn run_git_values(cmd: Command, label: &str) -> Result<Vec<String>, String> {
     }
 }
 
-/// Applies executable permissions to a script that init materialized.
-fn set_executable_if_written(wrote: bool, path: &Path) -> Result<(), String> {
-    if wrote { set_executable(path) } else { Ok(()) }
-}
-
-fn set_executable(path: &Path) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut permissions = fs::metadata(path)
-            .map_err(|error| format!("Could not read permissions on {}: {error}", path.display()))?
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(path, permissions)
-            .map_err(|error| format!("Could not make {} executable: {error}", path.display()))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2546,36 +2065,6 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.contains("fixture launch"), "{error}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn test_set_executable_reports_errors() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let root = tempfile::tempdir().unwrap();
-        let missing = root.path().join("missing.sh");
-        let error = set_executable(&missing).unwrap_err();
-        assert!(error.contains(missing.to_str().unwrap()), "{error}");
-        assert_eq!(set_executable_if_written(false, &missing), Ok(()));
-        assert!(!missing.exists());
-        let error = set_executable_if_written(true, &missing).unwrap_err();
-        assert!(error.contains(missing.to_str().unwrap()), "{error}");
-
-        let actual = root.path().join("fixture.sh");
-        fs::write(&actual, "ordinary fixture\n").unwrap();
-        fs::set_permissions(&actual, fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(set_executable(&actual), Ok(()));
-        assert_ne!(
-            fs::metadata(&actual).unwrap().permissions().mode() & 0o111,
-            0
-        );
-        fs::set_permissions(&actual, fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(set_executable_if_written(true, &actual), Ok(()));
-        assert_ne!(
-            fs::metadata(&actual).unwrap().permissions().mode() & 0o111,
-            0
-        );
     }
 
     #[test]

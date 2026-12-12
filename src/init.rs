@@ -234,6 +234,9 @@ pub struct InitPlan {
     pub report: InitReport,
     /// Set when an explicit `--type` changes the recorded type.
     pub type_change: Option<TypeChange>,
+    /// Managed hooks this plan does not write that exist as regular files without the
+    /// owner execute bit; apply restores their mode only (D-12 IN-01).
+    pub restore_exec: Vec<PathBuf>,
 }
 
 impl InitPlan {
@@ -310,6 +313,20 @@ fn unmanaged_record(bytes: &[u8]) -> InitRecord {
     InitRecord::Unmanaged {
         hash: sync::SyncEngine::fingerprint(bytes),
     }
+}
+
+/// Whether `path` is a regular file (not a symlink) without the owner execute bit.
+#[cfg(unix)]
+fn lacks_owner_exec(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o100 == 0)
+}
+
+/// No execute bits to restore off Unix.
+#[cfg(not(unix))]
+fn lacks_owner_exec(_path: &Path) -> bool {
+    false
 }
 
 /// `<rel>.ude-<stamp>.bak`, the first backup name tried for `rel`.
@@ -516,6 +533,25 @@ pub fn plan_init(inputs: &InitInputs) -> Result<InitPlan, String> {
         })
         .collect();
 
+    // A managed hook init does not write keeps its content, but one that lost its execute
+    // bit gets it back: git skips a non-executable hook, which silently disables it
+    // (D-12 IN-01). Hooks init writes take their mode from staging.
+    let restore_exec: Vec<PathBuf> = actions
+        .iter()
+        .filter(|(rel, action)| {
+            rel.parent() == Some(Path::new(HOOKS_DIR))
+                && !matches!(
+                    action,
+                    InitAction::Write { .. } | InitAction::BackupThenWrite { .. }
+                )
+                && lacks_owner_exec(&project.join(rel))
+        })
+        .map(|(rel, _)| rel.clone())
+        .collect();
+    for rel in &restore_exec {
+        sync::refuse_symlink_under(project, &project.join(rel))?;
+    }
+
     // An explicit --type that changes the recorded type leaves every recorded file to
     // pull (D-07), so list the ones whose render differs between the two types: each is
     // rendered for the recorded type and for the new one, with the same context
@@ -552,6 +588,7 @@ pub fn plan_init(inputs: &InitInputs) -> Result<InitPlan, String> {
         backup_stamp: inputs.backup_stamp.to_string(),
         report,
         type_change,
+        restore_exec,
     })
 }
 
@@ -647,6 +684,24 @@ pub fn apply_init_plan(project: &Path, plan: &InitPlan) -> Result<ApplyReport, S
         }
     };
     transaction.commit()?;
+
+    // Mode only (D-12 IN-01): never a rewrite and never a git call. A path that is no
+    // longer a regular file since planning is left alone.
+    #[cfg(unix)]
+    for rel in &plan.restore_exec {
+        use std::os::unix::fs::PermissionsExt;
+        let target = project.join(rel);
+        if !fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_file()) {
+            continue;
+        }
+        let mode = file_mode_for(rel, &target);
+        fs::set_permissions(&target, fs::Permissions::from_mode(mode)).map_err(|e| {
+            format!(
+                "Failed to restore the executable bit of {}: {e}",
+                rel.display()
+            )
+        })?;
+    }
 
     // Git settings after the baseline files exist and before state is saved. Only the
     // hooks written above are registered in the index (D-12 WR-03).

@@ -279,16 +279,41 @@ fn main() {
             );
             let renderer = template::TemplateRenderer::new();
 
-            // Locate canonical templates directory. Without one init would write
-            // nothing yet record the user's files as managed, and the next pull would
-            // delete them.
-            let Some(root_template_dir) = find_templates_dir() else {
-                eprintln!(
-                    "  {} Initialization failed: no ude templates directory found",
-                    "✗".red()
-                );
-                std::process::exit(EXIT_HARD_FAILURE);
-            };
+            // With central_repo set, init reads the remote cache sync reads, under the
+            // same lock, held until init returns (D-24): two roots could disagree about
+            // which managed files have a shared template, and a file kept for want of
+            // one would read Conflicted on the first status. Without central_repo, the
+            // local templates directory: without one init would write nothing yet
+            // record the user's files as managed, and the next pull would delete them.
+            let (root_template_dir, _remote_cache) =
+                match effective_config.sync.central_repo.as_deref() {
+                    Some(url) => {
+                        let engine = sync::SyncEngine::new();
+                        let opened = try_open_sync_templates(
+                            &engine,
+                            Some(url),
+                            &effective_config.sync.branch,
+                            &ude_cache_dir(),
+                        );
+                        match opened {
+                            Ok((templates, _checkout, cache)) => (templates, cache),
+                            Err(e) => {
+                                eprintln!("  {} {e}", "✗".red());
+                                std::process::exit(EXIT_HARD_FAILURE);
+                            }
+                        }
+                    }
+                    None => {
+                        let Some(templates) = find_templates_dir() else {
+                            eprintln!(
+                                "  {} Initialization failed: no ude templates directory found",
+                                "✗".red()
+                            );
+                            std::process::exit(EXIT_HARD_FAILURE);
+                        };
+                        (templates, None)
+                    }
+                };
 
             // Two phases (D-10): every read, render and refusal first, with no write;
             // only a complete plan is applied. A managed file with any record belongs
@@ -440,15 +465,7 @@ fn main() {
             }
         }
         cli::Commands::Sync(sync_args) => {
-            let base_dirs = directories::BaseDirs::new();
-            let user_home = base_dirs
-                .as_ref()
-                .map(|b| b.home_dir().to_string_lossy().to_string())
-                .unwrap_or_else(|| std::env::var("HOME").unwrap_or_else(|_| ".".to_string()));
-            let cache_dir = base_dirs
-                .as_ref()
-                .map(|b| b.cache_dir().join("ude"))
-                .unwrap_or_else(|| PathBuf::from(format!("{user_home}/.cache/ude")));
+            let cache_dir = ude_cache_dir();
 
             // Every action, Resolve included, validates the config before any work: an
             // invalid file exits 2 instead of falling back to defaults (D-20). The
@@ -1659,36 +1676,66 @@ fn user_config_dir() -> PathBuf {
     }
 }
 
+/// The cache directory holding remote template checkouts: `BaseDirs::cache_dir`
+/// (`XDG_CACHE_HOME` when absolute, else `$HOME/.cache`) joined with `ude`, falling
+/// back to `<home>/.cache/ude`. Init and sync share it, and with it the cache lock.
+fn ude_cache_dir() -> PathBuf {
+    let base_dirs = directories::BaseDirs::new();
+    let user_home = base_dirs
+        .as_ref()
+        .map(|b| b.home_dir().to_string_lossy().to_string())
+        .unwrap_or_else(|| std::env::var("HOME").unwrap_or_else(|_| ".".to_string()));
+    base_dirs
+        .as_ref()
+        .map(|b| b.cache_dir().join("ude"))
+        .unwrap_or_else(|| PathBuf::from(format!("{user_home}/.cache/ude")))
+}
+
+/// The template root for a sync action, or init with `central_repo` set: the remote's
+/// cached checkout when `remote_url` is set, else the local templates directory. The
+/// [`sync::RemoteCache`] holds the cache lock; keep it for the whole action. An error
+/// names the remote with its userinfo redacted.
+fn try_open_sync_templates(
+    engine: &sync::SyncEngine,
+    remote_url: Option<&str>,
+    branch: &str,
+    cache_dir: &Path,
+) -> Result<(PathBuf, Option<PathBuf>, Option<sync::RemoteCache>), String> {
+    let Some(r_url) = remote_url else {
+        // Without templates every managed file would read as deleted upstream.
+        let Some(templates) = find_templates_dir() else {
+            return Err(
+                "No ude templates directory found; pass --remote or set central_repo".to_string(),
+            );
+        };
+        return Ok((templates, None, None));
+    };
+    match engine.ensure_remote_repo(r_url, branch, cache_dir) {
+        Ok(cache) => {
+            let tmpl_dir = cache.templates_dir.clone();
+            let checkout_dir = cache.checkout_dir.clone();
+            Ok((tmpl_dir, Some(checkout_dir), Some(cache)))
+        }
+        Err(e) => Err(format!(
+            "Failed to sync with remote {}: {}",
+            process::redact_userinfo(r_url),
+            e
+        )),
+    }
+}
+
+/// [`try_open_sync_templates`] for sync status and pull: an error is printed and exits
+/// with [`EXIT_HARD_FAILURE`].
 fn open_sync_templates(
     engine: &sync::SyncEngine,
     remote_url: Option<&str>,
     branch: &str,
     cache_dir: &Path,
 ) -> (PathBuf, Option<PathBuf>, Option<sync::RemoteCache>) {
-    let Some(r_url) = remote_url else {
-        // Without templates every managed file would read as deleted upstream.
-        let Some(templates) = find_templates_dir() else {
-            eprintln!(
-                "  {} No ude templates directory found; pass --remote or set central_repo",
-                "✗".red()
-            );
-            std::process::exit(EXIT_HARD_FAILURE);
-        };
-        return (templates, None, None);
-    };
-    match engine.ensure_remote_repo(r_url, branch, cache_dir) {
-        Ok(cache) => {
-            let tmpl_dir = cache.templates_dir.clone();
-            let checkout_dir = cache.checkout_dir.clone();
-            (tmpl_dir, Some(checkout_dir), Some(cache))
-        }
+    match try_open_sync_templates(engine, remote_url, branch, cache_dir) {
+        Ok(opened) => opened,
         Err(e) => {
-            eprintln!(
-                "  {} Failed to sync with remote {}: {}",
-                "✗".red(),
-                process::redact_userinfo(r_url),
-                e
-            );
+            eprintln!("  {} {e}", "✗".red());
             std::process::exit(EXIT_HARD_FAILURE);
         }
     }

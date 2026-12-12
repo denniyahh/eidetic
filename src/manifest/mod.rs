@@ -77,6 +77,13 @@ impl Default for SyncConfig {
     }
 }
 
+impl SyncConfig {
+    /// The `exclude` patterns compiled into one set (D-21).
+    pub fn exclude_patterns(&self) -> Result<globset::GlobSet, String> {
+        Ok(globset::GlobSet::empty())
+    }
+}
+
 /// The sync merge strategy. `three-way` is the only one (D-20).
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -554,5 +561,71 @@ allow_overrides = true
             "{}",
             raw.message()
         );
+    }
+
+    #[test]
+    fn test_manifest_rejects_invalid_exclude() {
+        // The project layer: the error names the file, the key and the entry's index.
+        let (err, path) = layer_error("[sync]\nexclude = [\"target/**\", \"a[\"]\n");
+        assert!(err.contains(&path), "{err}");
+        assert!(err.contains("sync.exclude[1]"), "{err}");
+        assert!(err.contains("invalid glob pattern"), "{err}");
+
+        // The same pattern in the global layer names the global file.
+        let config = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let global = global_config_path(config.path());
+        std::fs::create_dir_all(global.parent().unwrap()).unwrap();
+        std::fs::write(&global, "[sync]\nexclude = [\"a[\"]\n").unwrap();
+        let err = load_effective_config(project.path(), Some(config.path())).unwrap_err();
+        assert!(err.contains(&global.display().to_string()), "{err}");
+        assert!(err.contains("sync.exclude[0]"), "{err}");
+        assert!(!err.contains(".ude.toml"), "{err}");
+
+        // Negative control: a valid pattern loads and compiles.
+        std::fs::write(&global, "[sync]\nexclude = [\"target/**\"]\n").unwrap();
+        let loaded = load_effective_config(project.path(), Some(config.path())).unwrap();
+        assert_eq!(loaded.sync.exclude, vec!["target/**".to_string()]);
+        assert!(loaded.sync.exclude_patterns().is_ok());
+
+        // Neither failure path prints the configured value. The glob compile path:
+        let (err, _) = layer_error("[sync]\nexclude = [\"exclsentinel_p4[\"]\n");
+        assert!(err.contains("sync.exclude[0]"), "{err}");
+        assert!(
+            !err.contains("exclsentinel_p4"),
+            "leaked the pattern: {err}"
+        );
+        // a range error, whose globset message quotes two characters of the pattern:
+        let (err, _) = layer_error("[sync]\nexclude = [\"exclsentinel_p4[q-b]\"]\n");
+        assert!(err.contains("sync.exclude[0]"), "{err}");
+        assert!(
+            !err.contains("exclsentinel_p4"),
+            "leaked the pattern: {err}"
+        );
+        assert!(!err.contains("'q'"), "leaked pattern characters: {err}");
+        // and plan 04-01's type check, through redact_toml_message:
+        let (err, path) = layer_error("[sync]\nexclude = \"exclsentinel_p4\"\n");
+        assert!(err.contains("invalid type"), "{err}");
+        assert!(err.contains(&format!("{path}:2:")), "{err}");
+        assert!(!err.contains("exclsentinel_p4"), "leaked the value: {err}");
+
+        // The merged-config accessor fails the same way, without the value.
+        let merged = SyncConfig {
+            exclude: vec!["exclsentinel_p4[".to_string()],
+            ..SyncConfig::default()
+        };
+        let err = merged.exclude_patterns().unwrap_err();
+        assert!(err.contains("sync.exclude[0]"), "{err}");
+        assert!(
+            !err.contains("exclsentinel_p4"),
+            "leaked the pattern: {err}"
+        );
+
+        // Negative control: globset's own error text echoes the pattern, so the
+        // fixed reason is what keeps it out.
+        let raw = globset::Glob::new("exclsentinel_p4[")
+            .unwrap_err()
+            .to_string();
+        assert!(raw.contains("exclsentinel_p4"), "{raw}");
     }
 }

@@ -2700,6 +2700,39 @@ fn test_auto_pr_plain_push_takes_pr_path() {
     );
 }
 
+#[test]
+fn test_status_omits_excluded_files() {
+    let temp = tempdir().unwrap();
+    let ude = sync_cli(temp.path());
+    let project = project_with_local_templates(temp.path(), "project");
+    reinit_rust(&ude, &project);
+    let manifest = project.join(".ude.toml");
+
+    // Negative control: with no exclude key, status lists the scratch scripts.
+    let full = ude(&project, &["sync", "status"]);
+    let full_out = String::from_utf8_lossy(&full.stdout).to_string();
+    assert!(
+        full_out.contains("scratch/new-worktree.sh"),
+        "{}",
+        outputs(&full)
+    );
+
+    fs::write(&manifest, "[sync]\nexclude = [\"scratch/**\"]\n").unwrap();
+    let out = ude(&project, &["sync", "status"]);
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    assert_eq!(out.status.code(), Some(0), "{}", outputs(&out));
+    assert!(stdout.contains("mise.toml: In Sync"), "{}", outputs(&out));
+    assert!(!stdout.contains("scratch/"), "{}", outputs(&out));
+
+    // An invalid pattern stops status with exit 2, naming the file and the key.
+    fs::write(&manifest, "[sync]\nexclude = [\"a[\"]\n").unwrap();
+    let bad = ude(&project, &["sync", "status"]);
+    let text = outputs(&bad);
+    assert_eq!(bad.status.code(), Some(2), "{text}");
+    assert!(text.contains(".ude.toml"), "{text}");
+    assert!(text.contains("sync.exclude"), "{text}");
+}
+
 #[cfg(unix)]
 fn write_push_fixture_manifest(project: &Path, remote: &str) {
     let value = toml::Value::String(remote.into());

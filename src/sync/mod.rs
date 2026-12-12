@@ -932,6 +932,8 @@ pub struct SyncEngine {
     /// Remote checkout and branch whose history must show a template's deletion before
     /// a scan reports it as deleted upstream (set for remote status and pull).
     deletion_history: Option<(PathBuf, String)>,
+    /// Managed paths matching this set are left out of every scan (D-21).
+    exclude: globset::GlobSet,
     /// Runs right after each publication gate's tree listing is read (tests only), so a
     /// test can swap an object file back between the listing and the checks after it.
     #[cfg(test)]
@@ -962,6 +964,7 @@ impl SyncEngine {
             extra_env: Vec::new(),
             limits: ProcessLimits::default(),
             deletion_history: None,
+            exclude: globset::GlobSet::empty(),
             #[cfg(test)]
             after_tree_listing: None,
             #[cfg(test)]
@@ -980,6 +983,12 @@ impl SyncEngine {
     /// [`SyncStatus::MissingUpstream`] and pull keeps the file.
     pub fn with_deletion_history(mut self, checkout: PathBuf, branch: &str) -> Self {
         self.deletion_history = Some((checkout, branch.to_string()));
+        self
+    }
+
+    /// Leaves every managed path that matches `set` out of status, pull and push.
+    pub fn with_exclude(mut self, set: globset::GlobSet) -> Self {
+        self.exclude = set;
         self
     }
 
@@ -15056,6 +15065,76 @@ git replace -f "$C" "$TG"
             .expect_err("an undefined variable must fail under Strict");
         assert_eq!(failure.category, "undefined value");
         assert_eq!(failure.variable.as_deref(), Some("vars.not_set"));
+    }
+
+    /// D-21: `sync.exclude` patterns filter the managed paths the scan reports, with
+    /// `*` never crossing `/`, `**` crossing directories, case-sensitive matching and
+    /// no prefix match.
+    #[test]
+    fn test_scan_applies_exclude() {
+        use crate::manifest::SyncConfig;
+
+        let project = tempdir().unwrap();
+        let upstream = tempdir().unwrap();
+        for rel in MANAGED_FILES {
+            let local = project.path().join(rel);
+            fs::create_dir_all(local.parent().unwrap()).unwrap();
+            fs::write(&local, "inert fixture\n").unwrap();
+            let template = map_to_upstream(upstream.path(), Path::new(rel))
+                .unwrap_or_else(|| panic!("{rel} has no template mapping"));
+            fs::create_dir_all(template.parent().unwrap()).unwrap();
+            fs::write(&template, "inert fixture\n").unwrap();
+        }
+        let scanned = |patterns: &[&str]| -> Vec<String> {
+            let config = SyncConfig {
+                exclude: patterns.iter().map(|p| p.to_string()).collect(),
+                ..SyncConfig::default()
+            };
+            let set = config.exclude_patterns().expect("valid patterns");
+            SyncEngine::new()
+                .with_exclude(set)
+                .scan_project(project.path(), upstream.path(), None)
+                .unwrap()
+                .into_iter()
+                .map(|state| state.relative_path.to_string_lossy().into_owned())
+                .collect()
+        };
+        let all: Vec<String> = MANAGED_FILES.iter().map(|rel| rel.to_string()).collect();
+        assert_eq!(scanned(&[]), all, "no patterns: every managed path");
+
+        let scratch = [
+            "scratch/sync-personal-env.sh",
+            "scratch/new-worktree.sh",
+            "scratch/check-publish-boundary.sh",
+        ];
+        let scripts = [
+            scratch[0],
+            scratch[1],
+            scratch[2],
+            "scripts/check-in-container.sh",
+        ];
+        // (patterns, paths the patterns remove)
+        let rows: &[(&[&str], &[&str])] = &[
+            (&["scratch/*"], &scratch),
+            (&["scratch"], &[]),
+            (&["*.sh"], &[]),
+            (&["**/*.sh"], &scripts),
+            (&["MISE.TOML"], &[]),
+            (&["mise.toml"], &["mise.toml"]),
+        ];
+        for (patterns, removed) in rows {
+            let expected: Vec<String> = all
+                .iter()
+                .filter(|rel| !removed.contains(&rel.as_str()))
+                .cloned()
+                .collect();
+            assert_eq!(scanned(patterns), expected, "exclude = {patterns:?}");
+        }
+
+        // Negative control: the four default patterns match no managed path.
+        let defaults = SyncConfig::default().exclude;
+        let defaults: Vec<&str> = defaults.iter().map(String::as_str).collect();
+        assert_eq!(scanned(&defaults), all, "the default excludes");
     }
 
     /// D-15/D-16, T-04-09: a shared template that fails to render stops pull with the

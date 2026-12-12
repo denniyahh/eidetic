@@ -325,12 +325,15 @@ impl ProjectState {
             || self.conflicts.contains_key(&key)
     }
 
-    /// Marks `rel_path` as a project-only override (D-13). RED stub.
-    pub fn mark_project_override(&mut self, _rel_path: &Path) {}
+    /// Marks `rel_path` as a project-only override: a file init kept over the shared
+    /// template, which push never publishes (D-13). Independent of the other records.
+    pub fn mark_project_override(&mut self, rel_path: &Path) {
+        self.project_overrides.insert(state_key(rel_path));
+    }
 
-    /// Whether `rel_path` is a project-only override (D-13). RED stub.
-    pub fn is_project_override(&self, _rel_path: &Path) -> bool {
-        false
+    /// Whether `rel_path` is a project-only override (D-13).
+    pub fn is_project_override(&self, rel_path: &Path) -> bool {
+        self.project_overrides.contains(&state_key(rel_path))
     }
 
     /// Removes a file record from tracked state.
@@ -339,7 +342,8 @@ impl ProjectState {
     }
 }
 
-/// Key of `rel_path` in the `files`, `tombstones` and `conflicts` maps.
+/// Key of `rel_path` in the `files`, `tombstones` and `conflicts` maps and the
+/// `project_overrides` set.
 fn state_key(rel_path: &Path) -> String {
     rel_path.to_string_lossy().to_string()
 }

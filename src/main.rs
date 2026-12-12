@@ -831,6 +831,7 @@ fn main() {
                                 skipped_changed,
                                 skipped_templates,
                                 skipped_missing_upstream,
+                                skipped_overrides,
                                 validated_blobs,
                             } => {
                                 let completion = describe_push_completion(
@@ -839,7 +840,8 @@ fn main() {
                                     !skipped_conflicts.is_empty()
                                         || !skipped_merged.is_empty()
                                         || !skipped_boundary.is_empty()
-                                        || !skipped_templates.is_empty(),
+                                        || !skipped_templates.is_empty()
+                                        || !skipped_overrides.is_empty(),
                                 );
                                 let agent_path = Path::new(TYPESAFE_AGENTS);
                                 let agents_outcome =
@@ -914,6 +916,13 @@ fn main() {
                                 }
                                 for line in completion.stale_lines {
                                     eprintln!("  {} {line}", "✗".red());
+                                }
+                                for file in &skipped_overrides {
+                                    eprintln!(
+                                        "  {} {}: kept by init as a project-only override, never published",
+                                        "!".yellow(),
+                                        file.display()
+                                    );
                                 }
                                 for file in &skipped_missing_upstream {
                                     println!(

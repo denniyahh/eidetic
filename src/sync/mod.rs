@@ -53,6 +53,9 @@ pub struct FileSyncState {
     pub local_content: Option<String>,
     /// Whether the path has an open conflict record (`ProjectState::conflicts`).
     pub conflict_open: bool,
+    /// Whether init kept the file as a project-only override (D-13): push never
+    /// publishes it (`ProjectState::project_overrides`).
+    pub project_override: bool,
 }
 
 pub(crate) const AGENT_RULE_PATH: &str = ".agents/AGENTS.md";
@@ -410,6 +413,10 @@ fn agent_rules_refuse(
 }
 
 #[derive(Debug, PartialEq, Eq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "returned once per push and destructured at once; boxing Success would touch every match for no measurable gain"
+)]
 pub enum PushResult {
     Success {
         synced_files: usize,
@@ -433,6 +440,9 @@ pub enum PushResult {
         skipped_templates: Vec<PathBuf>,
         /// Locally edited files whose template the remote never had: never published.
         skipped_missing_upstream: Vec<PathBuf>,
+        /// Locally edited, created or deleted files init kept over the shared template:
+        /// project-only overrides, never published (D-13, D-10 pattern).
+        skipped_overrides: Vec<PathBuf>,
         /// See [`ValidatedBlobs`].
         validated_blobs: ValidatedBlobs,
     },
@@ -1427,7 +1437,9 @@ impl SyncEngine {
                 (status, merged_content)
             };
 
+            let project_override = project_state.is_project_override(&rel);
             let state = FileSyncState {
+                project_override,
                 relative_path: rel,
                 status,
                 local_hash,
@@ -2278,6 +2290,7 @@ impl SyncEngine {
         let mut skipped_changed = Vec::new();
         let mut skipped_templates = Vec::new();
         let mut skipped_missing_upstream = Vec::new();
+        let mut skipped_overrides = Vec::new();
 
         // Pass 1: Strict atomic pre-validation across ALL modified candidates
         for state in &states {
@@ -2316,6 +2329,19 @@ impl SyncEngine {
                     continue;
                 }
                 _ => {}
+            }
+
+            // A file init kept over the shared template is this project's own: an edit,
+            // a new file or a deletion of it never reaches the template every project
+            // shares (D-13). Skipped and reported; the rest is still published.
+            if state.project_override
+                && matches!(
+                    state.status,
+                    SyncStatus::LocallyModified | SyncStatus::LocalDeleted
+                )
+            {
+                skipped_overrides.push(state.relative_path.clone());
+                continue;
             }
 
             // Overridden files are never pushed upstream (Option B)
@@ -2571,6 +2597,7 @@ impl SyncEngine {
             skipped_changed,
             skipped_templates,
             skipped_missing_upstream,
+            skipped_overrides,
             validated_blobs: applied.validated_blobs,
         }
     }

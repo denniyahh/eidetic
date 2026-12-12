@@ -581,6 +581,16 @@ pub fn plan_init(inputs: &InitInputs) -> Result<InitPlan, String> {
     // The type that was rendered: "generic" resolves to a detected type, and sync must
     // render the same one or mise.toml reads as changed upstream.
     state.project_type = Some(ctx.project_type.clone());
+    // Every file init keeps over the shared template is this project's own: push never
+    // publishes it, with or without a template (D-13). Pull still merges into it.
+    for (rel, action) in &actions {
+        if matches!(
+            action,
+            InitAction::KeepCommitted | InitAction::KeepGitignore { .. }
+        ) {
+            state.mark_project_override(rel);
+        }
+    }
     Ok(InitPlan {
         actions,
         state,

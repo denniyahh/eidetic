@@ -1081,6 +1081,69 @@ mod tests {
         }
     }
 
+    /// D-02's needles: the D-01 personal references plus the hard-coded upstream
+    /// integration ref and the two unshipped notes files. Kept only here, in the test
+    /// module.
+    const PERSONAL_REFERENCES: [&str; 9] = [
+        "denniyahh",
+        "d10475u5",
+        "/home/",
+        "/var/home/",
+        "ci-mac",
+        "check-workflow-budgets",
+        "upstream/next",
+        "FORK_NOTES",
+        "UPSTREAM-GSD-ISSUES",
+    ];
+
+    /// Every D-02 needle `text` contains, in list order.
+    fn personal_reference_hits(text: &str) -> Vec<&'static str> {
+        PERSONAL_REFERENCES
+            .into_iter()
+            .filter(|needle| text.contains(needle))
+            .collect()
+    }
+
+    /// D-02: no file under `templates/` or the legacy `template/`, hidden files
+    /// included, holds a personal reference.
+    #[test]
+    fn test_no_personal_references_in_template_corpus() {
+        const MIN_FILES: usize = 30;
+
+        // Negative control: each needle on its own, inside other text, is reported.
+        for needle in PERSONAL_REFERENCES {
+            let text = format!("prefix {needle} suffix\n");
+            // "/var/home/" also holds "/home/", so check membership, not equality.
+            assert!(
+                personal_reference_hits(&text).contains(&needle),
+                "the needle {needle:?} is not reported"
+            );
+        }
+        assert!(personal_reference_hits("a plain line\n").is_empty());
+
+        let files = template_corpus_files();
+        assert!(
+            files.len() >= MIN_FILES,
+            "only {} corpus files read",
+            files.len()
+        );
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut hits = Vec::new();
+        for file in &files {
+            let bytes = std::fs::read(file).expect("read a corpus file");
+            let text = String::from_utf8_lossy(&bytes);
+            for needle in personal_reference_hits(&text) {
+                let rel = file.strip_prefix(root).unwrap_or(file);
+                hits.push(format!("{}: {needle}", rel.display()));
+            }
+        }
+        assert!(
+            hits.is_empty(),
+            "personal references in the template corpus:\n{}",
+            hits.join("\n")
+        );
+    }
+
     #[test]
     fn test_r11_templates_corpus_zero_hits() {
         const MIN_FILES: usize = 33;

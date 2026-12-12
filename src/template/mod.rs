@@ -1020,4 +1020,142 @@ mod tests {
             "upstream-only render has fork or PR-target prose:\n{upstream_only}"
         );
     }
+
+    /// D-05: the shipped scratch scripts take their base ref from
+    /// `GSD_PUBLISH_BASE_REF` and their workspace from `GSD_PERSONAL_WORKSPACE`, copy or
+    /// run only scripts the store ships, and `templates/` holds no personal reference.
+    #[test]
+    fn test_shipped_scripts_parameterized() {
+        let scratch_dir = shipped_agents("scratch");
+        let read = |name: &str| fs::read_to_string(scratch_dir.join(name)).unwrap();
+        let new_worktree = read("new-worktree.sh");
+
+        // (c) One base-ref variable with one default, and a repository-named worktree.
+        for name in ["new-worktree.sh", "check-publish-boundary.sh"] {
+            assert!(
+                read(name).contains("GSD_PUBLISH_BASE_REF:-origin/main"),
+                "{name} does not default GSD_PUBLISH_BASE_REF to origin/main"
+            );
+        }
+        assert!(
+            new_worktree.contains("basename \"$ROOT\""),
+            "new-worktree.sh does not name the worktree after the repository"
+        );
+
+        // (b) Every scratch script new-worktree.sh copies or its hook runs is shipped.
+        let mut referenced = Vec::new();
+        let mut rest = new_worktree.as_str();
+        while let Some(at) = rest.find("scratch/") {
+            rest = &rest[at + "scratch/".len()..];
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                .collect();
+            if name.ends_with(".sh") {
+                referenced.push(name);
+            }
+        }
+        assert!(!referenced.is_empty(), "no scratch script references found");
+        for name in &referenced {
+            assert!(
+                scratch_dir.join(name).is_file(),
+                "new-worktree.sh references scratch/{name}, which the store does not ship"
+            );
+        }
+
+        // (d) No script is rendered, and each is valid bash.
+        for name in [
+            "new-worktree.sh",
+            "sync-personal-env.sh",
+            "check-publish-boundary.sh",
+        ] {
+            let path = scratch_dir.join(name);
+            let text = read(name);
+            assert!(
+                !text.contains("{{"),
+                "{name} contains a double-brace expression"
+            );
+            assert!(!should_render(&path, &text), "{name} would be rendered");
+            let parsed = scrubbed_command("bash")
+                .arg("-n")
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(
+                parsed.status.success(),
+                "{name} fails bash -n: {}",
+                String::from_utf8_lossy(&parsed.stderr)
+            );
+        }
+
+        // (e) No file under templates/, hidden ones included, holds a personal reference.
+        let templates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+        let needles = [
+            "denniyahh",
+            "d10475u5",
+            "/home/",
+            "/var/home/",
+            "ci-mac",
+            "check-workflow-budgets",
+            "upstream/next",
+            "FORK_NOTES",
+            "UPSTREAM-GSD-ISSUES",
+        ];
+        let mut scanned = 0;
+        for entry in walkdir::WalkDir::new(&templates) {
+            let entry = entry.unwrap();
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let text = String::from_utf8_lossy(&fs::read(entry.path()).unwrap()).into_owned();
+            for needle in needles {
+                assert!(
+                    !text.contains(needle),
+                    "{} contains the personal reference {needle:?}",
+                    entry.path().strip_prefix(&templates).unwrap().display()
+                );
+            }
+            scanned += 1;
+        }
+        assert!(scanned > 0, "templates/ corpus is empty");
+
+        // (a) An unset GSD_PERSONAL_WORKSPACE fails naming the variable.
+        let sync_env = scratch_dir.join("sync-personal-env.sh");
+        let cwd = tempfile::tempdir().unwrap();
+        let unset = scrubbed_command("bash")
+            .arg(&sync_env)
+            .arg("pull")
+            .current_dir(cwd.path())
+            .output()
+            .unwrap();
+        assert!(
+            !unset.status.success(),
+            "sync-personal-env.sh pull succeeded without GSD_PERSONAL_WORKSPACE"
+        );
+        assert!(
+            String::from_utf8_lossy(&unset.stderr).contains("GSD_PERSONAL_WORKSPACE"),
+            "the failure does not name GSD_PERSONAL_WORKSPACE: {}",
+            String::from_utf8_lossy(&unset.stderr)
+        );
+
+        // Negative control: set to a missing directory, the existing warning exits 0.
+        let missing = cwd.path().join("no-such-workspace");
+        let set = scrubbed_command("bash")
+            .arg(&sync_env)
+            .arg("pull")
+            .env("GSD_PERSONAL_WORKSPACE", &missing)
+            .current_dir(cwd.path())
+            .output()
+            .unwrap();
+        assert!(
+            set.status.success(),
+            "sync-personal-env.sh pull with a missing workspace failed: {}",
+            String::from_utf8_lossy(&set.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&set.stderr).contains("Personal workspace not found"),
+            "missing workspace warning absent: {}",
+            String::from_utf8_lossy(&set.stderr)
+        );
+    }
 }

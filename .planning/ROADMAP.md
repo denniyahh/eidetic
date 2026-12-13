@@ -55,7 +55,15 @@ Plans:
 2. Targets retain independent identities, profile assignments and history. Preview conflicting parent updates without advancing children.
 
 PRD acceptance coverage — A6, A7.
-**Plans**: TBD
+**Plans**: 0/3 plans executed
+**Wave 1**
+- [ ] 06-01-PLAN.md
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 06-02-PLAN.md
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 06-03-PLAN.md
 
 ### Phase 7: Canonical representation and privacy
 
@@ -146,7 +154,7 @@ PRD acceptance coverage — A1–A10.
 | Phase | Plans Complete | Status | Completed |
 |---|---|---|---|
 | 5. Taxonomy and component identity | 3/3 | Complete    | 2026-12-13 |
-| 6. Profiles and targets | 0/0 | Not started | - |
+| 6. Profiles and targets | 0/3 | Planned     | - |
 | 7. Canonical representation and privacy | 0/0 | Not started | - |
 | 8. System discovery | 0/0 | Not started | - |
 | 9. Snapshots and history | 0/0 | Not started | - |

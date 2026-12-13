@@ -55,6 +55,85 @@ fn ude_default_config_home() -> PathBuf {
     std::env::temp_dir().join(format!("ude-e2e-no-global-config-{}", std::process::id()))
 }
 
+fn taxonomy_command(root: &Path) -> Command {
+    assert!(root.is_absolute());
+    let mut command = ude_command(env!("CARGO_BIN_EXE_ude"));
+    command
+        .current_dir(root)
+        .env("HOME", root.join("home"))
+        .env("USERPROFILE", root.join("profile"))
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_CACHE_HOME", root.join("cache"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("XDG_DATA_HOME", root.join("data"))
+        .stdin(Stdio::null());
+    command
+}
+
+#[test]
+fn test_taxonomy_demo_reports_fedora() {
+    let root = tempdir().expect("create empty demo working directory");
+    let help = taxonomy_command(root.path())
+        .arg("--help")
+        .output()
+        .expect("run ude help");
+    assert!(help.status.success(), "ude help failed");
+    let help = String::from_utf8(help.stdout).expect("UTF-8 help");
+    for command in ["doctor", "init", "project", "sync", "taxonomy"] {
+        assert!(
+            help.lines()
+                .any(|line| line.split_whitespace().next() == Some(command)),
+            "ude help must list {command}"
+        );
+    }
+
+    let json = taxonomy_command(root.path())
+        .args(["taxonomy", "demo", "--format", "json"])
+        .output()
+        .expect("run JSON taxonomy demo");
+    assert!(json.status.success());
+    assert!(json.stderr.is_empty());
+    let output = String::from_utf8(json.stdout).expect("UTF-8 JSON");
+    assert_eq!(output.lines().count(), 1, "JSON must be compact");
+    let report: serde_json::Value = serde_json::from_str(&output).expect("JSON report");
+    assert_eq!(report["schema_revision"], 1);
+    let application = report["rows"]
+        .as_array()
+        .expect("report rows")
+        .iter()
+        .find(|row| row["platform"] == "fedora" && row["name"] == "org.example.Viewer")
+        .expect("synthetic Fedora application");
+    assert_eq!(application["class"], "applications");
+    assert_eq!(application["source"], "flatpak");
+    assert_eq!(application["scope"]["value"], "system");
+    assert_eq!(application["ownership"]["state"], "unknown");
+
+    let human = taxonomy_command(root.path())
+        .args(["taxonomy", "demo"])
+        .output()
+        .expect("run default taxonomy demo");
+    assert!(human.status.success());
+    assert!(human.stderr.is_empty());
+    let human = String::from_utf8(human.stdout).expect("UTF-8 text");
+    assert!(human.lines().any(|line| {
+        line.contains("fedora")
+            && line.contains("applications")
+            && line.contains("org.example.Viewer")
+            && line.contains("scope=system")
+            && line.contains("source=flatpak")
+            && line.contains("ownership=unknown")
+    }));
+
+    let invalid = taxonomy_command(root.path())
+        .args(["taxonomy", "demo", "--format", "xml"])
+        .output()
+        .expect("run taxonomy demo with unsupported format");
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(invalid.stdout.is_empty());
+    assert!(!invalid.stderr.is_empty());
+    assert!(fs::read_dir(root.path()).unwrap().next().is_none());
+}
+
 /// The only git Command constructor in this file: ignores inherited repo-local
 /// variables, reads `global_config` as its only global config, never prompts.
 fn scrubbed_git(dir: &Path, global_config: &Path) -> Command {

@@ -59,6 +59,31 @@ pub(super) struct InstallationKey {
     slot: SlotId,
 }
 
+impl InstallationKey {
+    /// Address a known system installation in the embedded fixture.
+    pub(super) fn system(
+        class: &'static str,
+        name: &str,
+        target: &'static str,
+        provider: &'static str,
+        slot: &'static str,
+    ) -> Self {
+        Self {
+            component: ComponentId {
+                class,
+                name: name.to_owned(),
+            },
+            target: TargetId(target),
+            scope: ScopeId {
+                kind: ScopeKind::System,
+                principal: None,
+            },
+            provider: ProviderId(provider),
+            slot: SlotId(slot),
+        }
+    }
+}
+
 impl Display for InstallationKey {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -304,6 +329,7 @@ mod tests {
             id: "fedora-check",
             target: Observed("fedora-workstation"),
             samples,
+            relationships: Default::default(),
         }
     }
 

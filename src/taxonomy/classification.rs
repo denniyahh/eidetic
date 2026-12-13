@@ -466,6 +466,7 @@ mod tests {
                     id: "invalid-evidence-control",
                     target: Unknown,
                     samples: vec![valid.into(), input],
+                    relationships: Default::default(),
                 };
                 let diagnostic = super::super::render([batch(input.into())], format)
                     .expect_err("invalid evidence must withhold the report");

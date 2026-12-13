@@ -3,6 +3,7 @@
 mod classification;
 mod fixtures;
 mod identity;
+mod relationships;
 
 use crate::cli::TaxonomyFormat;
 use classification::Observation;
@@ -10,7 +11,7 @@ use identity::ReportRow;
 use serde::{Serialize, Serializer};
 use std::collections::BTreeSet;
 use std::fmt::{self, Display};
-use std::io::{self, Write as _};
+use std::io;
 
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(tag = "state", content = "value", rename_all = "kebab-case")]
@@ -108,12 +109,14 @@ struct Batch {
     id: &'static str,
     target: Evidence<&'static str>,
     samples: Vec<Sample>,
+    relationships: relationships::Inputs,
 }
 
 #[derive(Serialize)]
 struct Report {
     schema_revision: u8,
     rows: Vec<ReportRow>,
+    relationships: Vec<relationships::BatchReport>,
 }
 
 fn render(
@@ -121,14 +124,26 @@ fn render(
     format: TaxonomyFormat,
 ) -> Result<String, &'static str> {
     let mut rows = Vec::new();
+    let mut relationships = Vec::new();
     let mut batch_ids = BTreeSet::new();
     let mut issues = BTreeSet::new();
-    for batch in batches {
+    for mut batch in batches {
         if !batch_ids.insert(batch.id) {
             issues.insert("taxonomy.duplicate-batch");
         }
+        let id = batch.id;
+        let inputs = std::mem::take(&mut batch.relationships);
         match identity::index_batch(batch) {
-            Ok(batch_rows) => rows.extend(batch_rows),
+            Ok(batch_rows) => {
+                match relationships::validate(id, &batch_rows, inputs) {
+                    Ok(Some(report)) => relationships.push(report),
+                    Ok(None) => {}
+                    Err(code) => {
+                        issues.insert(code);
+                    }
+                }
+                rows.extend(batch_rows);
+            }
             Err(code) => {
                 issues.insert(code);
             }
@@ -138,9 +153,11 @@ fn render(
         return Err(code);
     }
     rows.sort();
+    relationships.sort_by_key(|report| report.batch);
     let report = Report {
         schema_revision: 1,
         rows,
+        relationships,
     };
     match format {
         TaxonomyFormat::Text => {
@@ -149,6 +166,11 @@ fn render(
                 row.write_text(&mut text)
                     .map_err(|_| "taxonomy.render-failed")?;
                 text.push('\n');
+            }
+            for relationships in report.relationships {
+                relationships
+                    .write_text(&mut text)
+                    .map_err(|_| "taxonomy.render-failed")?;
             }
             Ok(text)
         }
@@ -160,10 +182,17 @@ fn render(
     }
 }
 
-pub(crate) fn run_demo(format: TaxonomyFormat) -> Result<(), &'static str> {
-    let output = render(fixtures::batches(), format)?;
-    io::stdout()
-        .lock()
+fn write_report(
+    batches: impl IntoIterator<Item = Batch>,
+    format: TaxonomyFormat,
+    mut writer: impl io::Write,
+) -> Result<(), &'static str> {
+    let output = render(batches, format)?;
+    writer
         .write_all(output.as_bytes())
         .map_err(|_| "taxonomy.write-failed")
+}
+
+pub(crate) fn run_demo(format: TaxonomyFormat) -> Result<(), &'static str> {
+    write_report(fixtures::batches(), format, io::stdout().lock())
 }

@@ -1,6 +1,11 @@
 use super::Evidence::{KnownAbsent, Observed, Unknown};
 use super::classification::{Dimensions, InputToken, Observation, Outcome, SafeReference};
+use super::identity::InstallationKey;
+use super::relationships::{AcceptanceCheck, Capability, CapabilityId, Edge, Inputs};
 use super::{Batch, Sample, Scope, ScopeKind};
+
+const FEDORA_TARGET: &str = "fedora-workstation";
+const DOCUMENT_PREVIEW: CapabilityId = CapabilityId("document-preview");
 
 fn sample(
     kind: &'static str,
@@ -176,20 +181,77 @@ pub(super) fn batches() -> [Batch; 2] {
         slot: Unknown,
         ..user_viewer
     };
-    let target = Observed("fedora-workstation");
+    let target = Observed(FEDORA_TARGET);
+    let other_samples = rest.into_iter().map(|observation| {
+        let mut sample = Sample::from(observation);
+        if observation.kind == "package" {
+            sample.slot = Observed("overlay");
+        }
+        sample
+    });
     [
         Batch {
             id: "fedora-before",
             target,
             samples: [viewer, user_viewer, side_by_side_viewer, unresolved_viewer]
                 .into_iter()
-                .chain(rest.into_iter().map(Sample::from))
+                .chain(other_samples)
                 .collect(),
+            relationships: fedora_relationships(),
         },
         Batch {
             id: "fedora-after",
             target,
             samples: vec![upgraded],
+            relationships: Inputs::default(),
         },
     ]
+}
+
+fn fedora_relationships() -> Inputs {
+    let viewer = InstallationKey::system(
+        "applications",
+        "org.example.Viewer",
+        FEDORA_TARGET,
+        "flatpak",
+        "viewer-primary",
+    );
+    let overlay = InstallationKey::system(
+        "packages",
+        "example-overlay",
+        FEDORA_TARGET,
+        "rpm-ostree",
+        "overlay",
+    );
+    let offline_index = CapabilityId("offline-index");
+    Inputs {
+        capabilities: vec![
+            Capability {
+                id: DOCUMENT_PREVIEW,
+                acceptance_check: AcceptanceCheck::Named("preview-roundtrip"),
+            },
+            Capability {
+                id: offline_index,
+                acceptance_check: AcceptanceCheck::MissingCheck,
+            },
+        ],
+        edges: vec![
+            Edge::DependsOn {
+                installation: viewer.clone(),
+                dependency: overlay.clone(),
+            },
+            Edge::Requires {
+                installation: viewer.clone(),
+                capability: DOCUMENT_PREVIEW,
+            },
+            Edge::Requires {
+                installation: viewer,
+                capability: offline_index,
+            },
+            Edge::Provides {
+                installation: overlay,
+                capability: DOCUMENT_PREVIEW,
+            },
+        ],
+    }
 }

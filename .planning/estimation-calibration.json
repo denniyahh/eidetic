@@ -2,160 +2,16 @@
   "schema_version": 1,
   "samples": [
     {
-      "estimateTokens": 70000,
-      "actualTokens": 9374
+      "estimateTokens": 37000,
+      "actualTokens": 8378
     },
     {
-      "estimateTokens": 45000,
-      "actualTokens": 8460
+      "estimateTokens": 29500,
+      "actualTokens": 8577
     },
     {
-      "estimateTokens": 90000,
-      "actualTokens": 15627
-    },
-    {
-      "estimateTokens": 55000,
-      "actualTokens": 8298
-    },
-    {
-      "estimateTokens": 85000,
-      "actualTokens": 11376
-    },
-    {
-      "estimateTokens": 70000,
-      "actualTokens": 8779
-    },
-    {
-      "estimateTokens": 98000,
-      "actualTokens": 17305
-    },
-    {
-      "estimateTokens": 58000,
-      "actualTokens": 8611
-    },
-    {
-      "estimateTokens": 88000,
-      "actualTokens": 14935
-    },
-    {
-      "estimateTokens": 75000,
-      "actualTokens": 12636
-    },
-    {
-      "estimateTokens": 82000,
-      "actualTokens": 12886
-    },
-    {
-      "estimateTokens": 85000,
-      "actualTokens": 7645
-    },
-    {
-      "estimateTokens": 70000,
-      "actualTokens": 4614
-    },
-    {
-      "estimateTokens": 105000,
-      "actualTokens": 11600
-    },
-    {
-      "estimateTokens": 60000,
-      "actualTokens": 1750
-    },
-    {
-      "estimateTokens": 100000,
-      "actualTokens": 34909
-    },
-    {
-      "estimateTokens": 100000,
-      "actualTokens": 6609
-    },
-    {
-      "estimateTokens": 85000,
-      "actualTokens": 5950
-    },
-    {
-      "estimateTokens": 115000,
-      "actualTokens": 15195
-    },
-    {
-      "estimateTokens": 80000,
-      "actualTokens": 4486
-    },
-    {
-      "estimateTokens": 70000,
-      "actualTokens": 5010
-    },
-    {
-      "estimateTokens": 130000,
-      "actualTokens": 11529
-    },
-    {
-      "estimateTokens": 156000,
-      "actualTokens": 15957
-    },
-    {
-      "estimateTokens": 130000,
-      "actualTokens": 23689
-    },
-    {
-      "estimateTokens": 100000,
-      "actualTokens": 7727
-    },
-    {
-      "estimateTokens": 95000,
-      "actualTokens": 2007
-    },
-    {
-      "estimateTokens": 80000,
-      "actualTokens": 10807
-    },
-    {
-      "estimateTokens": 92000,
-      "actualTokens": 14829
-    },
-    {
-      "estimateTokens": 93000,
-      "actualTokens": 17296
-    },
-    {
-      "estimateTokens": 73000,
-      "actualTokens": 11191
-    },
-    {
-      "estimateTokens": 48000,
-      "actualTokens": 6826
-    },
-    {
-      "estimateTokens": 101000,
-      "actualTokens": 2145
-    },
-    {
-      "estimateTokens": 80000,
-      "actualTokens": 14893
-    },
-    {
-      "estimateTokens": 54000,
-      "actualTokens": 8130
-    },
-    {
-      "estimateTokens": 90000,
-      "actualTokens": 17400
-    },
-    {
-      "estimateTokens": 60000,
-      "actualTokens": 10021
-    },
-    {
-      "estimateTokens": 60000,
-      "actualTokens": 12320
-    },
-    {
-      "estimateTokens": 124000,
-      "actualTokens": 22267
-    },
-    {
-      "estimateTokens": 90000,
-      "actualTokens": 17528
+      "estimateTokens": 36000,
+      "actualTokens": 10508
     }
   ]
 }

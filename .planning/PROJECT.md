@@ -13,6 +13,7 @@ Developers can understand what changed and decide what to reproduce before modif
 ### Validated
 
 - The existing UDE CLI and state format provide the compatibility baseline. Prior verification belongs to the [UDE archive](archive/ude/ROADMAP.md).
+- Phase 05 verified a read-only taxonomy demo with stable component and installation keys, validated relationships, and explicit evidence gaps using synthetic Fedora and macOS fixtures. [Phase verification](phases/05-taxonomy-and-component-identity/05-VERIFICATION.md)
 
 ### Active
 
@@ -38,3 +39,5 @@ Developers can understand what changed and decide what to reproduce before modif
 | Use the root planning directory for Eidetic | DevFlow resolves phase files and plans relative to the repository planning root |
 
 See the [candidate PRD](../docs/PRD-v0.1.md) and [roadmap](ROADMAP.md).
+
+Last updated 2026-12-13 after Phase 05 verification.

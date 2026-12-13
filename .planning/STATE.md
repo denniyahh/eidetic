@@ -6,10 +6,10 @@ current_phase: 6
 current_phase_name: Profiles and targets
 status: planning
 stopped_at: Phase 05 complete, ready to plan Phase 6
-last_updated: "2026-12-13T14:27:01.748Z"
+last_updated: "2026-12-13T14:28:15.708Z"
 last_activity: 2026-12-13
 last_activity_desc: Phase 05 complete, transitioned to Phase 6
-state_head: 678defda917740cab5c5b639b9bdaa3f993c10ae
+state_head: 1462cc21ef128623cea01e1c2f90a36deb039a9f
 progress:
   total_phases: 9
   completed_phases: 1
@@ -22,7 +22,11 @@ progress:
 
 ## Project Reference
 
-See [PRD](../docs/PRD-v0.1.md) and [strategy](MILESTONE-STRATEGY.md).
+See [PROJECT.md](PROJECT.md), updated 2026-12-13, and the [milestone strategy](MILESTONE-STRATEGY.md).
+
+**Core value** Developers can understand what changed and decide what to reproduce before modifying a target.
+
+**Current focus** Profiles and targets.
 
 ## Current Position
 
@@ -30,6 +34,7 @@ Phase: 6 — Profiles and targets
 Plan: Not started
 Status: Ready to plan
 Last activity: 2026-12-13 — Phase 05 complete, transitioned to Phase 6
+Progress: [████████████████████] 3/3 plans (100%)
 
 ## Decisions
 
@@ -38,7 +43,7 @@ Last activity: 2026-12-13 — Phase 05 complete, transitioned to Phase 6
 
 ## Session Continuity
 
-Last session: 2026-12-13T14:02:41.232Z
+Last session: 2026-12-13T14:28:15.510Z
 Stopped at: Phase 05 complete, ready to plan Phase 6
 Resume file: None
 

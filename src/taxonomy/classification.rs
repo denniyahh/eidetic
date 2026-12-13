@@ -379,6 +379,8 @@ mod tests {
 
     #[test]
     fn each_dimension_changes_only_its_own_evidence() {
+        type ChangeDimension = fn(&mut Dimensions);
+
         let base = Observation {
             dimensions: Dimensions {
                 importance: Observed("high"),
@@ -388,7 +390,7 @@ mod tests {
         };
         let dims = base.dimensions;
         let baseline = serde_json::to_value(classify(base).unwrap()).unwrap();
-        let changes: [(&str, fn(&mut Dimensions)); 10] = [
+        let changes: [(&str, ChangeDimension); 10] = [
             ("scope", |dims| dims.scope = Observed("user")),
             ("ownership", |dims| dims.ownership = Observed("user")),
             ("portability", |dims| dims.portability = Observed("target")),

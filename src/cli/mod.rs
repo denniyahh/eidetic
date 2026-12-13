@@ -1,4 +1,4 @@
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
@@ -24,6 +24,30 @@ pub enum Commands {
     Project(ProjectCommands),
     /// Bidirectional synchronization with the central configuration repository
     Sync(SyncArgs),
+    /// Inspect synthetic component classifications
+    Taxonomy(TaxonomyCommands),
+}
+
+#[derive(Args, Debug)]
+pub struct TaxonomyCommands {
+    #[command(subcommand)]
+    pub action: TaxonomyAction,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum TaxonomyAction {
+    /// Show the embedded taxonomy demonstration
+    Demo {
+        /// Output format
+        #[arg(long, value_enum, default_value = "text")]
+        format: TaxonomyFormat,
+    },
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum TaxonomyFormat {
+    Text,
+    Json,
 }
 
 #[derive(Args, Debug)]

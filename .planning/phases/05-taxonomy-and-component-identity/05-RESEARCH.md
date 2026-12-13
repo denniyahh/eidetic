@@ -41,7 +41,7 @@ Keep the existing command handlers and sync state intact. The current dispatcher
 <phase_requirements>
 ## Phase Requirements
 
-[CITED: .planning/workstreams/eidetic/REQUIREMENTS.md:7-9]
+[CITED: .planning/REQUIREMENTS.md:7-9]
 
 | ID | Description | Research support |
 |---|---|---|
@@ -83,7 +83,7 @@ Use ordered typed keys and explicit endpoint lookups. Avoid delimiter-joined ide
 ## Common Pitfalls
 
 - A single combined before/after index mistakes an upgrade for ambiguity. Assert equality between batches and rejection within one batch. [CITED: 05-CONTEXT.md:20-22]
-- Changing several fields in one fixture hides missing key dimensions. Vary each independently, including two slots under one provider and scope. [CITED: .planning/workstreams/eidetic/ROADMAP.md:29-35]
+- Changing several fields in one fixture hides missing key dimensions. Vary each independently, including two slots under one provider and scope. [CITED: .planning/ROADMAP.md:29-35]
 - A shared capability is insufficient proof of interchangeable providers. A missing observation is insufficient proof of deletion. [CITED: docs/ENVIRONMENT_HISTORY.md:9,48-50]
 - Do not claim full A1, A6, A8 or A9 acceptance from fixture tests. Digests, policy, resolution and exports have separate milestones. [CITED: docs/PRD-v0.1.md:93-116]
 

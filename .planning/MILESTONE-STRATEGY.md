@@ -1,6 +1,6 @@
 # Eidetic product milestones
 
-The [candidate PRD](../../../docs/PRD-v0.1.md) defines the approved first milestone. Version labels are planning identifiers. Later milestones depend on evidence from the preceding one.
+The [candidate PRD](../docs/PRD-v0.1.md) defines the approved first milestone. Version labels are planning identifiers. Later milestones depend on evidence from the preceding one.
 
 | Milestone | User outcome | Exit evidence |
 |---|---|---|
@@ -10,4 +10,4 @@ The [candidate PRD](../../../docs/PRD-v0.1.md) defines the approved first milest
 | v0.4 Fleet Management | Coordinate linked targets and independent clones | Roll out a baseline in stages, handle an offline target and pause on a conflicting override |
 | v0.5 Optimization | Simplify a fleet using opt-in utilization evidence | Explain recommendations, preserve required tools and demonstrate that unknown usage never authorizes removal |
 
-Keep UDE project sync compatible. The legacy roadmap, prior verification reports and deferred Windows and Git policy items remain in the parent planning directory. Review those items before provisioning real machines. Revisit provider choices, retention, budget thresholds and equivalence checks during their owning phases.
+Keep UDE project sync compatible. The legacy roadmap, prior verification reports and deferred Windows and Git policy items are archived in [the UDE planning snapshot](archive/ude/ROADMAP.md). Review those items before provisioning real machines. Revisit provider choices, retention, budget thresholds and equivalence checks during their owning phases.

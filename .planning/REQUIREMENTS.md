@@ -1,98 +1,81 @@
-# Requirements: Universal Development Environment (UDE)
+# Requirements: Eidetic
 
-**Defined:** 2026-10-12
-**Core Value:** Reliable, hermetic, bidirectional developer environment and agent baseline synchronization with cryptographic ancestor state tracking and zero credential leakage.
+## v0.1 Requirements
 
-## v1 Requirements
+### Taxonomy and component identity
 
-Requirements for initial release, mapping directly to remediation tracks from [`docs/REMEDIATION_PLAN.md`](file:///home/denniyahh/Github/universal-dev-env/docs/REMEDIATION_PLAN.md).
+- [ ] **TAX-01**: Classify components using independent dimensions with explicit unknowns, including ownership, portability, sensitivity and utilization.
+- [ ] **TAX-02**: An upgrade retains identity while parallel installations remain distinct, even across scopes.
+- [ ] **TAX-03**: Represent dependencies and provider alternatives without assuming functional equivalence. Reject ambiguous identities and broken references.
 
-### Sync Engine & State Hermeticity (Track 1)
+### Profiles and targets
 
-- [x] **SYNC-01**: `pull_updates` tracks deletion tombstones in `.ude/state.json` to propagate upstream deletions cleanly without resurrecting deleted files.
-- [x] **SYNC-02**: Synchronization materialization uses a two-phase transactional staging directory before atomically updating project working trees.
-- [x] **SYNC-03**: All subprocess executions (`git`, `gh`) enforce bounded timeouts (30s-60s) with active process cancellation to prevent hangs.
-- [x] **SYNC-04**: Cryptographic SHA-256 ancestor hash calculation normalizes CRLF line endings to prevent false drift detection across platforms.
-- [x] **SYNC-05**: Divergent 3-way conflicts generate structured `.conflict` files with standard Myers conflict markers while preserving user modifications.
-- [x] **SYNC-06**: `push_to_remote` reconciles push candidates safely and verifies branch head continuity before publishing.
+- [ ] **PROF-01**: Standalone and linked profiles pin a revision. Resolve inheritance and omissions with per-value provenance and reject cycles.
+- [ ] **PROF-02**: Targets retain independent identities, profile assignments and history. Preview conflicting parent updates without advancing children.
 
-### Sanitizer, Boundaries & Security (Track 2)
+### Canonical representation and privacy
 
-- [x] **SEC-01**: `Sanitizer` calculates Shannon entropy to detect high-entropy tokens and raw Base64 credentials lacking obvious prefixes.
-- [x] **SEC-02**: Outbound content screening expands regex token patterns to cover full Gitleaks secret categories before git staging.
-- [x] **SEC-03**: Path parameterization enforces strict word and punctuation boundaries (`\b` and path delimiters) to prevent partial substring corruption.
-- [x] **SEC-04**: Sanitizer verifies token substitution reversibility between templated placeholders and local machine environments.
-- [x] **SEC-05**: TypeSafe semantic drift evaluation fails closed below 0.85 confidence or 0.20 top-two margin, and never transmits unscanned or local-only content.
+- [ ] **DATA-01**: Stable versioned digests ignore enumeration order and volatile metadata. Explain incompatible schema versions.
+- [ ] **DATA-02**: Keep records local, redact before retention, use references for sensitive inputs, and require explicit content retention and export choices.
 
-### Doctor & CLI Hardening (Track 3)
+### System discovery
 
-- [x] **CLI-01**: Host doctor implements strict OpenSSH public key parser validating `ssh-ed25519` key structures; the comment after the key is free text and is accepted as is, as OpenSSH does.
-- [x] **CLI-02**: Doctor audits both filesystem executable permissions and Git index mode flags (`100755` vs `100644`) for all repository hooks.
-- [x] **CLI-03**: Repo doctor canonicalizes relative include paths relative to the Git repository root (`.git/`) to prevent false warnings in subdirectories.
-- [x] **CLI-04**: All CLI subcommands enforce the strict POSIX exit code contract (`0` = clean, `1` = warning/drift, `2` = critical failure).
+- [ ] **SCAN-01**: Read-only Fedora collectors cover requested layers, applications, tools, runtimes, selected configuration, project manifests, directory presence and user services.
+- [ ] **SCAN-02**: Expose selectable scopes, exclusions, provenance, unclassified observations and per-collector coverage. A failed collector leaves other results usable.
 
-### Templates, Archetypes & Manifest (Track 4)
+### Snapshots and history
 
-- [x] **TMPL-01**: All hardcoded personal repository references (`github.com/d10475u5/...`) are decoupled into parameterized `.ude.toml` and manifest variables.
-- [x] **TMPL-02**: Project re-initialization detects existing customized files and creates timestamped backups before applying template updates.
-- [x] **TMPL-03**: Minijinja template rendering enables strict undefined variable checking, failing fast with descriptive context on missing variables.
-- [x] **TMPL-04**: System wires `.ude.toml` configuration loading, establishing explicit precedence between project settings and global defaults.
+- [ ] **HIST-01**: Save immutable snapshots and named baselines atomically with coverage and profile revision. Preserve the last good state through interrupted writes.
+- [ ] **HIST-02**: Compare retained scans after later edits and bound retries for unstable observations. Retain the last complete observation per scope.
 
-## v2 Requirements
+### Semantic diffs and profile editing
 
-Deferred to future releases.
+- [ ] **DIFF-01**: Compare targets, revisions and desired state. Distinguish intent, substitutions, unknowns, unmanaged additions and drift in JSON and human-readable reports.
+- [ ] **DIFF-02**: Select, promote, revert or omit individual settings with impact previews. Preserve historical observations and unrelated overrides.
 
-### Advanced Sync & Mesh
+### Optional monitoring and reconciliation
 
-- **SYNC-V2-01**: Multi-remote mesh synchronization across distributed developer forks.
-- **SYNC-V2-02**: Sparse checkout synchronization for monorepo environments.
+- [ ] **MON-01**: Pause and resume optional monitoring within measured resource budgets. Events trigger reobservation, with full reconciliation after uncertain gaps.
+- [ ] **MON-02**: Report net differences and unknown intervals without inventing event times. Missing coverage cannot establish deletion.
 
-### Advanced Security
+### Platform resolution and clone previews
 
-- **SEC-V2-01**: Hardware security key (FIDO2/YubiKey) touch-policy enforcement in doctor checks.
-- **SEC-V2-02**: Automatic pre-receive hook installation on remote Git servers.
+- [ ] **CLONE-01**: Create linked or independent profiles from selected declared components and dependencies. Review local additions and omit host-bound identity.
+- [ ] **CLONE-02**: Pin resolver inputs, explain exact, substitute, partial, manual and unavailable outcomes and separate required gaps. Preview changes without applying them.
 
-## Out of Scope
+### Multi-machine acceptance
 
-Explicitly excluded to maintain high assurance and zero complexity creep.
+- [ ] **UAT-01**: Run the PRD journey on representative Fedora and macOS machines plus VM and Docker fixtures, including offline catch-up and profile conflicts.
+- [ ] **UAT-02**: Record A1–A10 with target, revision and outcome. Confirm repeatable previews, JSON and Markdown agreement and operation with monitoring disabled.
 
-| Feature | Reason |
-|---------|--------|
-| Background Daemon / FS Watcher | Prevents process leaks, CPU spin, and file lock contention on immutable Linux hosts |
-| Web UI / Cloud SaaS Backend | UDE is strictly decentralized and Git-backed; no centralized server dependencies |
-| Interactive TUI Wizard | All workflows operate via standard CLI flags or structured JSON for agent and CI automation |
+## Future requirements
+
+Provisioning, rollback, fleet rollout and opt-in optimization follow the [milestone strategy](MILESTONE-STRATEGY.md).
+
+## Out of scope
+
+No installation or remediation of target software, unattended publication, raw credential retention or mandatory background service. Preserve the current ude command and project state format.
 
 ## Traceability
 
-Which phases cover which requirements. Updated during roadmap creation.
-
 | Requirement | Phase | Status |
-|-------------|-------|--------|
-| SYNC-01 | Phase 1 | Complete |
-| SYNC-02 | Phase 1 | Complete |
-| SYNC-03 | Phase 1 | Complete |
-| SYNC-04 | Phase 1 | Complete |
-| SYNC-05 | Phase 1 | Complete |
-| SYNC-06 | Phase 1 | Complete |
-| SEC-01 | Phase 2 | Complete |
-| SEC-02 | Phase 2 | Complete |
-| SEC-03 | Phase 2 | Complete |
-| SEC-04 | Phase 2 | Complete |
-| CLI-01 | Phase 3 | Complete |
-| CLI-02 | Phase 3 | Complete |
-| CLI-03 | Phase 3 | Complete |
-| CLI-04 | Phase 3 | Complete |
-| SEC-05 | Phase 3 | Complete |
-| TMPL-01 | Phase 4 | Complete |
-| TMPL-02 | Phase 4 | Complete |
-| TMPL-03 | Phase 4 | Complete |
-| TMPL-04 | Phase 4 | Complete |
-
-**Coverage:**
-- v1 requirements: 19 total
-- Mapped to phases: 19
-- Unmapped: 0
-
----
-*Requirements defined: 2026-10-12*
-*Last updated: 2026-10-12 after initialization*
+|---|---|---|
+| TAX-01 | Phase 5 | Pending |
+| TAX-02 | Phase 5 | Pending |
+| TAX-03 | Phase 5 | Pending |
+| PROF-01 | Phase 6 | Pending |
+| PROF-02 | Phase 6 | Pending |
+| DATA-01 | Phase 7 | Pending |
+| DATA-02 | Phase 7 | Pending |
+| SCAN-01 | Phase 8 | Pending |
+| SCAN-02 | Phase 8 | Pending |
+| HIST-01 | Phase 9 | Pending |
+| HIST-02 | Phase 9 | Pending |
+| DIFF-01 | Phase 10 | Pending |
+| DIFF-02 | Phase 10 | Pending |
+| MON-01 | Phase 11 | Pending |
+| MON-02 | Phase 11 | Pending |
+| CLONE-01 | Phase 12 | Pending |
+| CLONE-02 | Phase 12 | Pending |
+| UAT-01 | Phase 13 | Pending |
+| UAT-02 | Phase 13 | Pending |

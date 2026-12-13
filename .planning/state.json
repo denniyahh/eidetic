@@ -1,0 +1,58 @@
+{
+  "contract": "1.0.0",
+  "flavor": "core",
+  "milestone": "v0.1 — Discovery and Version Control",
+  "phases": [
+    {
+      "number": "5",
+      "name": "Taxonomy and component identity",
+      "status": "complete"
+    },
+    {
+      "number": "6",
+      "name": "Profiles and targets",
+      "status": "pending"
+    },
+    {
+      "number": "7",
+      "name": "Canonical representation and privacy",
+      "status": "pending"
+    },
+    {
+      "number": "8",
+      "name": "System discovery",
+      "status": "pending"
+    },
+    {
+      "number": "9",
+      "name": "Snapshots and history",
+      "status": "pending"
+    },
+    {
+      "number": "10",
+      "name": "Semantic diffs and profile editing",
+      "status": "pending"
+    },
+    {
+      "number": "11",
+      "name": "Optional monitoring and reconciliation",
+      "status": "pending"
+    },
+    {
+      "number": "12",
+      "name": "Platform resolution and clone previews",
+      "status": "pending"
+    },
+    {
+      "number": "13",
+      "name": "Multi-machine acceptance",
+      "status": "pending"
+    }
+  ],
+  "next": {
+    "command": "/gsd-progress --next",
+    "label": "Advance to the next step (plan phase 6)",
+    "reason": "Phase 2 of 9 — needs a plan"
+  },
+  "updated_at": "2026-12-13T14:27:01.778Z"
+}

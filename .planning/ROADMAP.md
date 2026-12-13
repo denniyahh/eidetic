@@ -10,7 +10,7 @@ Phases 5–13.
 
 ## Phases
 
-- [ ] **Phase 5: Taxonomy and component identity** — Give developers a stable vocabulary for comparing installations across targets.
+- [x] **Phase 5: Taxonomy and component identity** — Give developers a stable vocabulary for comparing installations across targets. (completed 2026-12-13)
 - [ ] **Phase 6: Profiles and targets** — Let users declare shared intent and explicit differences before a machine exists.
 - [ ] **Phase 7: Canonical representation and privacy** — Make equivalent content comparable and safe to retain.
 - [ ] **Phase 8: System discovery** — Produce a useful inventory under current user permissions without setup.
@@ -33,7 +33,7 @@ Phases 5–13.
 3. Represent dependencies and provider alternatives without assuming functional equivalence. Reject ambiguous identities and broken references.
 
 PRD acceptance coverage — A1, A6, A8.
-**Plans**: 3/3 plans executed
+**Plans**: 3/3 plans complete
 
 Plans:
 **Wave 1**
@@ -145,7 +145,7 @@ PRD acceptance coverage — A1–A10.
 
 | Phase | Plans Complete | Status | Completed |
 |---|---|---|---|
-| 5. Taxonomy and component identity | 3/3 | In Progress | - |
+| 5. Taxonomy and component identity | 3/3 | Complete    | 2026-12-13 |
 | 6. Profiles and targets | 0/0 | Not started | - |
 | 7. Canonical representation and privacy | 0/0 | Not started | - |
 | 8. System discovery | 0/0 | Not started | - |

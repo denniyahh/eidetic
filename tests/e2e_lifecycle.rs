@@ -368,6 +368,89 @@ fn test_taxonomy_parallel_installs() {
     assert!(fs::read_dir(root.path()).unwrap().next().is_none());
 }
 
+#[test]
+fn test_taxonomy_relationships_show_gaps() {
+    let root = tempdir().expect("create empty demo working directory");
+    let json = taxonomy_command(root.path())
+        .args(["taxonomy", "demo", "--format", "json"])
+        .output()
+        .expect("run JSON taxonomy demo");
+    assert!(json.status.success());
+    assert!(json.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON report");
+    let graph = report["relationships"]
+        .as_array()
+        .and_then(|graphs| {
+            graphs
+                .iter()
+                .find(|graph| graph["batch"] == "fedora-before")
+        })
+        .expect("demo must include the Fedora installation relationships");
+    let rows = report["rows"].as_array().expect("report rows");
+    let key = |name| {
+        &rows
+            .iter()
+            .find(|row| {
+                row["batch"] == "fedora-before"
+                    && row["name"] == name
+                    && row["scope"]["value"] == "system"
+            })
+            .expect("relationship endpoint")["installation_key"]
+    };
+    let viewer = key("org.example.Viewer");
+    let overlay = key("example-overlay");
+    assert!(viewer.is_object());
+    assert!(overlay.is_object());
+    assert_eq!(
+        graph["edges"],
+        serde_json::json!([
+            {"kind": "depends-on", "installation": viewer, "dependency": overlay},
+            {"kind": "requires", "installation": viewer, "capability": "document-preview"},
+            {"kind": "requires", "installation": viewer, "capability": "offline-index"},
+            {"kind": "provides", "installation": overlay, "capability": "document-preview"}
+        ])
+    );
+    assert_eq!(
+        graph["capabilities"],
+        serde_json::json!([
+            {
+                "id": "document-preview",
+                "acceptance_check": {"status": "named", "name": "preview-roundtrip"},
+                "provider_status": "unverified",
+                "providers": [{"installation": overlay, "status": "unverified"}]
+            },
+            {
+                "id": "offline-index",
+                "acceptance_check": {"status": "missing-check"},
+                "provider_status": "missing-provider",
+                "providers": []
+            }
+        ])
+    );
+
+    let human = taxonomy_command(root.path())
+        .args(["taxonomy", "demo"])
+        .output()
+        .expect("run text taxonomy demo");
+    assert!(human.status.success());
+    assert!(human.stderr.is_empty());
+    let human = String::from_utf8(human.stdout).expect("UTF-8 text");
+    let viewer = "applications/org.example.Viewer@fedora-workstation/system/flatpak/viewer-primary";
+    let overlay = "packages/example-overlay@fedora-workstation/system/rpm-ostree/overlay";
+    for expected in [
+        format!("edge | fedora-before | depends-on | {viewer} | {overlay}"),
+        format!("edge | fedora-before | requires | {viewer} | document-preview"),
+        format!("edge | fedora-before | requires | {viewer} | offline-index"),
+        format!("edge | fedora-before | provides | {overlay} | document-preview"),
+        "capability | fedora-before | document-preview | check=preview-roundtrip | providers=unverified".to_owned(),
+        format!("provider | fedora-before | document-preview | {overlay} | unverified"),
+        "capability | fedora-before | offline-index | check=missing-check | providers=missing-provider".to_owned(),
+    ] {
+        assert!(human.lines().any(|line| line == expected), "missing {expected}");
+    }
+    assert!(fs::read_dir(root.path()).unwrap().next().is_none());
+}
+
 /// The only git Command constructor in this file: ignores inherited repo-local
 /// variables, reads `global_config` as its only global config, never prompts.
 fn scrubbed_git(dir: &Path, global_config: &Path) -> Command {

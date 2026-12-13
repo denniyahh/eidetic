@@ -1,6 +1,6 @@
 ---
 phase: 05-taxonomy-and-component-identity
-verified: 2026-12-13T14:24:38Z
+verified: 2026-12-13T15:12:02Z
 status: passed
 score: 12/12 must-haves verified
 behavior_unverified: 0
@@ -27,14 +27,14 @@ covered_files:
   - src/taxonomy/mod.rs
   - src/taxonomy/relationships.rs
   - tests/e2e_lifecycle.rs
-covered_digest: "v4:sha256:24efaed787ca05eef43944ea8dbd79be6cef69ab7bf05ec46d9f51b3383384e4"
+covered_digest: "v4:sha256:dbf52c9906f76856626872ea808ec327e9049901127a571579a2ad539b0700f1"
 ---
 
 # Phase 05 Verification — Taxonomy and component identity
 
 **Phase goal** Give developers a stable vocabulary for comparing installations across targets.
 
-**Outcome** The three roadmap criteria and nine plan assertions pass at implementation commit `d572059`. The planning head `cfc3411` has the same source, tests and Cargo inputs. The verified Linux executable renders both its synthetic Fedora and macOS fixture data.
+**Outcome** The three roadmap criteria and nine plan assertions pass on Fedora at `fde15f7`. That commit adds a declaration-only capability regression test to implementation `d572059`. The planning head `7e9843a` has the same source, tests and Cargo inputs as `fde15f7`. The verified Linux executable renders synthetic Fedora and macOS fixture data.
 
 ## Goal achievement
 
@@ -50,7 +50,7 @@ covered_digest: "v4:sha256:24efaed787ca05eef43944ea8dbd79be6cef69ab7bf05ec46d9f5
 | 05-02 | Parallel installations separate on target, scope, principal, provider and slot. | Verified | The parallel installation binary test and `changing_each_identity_part_distinguishes_the_installation` check each key field. |
 | 05-02 | Missing identity stays unresolved. Ambiguous batches yield a stable diagnostic and withhold the report. | Verified | `missing_identity_evidence_never_enters_the_index` and the duplicate-key test remove or change only the relevant key evidence. The duplicate test reverses inputs and then restores a valid second slot. |
 | 05-03 | Both targets show dependencies, capability requirements and provider candidates as unverified. | Verified | The relationship and cross-target binary tests assert expected edge values and provider statuses. The verifier observed four Fedora edges and six macOS edges in the Linux report. |
-| 05-03 | A missing endpoint yields a stable error. A capability without a provider yields a visible gap. | Verified | The endpoint unit test removes and restores both endpoints of every edge. Capability declaration and ordering tests cover missing or duplicate declarations and stable diagnostics. The CLI reports `offline-index` as `missing-provider`. |
+| 05-03 | A missing endpoint yields a stable error. A capability without a provider yields a visible gap. | Verified | The endpoint unit test removes and restores both endpoints of every edge. Capability declaration and ordering tests cover missing or duplicate declarations and stable diagnostics. The CLI reports `offline-index` as `missing-provider`. The declaration-only regression confirms that a batch with a capability and zero edges still reports the provider gap. |
 | 05-03 | Both formats remain equivalent across repeated runs and leave isolated roots untouched. | Verified | `test_taxonomy_cross_platform_is_read_only` compares output bytes, field values and the before-and-after directory tree. The independent CLI check also left its empty root untouched. |
 
 ## Implementation and wiring
@@ -68,14 +68,20 @@ GSD artifact checks passed all 14 declarations across eight distinct Rust files.
 
 ## Behavioral evidence
 
-- The verifier independently ran ten named nextest cases through the existing Cargo build. Each selected one test, exited 0 and passed its assertion. Cases included class evidence, dimension isolation, upgrades, parallel installs, duplicate rejection, dangling endpoints, provider gaps, cross-target isolation, inadmissible data and literal missing-state labels.
+- The verifier independently ran ten named nextest cases at `d572059`. Each selected one test, exited 0 and passed its assertion. Cases included class evidence, dimension isolation, upgrades, parallel installs, duplicate rejection, dangling endpoints, provider gaps, cross-target isolation, inadmissible data and literal missing-state labels. On refresh at `fde15f7`, the verifier selected only `declared_capability_without_edges_reports_missing_provider` and it passed.
 - A separate invocation of `target/debug/ude taxonomy demo` rendered 20 Fedora rows and four macOS rows under isolated roots. Default and explicit text outputs matched. Repeated JSON output was byte-identical. Exit status was 0, stderr was empty, and all five version-comparison rows had matching installation-version evidence.
-- The locked Linux workspace nextest run at `d572059` exited 0. All 813 passing JUnit case IDs matched the nonignored nextest inventory. The pre-existing ignored parity generator is outside the taxonomy requirements.
-- The final-source branch-instrumented run exited 0 and passed 24 taxonomy cases. LLVM summaries, including inline unit tests, measured 1,403/1,432 lines and 64/76 branches across the five taxonomy modules. `identity.rs` measured 371/376 lines and 14/16 branches. `relationships.rs` measured 270/275 lines and 28/32 branches.
-- Strict Clippy and formatting passed on the final source. Cargo-machete and the pinned dependency check passed at `3f8cae7`. Both commits use the same Cargo manifest, lockfile and scanner pins. The dependency check reported the existing duplicate and yanked-version warnings.
+- The final locked Fedora workspace nextest run at `fde15f7` exited 0. All 814 passing JUnit case IDs matched the nonignored nextest inventory. The pre-existing ignored parity generator is outside the taxonomy requirements.
+- The branch-instrumented run at `d572059` exited 0 and passed 24 taxonomy cases. Its LLVM summaries include inline unit tests and measured 1,403/1,432 lines and 64/76 branches across the five taxonomy modules. `identity.rs` measured 371/376 lines and 14/16 branches. `relationships.rs` measured 270/275 lines and 28/32 branches. Production code matches `d572059` and these counts predate the new test.
+- Strict Clippy and formatting passed at `fde15f7`. Cargo-machete and the pinned dependency check passed at `3f8cae7`. Both commits use the same Cargo manifest, lockfile and scanner pins. The dependency check reported the existing duplicate and yanked-version warnings.
 - GSD's TDD check passed all three plans with zero violations. Both review regressions failed their intended assertions at `1d55f56` and passed at `d572059`. The independently re-reviewed fixes close CR-01 and WR-01.
 
 The retained local run evidence is under `.gsd/tdd-evidence/05-review/`. No separate shell probe is declared.
+
+### Mutation control
+
+DevFlow question `18f0d499d997642a` asked where to run the two planned mutation checks. The operator, `denniyahh`, authorized the documented `AGENTS_LOCAL_HEAVY=1` override on Fedora, limited to `src/taxonomy/identity.rs` and `src/taxonomy/relationships.rs`. The Mac was under maintenance. The tests ran locally.
+
+At `d572059`, cargo-mutants evaluated 39 mutations across the two files and exited 2. It caught 24, found 14 unviable, and reported one survivor with zero timeouts. The survivor replaced the empty-report guard's `&&` with `||`. At `fde15f7`, the focused unmutated suite passed 25/25 and the targeted rerun caught the same mutant when the declaration-only case failed its expected-report assertion. The targeted command exited 0. Across the two runs, all 25 viable mutants were caught. The evidence is under `.gsd/tdd-evidence/05-review/mutation/`. Verification ledger entry 1 is resolved.
 
 ## Requirements and decisions
 
@@ -95,6 +101,6 @@ The requirement tests are active. They use fixed expected values for key fields,
 
 ## Verification scope
 
-No manual step is necessary for the automated Phase 05 truths. Mutation testing remains unverified because automatic review declined the Mac source transfer before the check ran. Plan 05-03 permits recording unavailable checks, and the unrun check is recorded in `.planning/WINDOWS.md`. Native macOS execution, hosted CI and full milestone acceptance remain unverified. The Linux run provides fixture evidence for PRD A1, A6, A8 and A9.
+No manual step is necessary for the automated Phase 05 truths. Mutation evidence covers the two operator-authorized files and the focused taxonomy suite. Native macOS execution, hosted CI and full milestone acceptance remain unverified. The Linux run provides fixture evidence for PRD A1, A6, A8 and A9.
 
 `05-VALIDATION.md` is omitted from the covered-input fingerprint so DevFlow can rewrite its validation artifact after this report.

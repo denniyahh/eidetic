@@ -216,7 +216,7 @@ pub(super) fn validate(
 mod tests {
     use super::*;
     use crate::cli::TaxonomyFormat;
-    use crate::taxonomy::{Batch, Evidence, fixtures, write_report};
+    use crate::taxonomy::{Batch, Evidence, fixtures, render, write_report};
 
     const FORMATS: [TaxonomyFormat; 2] = [TaxonomyFormat::Text, TaxonomyFormat::Json];
 
@@ -333,6 +333,80 @@ mod tests {
             });
             assert_refused(duplicate, format, "taxonomy.duplicate-capability");
             assert_eq!(output(fedora_before(), format), expected);
+        }
+    }
+
+    #[test]
+    fn whole_demo_is_stable_when_all_inputs_are_reordered() {
+        for format in FORMATS {
+            let expected = render(fixtures::batches(), format).unwrap();
+            let mut batches = fixtures::batches();
+            batches.reverse();
+            for batch in &mut batches {
+                batch.samples.reverse();
+                batch.relationships.capabilities.reverse();
+                batch.relationships.edges.reverse();
+            }
+            assert_eq!(render(batches, format).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn foreign_target_endpoints_stay_unresolved_even_when_present_elsewhere() {
+        for format in FORMATS {
+            let mut batches = fixtures::batches();
+            let [fedora_before, _, macos] = &mut batches;
+            let Edge::DependsOn { installation, .. } = &fedora_before.relationships.edges[0] else {
+                panic!("expected the Fedora dependency fixture");
+            };
+            let Edge::DependsOn { dependency, .. } = &mut macos.relationships.edges[0] else {
+                panic!("expected the macOS dependency fixture");
+            };
+            let original = std::mem::replace(dependency, installation.clone());
+            let mut result = Vec::new();
+            assert_eq!(
+                write_report(batches, format, &mut result),
+                Err("taxonomy.dangling-installation")
+            );
+            assert!(result.is_empty());
+
+            let mut repaired = fixtures::batches();
+            let Edge::DependsOn { dependency, .. } = &mut repaired[2].relationships.edges[0] else {
+                panic!("expected the macOS dependency fixture");
+            };
+            *dependency = original;
+            assert_eq!(
+                render(repaired, format).unwrap(),
+                render(fixtures::batches(), format).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_relationship_evidence_stays_out_of_both_formats() {
+        let marker = concat!("inert", ":", "relationship-control");
+        for format in FORMATS {
+            let expected = output(fedora_before(), format);
+            let mut invalid_check = fedora_before();
+            invalid_check.relationships.capabilities[0].acceptance_check =
+                AcceptanceCheck::Named(marker);
+            assert_refused(invalid_check, format, "taxonomy.invalid-acceptance-check");
+
+            let mut invalid_capability = fedora_before();
+            invalid_capability.relationships.capabilities[0].id = CapabilityId(marker);
+            assert_refused(invalid_capability, format, "taxonomy.dangling-capability");
+            // A standalone declaration also reports its own invalid token.
+            let mut invalid_declaration = fedora_before();
+            invalid_declaration
+                .relationships
+                .capabilities
+                .push(Capability {
+                    id: CapabilityId(marker),
+                    acceptance_check: AcceptanceCheck::MissingCheck,
+                });
+            assert_refused(invalid_declaration, format, "taxonomy.invalid-capability");
+            assert_eq!(output(fedora_before(), format), expected);
+            assert!(!String::from_utf8(expected).unwrap().contains(marker));
         }
     }
 }

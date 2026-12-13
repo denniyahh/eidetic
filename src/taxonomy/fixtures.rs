@@ -5,7 +5,9 @@ use super::relationships::{AcceptanceCheck, Capability, CapabilityId, Edge, Inpu
 use super::{Batch, Sample, Scope, ScopeKind};
 
 const FEDORA_TARGET: &str = "fedora-workstation";
+const MACOS_TARGET: &str = "macos-workstation";
 const DOCUMENT_PREVIEW: CapabilityId = CapabilityId("document-preview");
+const WORKSPACE_SEARCH: CapabilityId = CapabilityId("workspace-search");
 
 fn sample(
     kind: &'static str,
@@ -153,7 +155,7 @@ fn fedora_classifications() -> [Observation; 16] {
     ]
 }
 
-pub(super) fn batches() -> [Batch; 2] {
+pub(super) fn batches() -> [Batch; 3] {
     let [viewer, rest @ ..] = fedora_classifications();
     let viewer = Sample {
         slot: Observed("viewer-primary"),
@@ -205,7 +207,123 @@ pub(super) fn batches() -> [Batch; 2] {
             samples: vec![upgraded],
             relationships: Inputs::default(),
         },
+        macos_batch(),
     ]
+}
+
+fn macos_observation(
+    kind: &'static str,
+    source: &'static str,
+    name: &'static str,
+    value: &'static str,
+    slot: super::Evidence<&'static str>,
+) -> Sample {
+    let mut observation = sample(kind, source, name, value);
+    observation.platform = "macos";
+    observation.dimensions.scope = Observed(Scope::SYSTEM);
+    Sample {
+        slot,
+        ..observation.into()
+    }
+}
+
+fn macos_batch() -> Batch {
+    let mut viewer = macos_observation(
+        "application",
+        "native-app",
+        "org.example.Viewer",
+        "stable",
+        Observed("viewer-primary"),
+    );
+    viewer.observation.dimensions.portability = Observed("cross-target");
+    viewer.observation.dimensions.lifecycle = Observed("installed");
+    viewer.version = Observed("1.0.0");
+
+    Batch {
+        id: "macos-current",
+        target: Observed(MACOS_TARGET),
+        samples: vec![
+            viewer,
+            macos_observation(
+                "dev-tool",
+                "homebrew",
+                "brew-preview",
+                "2.0.0",
+                Observed("preview-brew"),
+            ),
+            macos_observation(
+                "dev-tool",
+                "native-tool",
+                "native-preview",
+                "1.0.0",
+                Observed("preview-native"),
+            ),
+            macos_observation("os-deployment", "fixture-os", "macOS", "example-1", Unknown),
+        ],
+        relationships: macos_relationships(),
+    }
+}
+
+fn macos_relationships() -> Inputs {
+    let viewer = InstallationKey::system(
+        "applications",
+        "org.example.Viewer",
+        MACOS_TARGET,
+        "native-app",
+        "viewer-primary",
+    );
+    let brew = InstallationKey::system(
+        "development-tools",
+        "brew-preview",
+        MACOS_TARGET,
+        "homebrew",
+        "preview-brew",
+    );
+    let native = InstallationKey::system(
+        "development-tools",
+        "native-preview",
+        MACOS_TARGET,
+        "native-tool",
+        "preview-native",
+    );
+    Inputs {
+        capabilities: vec![
+            Capability {
+                id: DOCUMENT_PREVIEW,
+                acceptance_check: AcceptanceCheck::Named("preview-roundtrip"),
+            },
+            Capability {
+                id: WORKSPACE_SEARCH,
+                acceptance_check: AcceptanceCheck::MissingCheck,
+            },
+        ],
+        edges: vec![
+            Edge::DependsOn {
+                installation: viewer.clone(),
+                dependency: native.clone(),
+            },
+            Edge::Requires {
+                installation: viewer.clone(),
+                capability: DOCUMENT_PREVIEW,
+            },
+            Edge::Requires {
+                installation: viewer,
+                capability: WORKSPACE_SEARCH,
+            },
+            Edge::Provides {
+                installation: brew,
+                capability: DOCUMENT_PREVIEW,
+            },
+            Edge::Provides {
+                installation: native.clone(),
+                capability: DOCUMENT_PREVIEW,
+            },
+            Edge::Provides {
+                installation: native,
+                capability: WORKSPACE_SEARCH,
+            },
+        ],
+    }
 }
 
 fn fedora_relationships() -> Inputs {

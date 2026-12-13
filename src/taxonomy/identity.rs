@@ -259,7 +259,7 @@ mod tests {
     };
 
     fn viewer() -> Sample {
-        let [before, _] = fixtures::batches();
+        let [before, ..] = fixtures::batches();
         before.samples[0]
     }
 

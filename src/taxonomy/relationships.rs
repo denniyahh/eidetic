@@ -248,6 +248,24 @@ mod tests {
     }
 
     #[test]
+    fn declared_capability_without_edges_reports_missing_provider() {
+        let inputs = Inputs {
+            capabilities: vec![Capability {
+                id: CapabilityId("example-preview"),
+                acceptance_check: AcceptanceCheck::MissingCheck,
+            }],
+            edges: Vec::new(),
+        };
+        let report = validate("declarations-only", &[], inputs)
+            .unwrap()
+            .expect("a declaration should produce a report");
+        assert_eq!(report.capabilities.len(), 1);
+        assert_eq!(report.capabilities[0].provider_status, "missing-provider");
+        assert!(report.capabilities[0].providers.is_empty());
+        assert!(report.edges.is_empty());
+    }
+
+    #[test]
     fn text_distinguishes_observed_labels_from_missing_evidence() {
         let control = |format| output(fedora_before(), format);
         let named = |format| {

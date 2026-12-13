@@ -480,6 +480,21 @@ fn test_taxonomy_cross_platform_is_read_only() {
     }
     let report: Value = serde_json::from_str(&json).unwrap();
     let rows = report["rows"].as_array().unwrap();
+    let version_rows: Vec<_> = rows
+        .iter()
+        .filter(|row| row["comparison"]["field"] == "version")
+        .collect();
+    assert!(
+        !version_rows.is_empty(),
+        "demo must compare observed versions"
+    );
+    for row in version_rows {
+        assert_eq!(
+            row["comparison"]["value"], row["version"],
+            "version evidence about {} must agree",
+            row["name"]
+        );
+    }
     let mac: Vec<_> = rows
         .iter()
         .filter(|row| row["platform"] == "macos")

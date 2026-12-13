@@ -247,6 +247,40 @@ mod tests {
     }
 
     #[test]
+    fn text_distinguishes_observed_labels_from_missing_evidence() {
+        let control = |format| output(fedora_before(), format);
+        let named = |format| {
+            let mut batch = fedora_before();
+            let capability = batch
+                .relationships
+                .capabilities
+                .iter_mut()
+                .find(|capability| {
+                    matches!(capability.acceptance_check, AcceptanceCheck::MissingCheck)
+                })
+                .unwrap();
+            capability.acceptance_check = AcceptanceCheck::Named("missing-check");
+            output(batch, format)
+        };
+        let control_text = String::from_utf8(control(TaxonomyFormat::Text)).unwrap();
+        let named_text = String::from_utf8(named(TaxonomyFormat::Text)).unwrap();
+        assert_ne!(control_text, named_text);
+        assert_ne!(control(TaxonomyFormat::Json), named(TaxonomyFormat::Json));
+
+        for (missing, literal) in [
+            (Evidence::<&str>::Unknown, "unknown"),
+            (Evidence::KnownAbsent, "known-absent"),
+        ] {
+            let observed = Evidence::Observed(literal);
+            assert_ne!(observed.to_string(), missing.to_string());
+            assert_ne!(
+                serde_json::to_value(observed).unwrap(),
+                serde_json::to_value(missing).unwrap()
+            );
+        }
+    }
+
+    #[test]
     fn every_edge_requires_each_installation_in_the_same_batch() {
         for format in FORMATS {
             for (edge, slot) in [

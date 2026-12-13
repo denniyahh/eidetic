@@ -159,9 +159,10 @@ fn checked_scope(scope: Evidence<Scope>) -> Result<Option<ScopeId>, &'static str
         return Ok(None);
     };
     let principal = match (scope.kind, scope.principal) {
-        (_, Evidence::Observed(principal)) => Some(checked_id(principal)?),
+        (ScopeKind::User, Evidence::Observed(principal)) => Some(checked_id(principal)?),
         (ScopeKind::System, Evidence::KnownAbsent) => None,
-        _ => return Ok(None),
+        (_, Evidence::Unknown) => return Ok(None),
+        _ => return Err("taxonomy.invalid-identity"),
     };
     Ok(Some(ScopeId {
         kind: scope.kind,
@@ -174,7 +175,7 @@ fn checked_row(
     target: Evidence<TargetId>,
     sample: Sample,
 ) -> Result<ReportRow, &'static str> {
-    let row = classify(sample.observation)?;
+    let mut row = classify(sample.observation)?;
     let component_id = ComponentId {
         class: row.class,
         name: row.name.clone(),
@@ -205,7 +206,7 @@ fn checked_row(
     } else {
         IdentityStatus::Unresolved
     };
-    let version = row.version_evidence(sample.version);
+    let version = row.reconcile_version(sample.version)?;
     Ok(ReportRow {
         batch,
         installation_key,
@@ -335,6 +336,56 @@ mod tests {
     }
 
     #[test]
+    fn scope_requires_consistent_principal_evidence() {
+        for kind in [ScopeKind::System, ScopeKind::User] {
+            let scope = |principal| checked_scope(Observed(Scope { kind, principal }));
+            assert_eq!(scope(Unknown).unwrap(), None);
+            let (bad, good) = match kind {
+                ScopeKind::System => (Observed("demo-user"), KnownAbsent),
+                ScopeKind::User => (KnownAbsent, Observed("demo-user")),
+            };
+            assert_eq!(scope(bad), Err("taxonomy.invalid-identity"));
+            assert!(scope(good).unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn version_sources_must_agree() {
+        use crate::taxonomy::classification::{InputToken::Reference, SafeReference};
+        let check = |comparable_value, version| {
+            let mut input = viewer();
+            input.observation.kind = "package";
+            input.observation.comparable_value = comparable_value;
+            input.version = version;
+            checked_row("versions", Unknown, input).map(|row| serde_json::to_value(row).unwrap())
+        };
+        let one = Observed(Synthetic("1"));
+        for (comparison, version) in [
+            (one, Observed("2")),
+            (one, KnownAbsent),
+            (KnownAbsent, Observed("1")),
+            (Observed(Reference(SafeReference::Credential)), Unknown),
+            (Unknown, Observed("ref.demo.developer-data")),
+            (Observed(Synthetic("ref.demo.credential")), Unknown),
+        ] {
+            assert_eq!(check(comparison, version), Err("taxonomy.invalid-version"));
+        }
+        for (comparison, version, expected) in [
+            (one, Observed("1"), Observed("1")),
+            (one, Unknown, Observed("1")),
+            (Unknown, Observed("1"), Observed("1")),
+            (KnownAbsent, Unknown, KnownAbsent),
+            (Unknown, KnownAbsent, KnownAbsent),
+            (KnownAbsent, KnownAbsent, KnownAbsent),
+            (Unknown, Unknown, Unknown),
+        ] {
+            let row = check(comparison, version).unwrap();
+            assert_eq!(row["version"], serde_json::to_value(expected).unwrap());
+            assert_eq!(row["comparison"]["value"], row["version"]);
+        }
+    }
+
+    #[test]
     fn changing_each_identity_part_distinguishes_the_installation() {
         let mut original = viewer();
         let scope = Scope {
@@ -349,41 +400,34 @@ mod tests {
         assert!(baseline.is_some());
 
         type CopyPart = fn(&mut Sample, &mut Evidence<TargetId>, Sample, Evidence<TargetId>);
-        let changes: [(&str, CopyPart); 6] = [
+        let changes: [(&str, CopyPart); 5] = [
             ("component", |to, _, from, _| {
                 to.observation.name = from.observation.name
             }),
             ("target", |_, to, _, from| *to = from),
-            ("scope kind", |to, _, from, _| {
-                let (Observed(scope), Observed(source)) = (
-                    &mut to.observation.dimensions.scope,
-                    from.observation.dimensions.scope,
-                ) else {
-                    unreachable!()
-                };
-                scope.kind = source.kind;
-            }),
-            ("principal", |to, _, from, _| {
-                let (Observed(scope), Observed(source)) = (
-                    &mut to.observation.dimensions.scope,
-                    from.observation.dimensions.scope,
-                ) else {
-                    unreachable!()
-                };
-                scope.principal = source.principal;
+            ("scope", |to, _, from, _| {
+                to.observation.dimensions.scope = from.observation.dimensions.scope;
             }),
             ("provider", |to, _, from, _| {
                 to.observation.source = from.observation.source
             }),
             ("slot", |to, _, from, _| to.slot = from.slot),
         ];
+        let mut other_user = original;
+        other_user.observation.dimensions.scope = Observed(Scope {
+            principal: Observed("other-user"),
+            ..scope
+        });
+        let other_key = checked_row("before", target, other_user)
+            .unwrap()
+            .installation_key;
+        assert!(other_key.is_some());
+        assert_ne!(other_key, baseline);
+
         let mut variant = original;
         variant.observation.name = Synthetic("org.example.Other");
         variant.observation.source = "other-provider";
-        variant.observation.dimensions.scope = Observed(Scope {
-            kind: ScopeKind::System,
-            principal: Observed("other-user"),
-        });
+        variant.observation.dimensions.scope = Observed(Scope::SYSTEM);
         variant.slot = Observed("viewer-parallel");
 
         for (part, copy) in changes {

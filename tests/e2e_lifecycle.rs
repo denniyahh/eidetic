@@ -70,6 +70,19 @@ fn taxonomy_command(root: &Path) -> Command {
     command
 }
 
+fn system_viewer<'a>(report: &'a serde_json::Value, batch: &str) -> &'a serde_json::Value {
+    report["rows"]
+        .as_array()
+        .expect("report rows")
+        .iter()
+        .find(|row| {
+            row["batch"] == batch
+                && row["scope"]["value"] == "system"
+                && row["name"] == "org.example.Viewer"
+        })
+        .unwrap_or_else(|| panic!("missing system viewer in {batch}"))
+}
+
 #[test]
 fn test_taxonomy_demo_reports_fedora() {
     let root = tempdir().expect("create empty demo working directory");
@@ -97,12 +110,7 @@ fn test_taxonomy_demo_reports_fedora() {
     assert_eq!(output.lines().count(), 1, "JSON must be compact");
     let report: serde_json::Value = serde_json::from_str(&output).expect("JSON report");
     assert_eq!(report["schema_revision"], 1);
-    let application = report["rows"]
-        .as_array()
-        .expect("report rows")
-        .iter()
-        .find(|row| row["platform"] == "fedora" && row["name"] == "org.example.Viewer")
-        .expect("synthetic Fedora application");
+    let application = system_viewer(&report, "fedora-before");
     assert_eq!(application["class"], "applications");
     assert_eq!(application["source"], "flatpak");
     assert_eq!(application["scope"]["value"], "system");
@@ -116,7 +124,7 @@ fn test_taxonomy_demo_reports_fedora() {
     assert!(human.stderr.is_empty());
     let human = String::from_utf8(human.stdout).expect("UTF-8 text");
     assert!(human.lines().any(|line| {
-        line.contains("fedora")
+        line.contains("batch=fedora-before")
             && line.contains("applications")
             && line.contains("org.example.Viewer")
             && line.contains("scope=system")
@@ -172,10 +180,10 @@ fn test_taxonomy_classes_preserve_unknowns() {
 
     let fedora = |name: &str| {
         rows.iter()
-            .find(|row| row["platform"] == "fedora" && row["name"] == name)
+            .find(|row| row["batch"] == "fedora-before" && row["name"] == name)
             .unwrap_or_else(|| panic!("missing synthetic Fedora row {name}"))
     };
-    let application = fedora("org.example.Viewer");
+    let application = system_viewer(&report, "fedora-before");
     let hardware = fedora("virtualization");
     let preference = fedora("theme");
     let recovery = fedora("recovery-tool");
@@ -217,6 +225,8 @@ fn test_taxonomy_classes_preserve_unknowns() {
     ] {
         assert!(human.lines().any(|line| {
             line.contains(&format!(" | {name} | "))
+                && line.contains("batch=fedora-before")
+                && (name != "org.example.Viewer" || line.contains("scope=system"))
                 && line.contains(&format!("utilization={usage}"))
         }));
     }
@@ -233,18 +243,8 @@ fn test_taxonomy_upgrade_keeps_key() {
     assert!(json.status.success());
     assert!(json.stderr.is_empty());
     let report: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON report");
-    let rows = report["rows"].as_array().expect("report rows");
-    let viewer = |batch| {
-        rows.iter()
-            .find(|row| {
-                row["batch"] == batch
-                    && row["name"] == "org.example.Viewer"
-                    && row["scope"]["value"] == "system"
-            })
-            .unwrap_or_else(|| panic!("demo must retain the Fedora {batch} upgrade observation"))
-    };
-    let before = viewer("fedora-before");
-    let after = viewer("fedora-after");
+    let before = system_viewer(&report, "fedora-before");
+    let after = system_viewer(&report, "fedora-after");
     assert_eq!(before["version"]["value"], "1.0.0");
     assert_eq!(after["version"]["value"], "1.1.0");
     let component = serde_json::json!({"class": "applications", "name": "org.example.Viewer"});
@@ -512,7 +512,7 @@ fn test_taxonomy_cross_platform_is_read_only() {
         20
     );
     let mac_row = |name| *mac.iter().find(|row| row["name"] == name).unwrap();
-    let viewer = mac_row("org.example.Viewer");
+    let viewer = system_viewer(&report, "macos-current");
     let brew = mac_row("brew-preview");
     let native = mac_row("native-preview");
     let release = mac_row("macos");
@@ -527,10 +527,7 @@ fn test_taxonomy_cross_platform_is_read_only() {
             "provider": "native-app", "slot": "viewer-primary"
         })
     );
-    let fedora = rows
-        .iter()
-        .find(|row| row["batch"] == "fedora-after" && row["name"] == "org.example.Viewer")
-        .unwrap();
+    let fedora = system_viewer(&report, "fedora-after");
     assert_eq!(fedora["component_id"], viewer["component_id"]);
     assert_ne!(fedora["installation_key"], viewer["installation_key"]);
     assert_eq!(brew["class"], "development-tools");
@@ -542,7 +539,14 @@ fn test_taxonomy_cross_platform_is_read_only() {
     assert!(release["installation_key"].is_null());
 
     let graphs = report["relationships"].as_array().unwrap();
-    assert_eq!(graphs.len(), 2);
+    assert_eq!(graphs.len(), 3);
+    assert_eq!(
+        graphs[0],
+        serde_json::json!({"batch":"fedora-after","coverage":"uncollected","edges":[],"capabilities":[]})
+    );
+    for graph in &graphs[1..] {
+        assert_eq!(graph["coverage"], "observed");
+    }
     let graph = graphs
         .iter()
         .find(|graph| graph["batch"] == "macos-current")
@@ -576,6 +580,19 @@ fn test_taxonomy_cross_platform_is_read_only() {
         ])
     );
     assert_taxonomy_text_matches_json(&text, &report);
+
+    // Exercise reserved observed labels without changing the embedded fixtures.
+    let mut reserved = report.clone();
+    for (field, value) in [("ownership", "unknown"), ("mutability", "known-absent")] {
+        reserved["rows"][0][field] = serde_json::json!({"state":"observed","value":value});
+    }
+    reserved["relationships"][1]["capabilities"][1]["acceptance_check"] =
+        serde_json::json!({"status":"named","name":"missing-check"});
+    let quoted = text
+        .replacen("ownership=unknown", r#"ownership="unknown""#, 1)
+        .replacen("mutability=unknown", r#"mutability="known-absent""#, 1)
+        .replacen("check=missing-check", r#"check="missing-check""#, 1);
+    assert_taxonomy_text_matches_json(&quoted, &reserved);
 }
 
 fn assert_taxonomy_text_matches_json(text: &str, report: &serde_json::Value) {
@@ -589,7 +606,10 @@ fn assert_taxonomy_text_matches_json(text: &str, report: &serde_json::Value) {
 
     fn evidence(value: &Value) -> String {
         match value["state"].as_str().expect("evidence state") {
-            "observed" => label(&value["value"]),
+            "observed" => match value["value"].as_str() {
+                Some("unknown" | "known-absent") => value["value"].to_string(),
+                _ => label(&value["value"]),
+            },
             "known-absent" => "known-absent".to_owned(),
             "unknown" => "unknown".to_owned(),
             state => panic!("unexpected evidence state {state}"),
@@ -684,14 +704,30 @@ fn assert_taxonomy_text_matches_json(text: &str, report: &serde_json::Value) {
                 format!("{key}={}", evidence(&row[key]))
             );
         }
+        let key = &row["installation_key"];
+        assert_eq!(
+            row["identity_status"],
+            if key.is_null() {
+                "unresolved"
+            } else {
+                "resolved"
+            }
+        );
         assert_eq!(
             columns.next().unwrap(),
-            format!("installation={}", installation(&row["installation_key"]))
+            format!("installation={}", installation(key))
         );
         assert_eq!(columns.next(), None);
     }
     for graph in report["relationships"].as_array().unwrap() {
         let batch = label(&graph["batch"]);
+        assert_eq!(
+            lines.next().unwrap(),
+            format!(
+                "relationships | {batch} | coverage={}",
+                label(&graph["coverage"])
+            )
+        );
         for edge in graph["edges"].as_array().unwrap() {
             let kind = label(&edge["kind"]);
             let from = installation(&edge["installation"]);
@@ -709,6 +745,7 @@ fn assert_taxonomy_text_matches_json(text: &str, report: &serde_json::Value) {
             let id = label(&capability["id"]);
             let check = &capability["acceptance_check"];
             let check = match check["status"].as_str() {
+                Some("named") if check["name"] == "missing-check" => check["name"].to_string(),
                 Some("named") => label(&check["name"]),
                 Some("missing-check") => "missing-check".to_owned(),
                 status => panic!("unexpected acceptance check {status:?}"),

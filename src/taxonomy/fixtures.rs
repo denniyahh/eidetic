@@ -199,13 +199,13 @@ pub(super) fn batches() -> [Batch; 3] {
                 .into_iter()
                 .chain(other_samples)
                 .collect(),
-            relationships: fedora_relationships(),
+            relationships: Some(fedora_relationships()),
         },
         Batch {
             id: "fedora-after",
             target,
             samples: vec![upgraded],
-            relationships: Inputs::default(),
+            relationships: None,
         },
         macos_batch(),
     ]
@@ -260,7 +260,7 @@ fn macos_batch() -> Batch {
             ),
             macos_observation("os-deployment", "fixture-os", "macOS", "example-1", Unknown),
         ],
-        relationships: macos_relationships(),
+        relationships: Some(macos_relationships()),
     }
 }
 

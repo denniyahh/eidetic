@@ -112,7 +112,7 @@ struct Batch {
     id: &'static str,
     target: Evidence<&'static str>,
     samples: Vec<Sample>,
-    relationships: relationships::Inputs,
+    relationships: Option<relationships::Inputs>,
 }
 
 #[derive(Serialize)]
@@ -135,12 +135,11 @@ fn render(
             issues.insert("taxonomy.duplicate-batch");
         }
         let id = batch.id;
-        let inputs = std::mem::take(&mut batch.relationships);
+        let inputs = batch.relationships.take();
         match identity::index_batch(batch) {
             Ok(batch_rows) => {
                 match relationships::validate(id, &batch_rows, inputs) {
-                    Ok(Some(report)) => relationships.push(report),
-                    Ok(None) => {}
+                    Ok(report) => relationships.push(report),
                     Err(code) => {
                         issues.insert(code);
                     }

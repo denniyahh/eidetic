@@ -101,6 +101,7 @@ struct CapabilityReport {
 #[derive(Serialize)]
 pub(super) struct BatchReport {
     pub(super) batch: &'static str,
+    coverage: &'static str,
     edges: BTreeSet<Edge>,
     capabilities: Vec<CapabilityReport>,
 }
@@ -108,6 +109,11 @@ pub(super) struct BatchReport {
 impl BatchReport {
     pub(super) fn write_text(&self, output: &mut String) -> fmt::Result {
         let batch = self.batch;
+        writeln!(
+            output,
+            "relationships | {batch} | coverage={}",
+            self.coverage
+        )?;
         for edge in &self.edges {
             edge.write_text(output, batch)?;
         }
@@ -134,12 +140,14 @@ impl BatchReport {
 pub(super) fn validate(
     batch: &'static str,
     rows: &[ReportRow],
-    inputs: Inputs,
-) -> Result<Option<BatchReport>, &'static str> {
-    if inputs.capabilities.is_empty() && inputs.edges.is_empty() {
-        return Ok(None);
-    }
-
+    inputs: Option<Inputs>,
+) -> Result<BatchReport, &'static str> {
+    let coverage = if inputs.is_some() {
+        "observed"
+    } else {
+        "uncollected"
+    };
+    let inputs = inputs.unwrap_or_default();
     let installations: BTreeSet<&InstallationKey> = rows
         .iter()
         .filter_map(|row| row.installation_key.as_ref())
@@ -166,6 +174,10 @@ pub(super) fn validate(
         }
     }
 
+    // Resolve declaration errors before diagnosing edges derived from them.
+    if let Some(code) = issues.first() {
+        return Err(code);
+    }
     let edges: BTreeSet<Edge> = inputs.edges.into_iter().collect();
     for edge in &edges {
         match edge {
@@ -206,11 +218,12 @@ pub(super) fn validate(
         return Err(code);
     }
 
-    Ok(Some(BatchReport {
+    Ok(BatchReport {
         batch,
+        coverage,
         edges,
         capabilities: capabilities.into_values().collect(),
-    }))
+    })
 }
 
 #[cfg(test)]
@@ -221,6 +234,12 @@ mod tests {
 
     const FORMATS: [TaxonomyFormat; 2] = [TaxonomyFormat::Text, TaxonomyFormat::Json];
 
+    impl Batch {
+        fn graph(&mut self) -> &mut Inputs {
+            self.relationships.as_mut().expect("observed fixture graph")
+        }
+    }
+
     fn fedora_before() -> Batch {
         fixtures::batches()
             .into_iter()
@@ -230,7 +249,7 @@ mod tests {
 
     fn one_edge(index: usize) -> Batch {
         let mut batch = fedora_before();
-        batch.relationships.edges = vec![batch.relationships.edges.remove(index)];
+        batch.graph().edges = vec![batch.graph().edges.remove(index)];
         batch
     }
 
@@ -248,6 +267,26 @@ mod tests {
     }
 
     #[test]
+    fn observed_empty_graph_is_reported() {
+        let empty = || {
+            let mut batch = fedora_before();
+            batch.relationships = Some(Inputs::default());
+            batch
+        };
+        let json: serde_json::Value =
+            serde_json::from_slice(&output(empty(), TaxonomyFormat::Json)).unwrap();
+        assert_eq!(
+            json["relationships"],
+            serde_json::json!([{"batch":"fedora-before","coverage":"observed","edges":[],"capabilities":[]}])
+        );
+        assert!(
+            String::from_utf8(output(empty(), TaxonomyFormat::Text))
+                .unwrap()
+                .contains("relationships | fedora-before | coverage=observed")
+        );
+    }
+
+    #[test]
     fn declared_capability_without_edges_reports_missing_provider() {
         let inputs = Inputs {
             capabilities: vec![Capability {
@@ -256,9 +295,7 @@ mod tests {
             }],
             edges: Vec::new(),
         };
-        let report = validate("declarations-only", &[], inputs)
-            .unwrap()
-            .expect("a declaration should produce a report");
+        let report = validate("declarations-only", &[], Some(inputs)).unwrap();
         assert_eq!(report.capabilities.len(), 1);
         assert_eq!(report.capabilities[0].provider_status, "missing-provider");
         assert!(report.capabilities[0].providers.is_empty());
@@ -271,7 +308,7 @@ mod tests {
         let named = |format| {
             let mut batch = fedora_before();
             let capability = batch
-                .relationships
+                .graph()
                 .capabilities
                 .iter_mut()
                 .find(|capability| {
@@ -341,15 +378,15 @@ mod tests {
                 let expected = output(one_edge(edge), format);
                 let mut batch = one_edge(edge);
                 let index = batch
-                    .relationships
+                    .graph()
                     .capabilities
                     .iter()
                     .position(|capability| capability.id == CapabilityId(id))
                     .unwrap();
-                let removed = batch.relationships.capabilities.remove(index);
+                let removed = batch.graph().capabilities.remove(index);
                 let mut restored = one_edge(edge);
-                restored.relationships.capabilities.remove(index);
-                restored.relationships.capabilities.push(removed);
+                restored.graph().capabilities.remove(index);
+                restored.graph().capabilities.push(removed);
                 assert_refused(batch, format, "taxonomy.dangling-capability");
                 assert_eq!(output(restored, format), expected);
             }
@@ -361,26 +398,26 @@ mod tests {
         for format in FORMATS {
             let expected = output(fedora_before(), format);
             let mut batch = fedora_before();
-            batch.relationships.capabilities.reverse();
-            batch.relationships.edges.reverse();
+            batch.graph().capabilities.reverse();
+            batch.graph().edges.reverse();
             assert_eq!(output(batch, format), expected);
 
             for reverse in [false, true] {
                 let mut invalid = fedora_before();
-                invalid.relationships.capabilities.push(Capability {
+                invalid.graph().capabilities.push(Capability {
                     id: CapabilityId("document-preview"),
                     acceptance_check: AcceptanceCheck::MissingCheck,
                 });
                 invalid.samples.remove(0);
                 if reverse {
-                    invalid.relationships.capabilities.reverse();
-                    invalid.relationships.edges.reverse();
+                    invalid.graph().capabilities.reverse();
+                    invalid.graph().edges.reverse();
                 }
-                assert_refused(invalid, format, "taxonomy.dangling-installation");
+                assert_refused(invalid, format, "taxonomy.duplicate-capability");
             }
 
             let mut duplicate = fedora_before();
-            duplicate.relationships.capabilities.push(Capability {
+            duplicate.graph().capabilities.push(Capability {
                 id: CapabilityId("document-preview"),
                 acceptance_check: AcceptanceCheck::MissingCheck,
             });
@@ -397,8 +434,10 @@ mod tests {
             batches.reverse();
             for batch in &mut batches {
                 batch.samples.reverse();
-                batch.relationships.capabilities.reverse();
-                batch.relationships.edges.reverse();
+                if let Some(inputs) = &mut batch.relationships {
+                    inputs.capabilities.reverse();
+                    inputs.edges.reverse();
+                }
             }
             assert_eq!(render(batches, format).unwrap(), expected);
         }
@@ -409,10 +448,10 @@ mod tests {
         for format in FORMATS {
             let mut batches = fixtures::batches();
             let [fedora_before, _, macos] = &mut batches;
-            let Edge::DependsOn { installation, .. } = &fedora_before.relationships.edges[0] else {
+            let Edge::DependsOn { installation, .. } = &fedora_before.graph().edges[0] else {
                 panic!("expected the Fedora dependency fixture");
             };
-            let Edge::DependsOn { dependency, .. } = &mut macos.relationships.edges[0] else {
+            let Edge::DependsOn { dependency, .. } = &mut macos.graph().edges[0] else {
                 panic!("expected the macOS dependency fixture");
             };
             let original = std::mem::replace(dependency, installation.clone());
@@ -424,7 +463,7 @@ mod tests {
             assert!(result.is_empty());
 
             let mut repaired = fixtures::batches();
-            let Edge::DependsOn { dependency, .. } = &mut repaired[2].relationships.edges[0] else {
+            let Edge::DependsOn { dependency, .. } = &mut repaired[2].graph().edges[0] else {
                 panic!("expected the macOS dependency fixture");
             };
             *dependency = original;
@@ -441,22 +480,18 @@ mod tests {
         for format in FORMATS {
             let expected = output(fedora_before(), format);
             let mut invalid_check = fedora_before();
-            invalid_check.relationships.capabilities[0].acceptance_check =
-                AcceptanceCheck::Named(marker);
+            invalid_check.graph().capabilities[0].acceptance_check = AcceptanceCheck::Named(marker);
             assert_refused(invalid_check, format, "taxonomy.invalid-acceptance-check");
 
             let mut invalid_capability = fedora_before();
-            invalid_capability.relationships.capabilities[0].id = CapabilityId(marker);
-            assert_refused(invalid_capability, format, "taxonomy.dangling-capability");
+            invalid_capability.graph().capabilities[0].id = CapabilityId(marker);
+            assert_refused(invalid_capability, format, "taxonomy.invalid-capability");
             // A standalone declaration also reports its own invalid token.
             let mut invalid_declaration = fedora_before();
-            invalid_declaration
-                .relationships
-                .capabilities
-                .push(Capability {
-                    id: CapabilityId(marker),
-                    acceptance_check: AcceptanceCheck::MissingCheck,
-                });
+            invalid_declaration.graph().capabilities.push(Capability {
+                id: CapabilityId(marker),
+                acceptance_check: AcceptanceCheck::MissingCheck,
+            });
             assert_refused(invalid_declaration, format, "taxonomy.invalid-capability");
             assert_eq!(output(fedora_before(), format), expected);
             assert!(!String::from_utf8(expected).unwrap().contains(marker));

@@ -90,12 +90,34 @@ pub(super) struct Row {
 }
 
 impl Row {
-    pub(super) fn version_evidence(&self, fallback: Evidence<&str>) -> Evidence<String> {
-        if self.comparison.field == "version" {
-            self.comparison.value.clone()
+    /// Unknown contributes no evidence. Explicit absence must agree with any other claim.
+    pub(super) fn reconcile_version(
+        &mut self,
+        version: Evidence<&str>,
+    ) -> Result<Evidence<String>, &'static str> {
+        use Evidence::{Observed, Unknown};
+        let version = version.map(str::to_owned);
+        let authoritative = if self.comparison.field == "version" {
+            match (&self.comparison.value, version) {
+                (Unknown, supplied) => supplied,
+                (value, Unknown) => value.clone(),
+                (value, supplied) if *value == supplied => supplied,
+                _ => return Err("taxonomy.invalid-version"),
+            }
         } else {
-            fallback.map(str::to_owned)
+            version
+        };
+        if let Observed(value) = &authoritative
+            && [SafeReference::Credential, SafeReference::DeveloperData]
+                .iter()
+                .any(|reference| reference.label() == value)
+        {
+            return Err("taxonomy.invalid-version");
         }
+        if self.comparison.field == "version" {
+            self.comparison.value = authoritative.clone();
+        }
+        Ok(authoritative)
     }
 
     pub(super) fn write_text(&self, output: &mut String) -> fmt::Result {
@@ -238,8 +260,11 @@ pub(super) fn classify(observation: Observation) -> Result<Row, &'static str> {
         .find(|(kind, _)| *kind == observation.kind)
         .map_or(UNCLASSIFIED, |(_, rule)| *rule);
     let dimensions = observation.dimensions;
-    let reference_only =
-        rule.reference_only || dimensions.sensitivity == Evidence::Observed("restricted");
+    let reference_only = match dimensions.sensitivity {
+        Evidence::Observed("restricted") => true,
+        Evidence::Observed(_) => return Err("taxonomy.invalid-token"),
+        Evidence::Unknown | Evidence::KnownAbsent => rule.reference_only,
+    };
     let name = normalize(observation.name, rule.name_case, reference_only)?;
     let value = match observation.comparable_value {
         Evidence::Observed(value) => Evidence::Observed(normalize(value, Exact, reference_only)?),
@@ -250,7 +275,6 @@ pub(super) fn classify(observation: Observation) -> Result<Row, &'static str> {
         dimensions.ownership,
         dimensions.portability,
         dimensions.mutability,
-        dimensions.sensitivity,
         dimensions.reproduction_strategy,
         dimensions.importance,
         dimensions.lifecycle,
@@ -313,15 +337,30 @@ mod tests {
     }
 
     #[test]
+    fn sensitivity_is_closed() {
+        let mut input = sample();
+        for label in ["Restricted", "restricted-typo", "other"] {
+            input.dimensions.sensitivity = Observed(label);
+            assert!(matches!(classify(input), Err("taxonomy.invalid-token")));
+        }
+        input.dimensions.sensitivity = Observed("restricted");
+        assert!(matches!(classify(input), Err("taxonomy.unsafe-reference")));
+        for sensitivity in [Unknown, KnownAbsent] {
+            input.dimensions.sensitivity = sensitivity;
+            assert_eq!(classify(input).unwrap().dimensions.sensitivity, sensitivity);
+        }
+    }
+
+    #[test]
     fn version_comparisons_preserve_missing_evidence() {
         for (comparable_value, expected) in [(Unknown, Unknown), (KnownAbsent, KnownAbsent)] {
-            let row = classify(Observation {
+            let mut row = classify(Observation {
                 kind: "package",
                 comparable_value,
                 ..sample()
             })
             .unwrap();
-            assert_eq!(row.version_evidence(Observed("stale")), expected);
+            assert_eq!(row.reconcile_version(Unknown).unwrap(), expected);
         }
     }
 

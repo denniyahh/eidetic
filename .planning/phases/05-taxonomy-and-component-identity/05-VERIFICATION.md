@@ -1,0 +1,100 @@
+---
+phase: 05-taxonomy-and-component-identity
+verified: 2026-12-13T14:24:38Z
+status: passed
+score: 12/12 must-haves verified
+behavior_unverified: 0
+overrides_applied: 0
+decision_coverage: 4/4
+covered_files:
+  - .planning/phases/05-taxonomy-and-component-identity/05-01-PLAN.md
+  - .planning/phases/05-taxonomy-and-component-identity/05-01-SUMMARY.md
+  - .planning/phases/05-taxonomy-and-component-identity/05-02-PLAN.md
+  - .planning/phases/05-taxonomy-and-component-identity/05-02-SUMMARY.md
+  - .planning/phases/05-taxonomy-and-component-identity/05-03-PLAN.md
+  - .planning/phases/05-taxonomy-and-component-identity/05-03-SUMMARY.md
+  - .planning/phases/05-taxonomy-and-component-identity/05-CONTEXT.md
+  - .planning/phases/05-taxonomy-and-component-identity/05-REVIEW-DISPOSITION.md
+  - .planning/phases/05-taxonomy-and-component-identity/05-REVIEW-FIX.md
+  - .planning/phases/05-taxonomy-and-component-identity/05-SECURITY.md
+  - Cargo.lock
+  - Cargo.toml
+  - src/cli/mod.rs
+  - src/main.rs
+  - src/taxonomy/classification.rs
+  - src/taxonomy/fixtures.rs
+  - src/taxonomy/identity.rs
+  - src/taxonomy/mod.rs
+  - src/taxonomy/relationships.rs
+  - tests/e2e_lifecycle.rs
+covered_digest: "v4:sha256:24efaed787ca05eef43944ea8dbd79be6cef69ab7bf05ec46d9f51b3383384e4"
+---
+
+# Phase 05 Verification — Taxonomy and component identity
+
+**Phase goal** Give developers a stable vocabulary for comparing installations across targets.
+
+**Outcome** The three roadmap criteria and nine plan assertions pass at implementation commit `d572059`. The planning head `cfc3411` has the same source, tests and Cargo inputs. The verified Linux executable renders both its synthetic Fedora and macOS fixture data.
+
+## Goal achievement
+
+| Source | Observable truth | Status | Evidence |
+|---|---|---|---|
+| Roadmap 1 | Classification keeps ownership, portability, sensitivity and utilization independent, with explicit unknowns. | Verified | `classify` carries separate evidence fields. `test_taxonomy_classes_preserve_unknowns` and `each_dimension_changes_only_its_own_evidence` passed. |
+| Roadmap 2 | An upgrade retains identity and parallel installs remain distinct across scopes. | Verified | `test_taxonomy_upgrade_keeps_key` and `test_taxonomy_parallel_installs` exercised the real binary. |
+| Roadmap 3 | Dependencies and alternative providers preserve uncertainty. Invalid references and ambiguous identities are rejected. | Verified | `test_taxonomy_relationships_show_gaps`, `every_edge_requires_each_installation_in_the_same_batch` and `duplicate_keys_fail_in_either_order_and_a_distinct_slot_repairs_the_batch` passed. |
+| 05-01 | The same synthetic classification reaches text and compact JSON through `ude taxonomy demo`. | Verified | Direct invocation produced a stable 24-row report in both formats. Binary tests compare each text field to JSON and assert fixture values. |
+| 05-01 | Every class has recognition, normalization and comparison rules. Unknown, known absence and observed zero stay distinct. | Verified | `class_rules_recognize_normalize_and_compare_each_kind`, `test_taxonomy_classes_preserve_unknowns` and `text_distinguishes_observed_labels_from_missing_evidence` cover classification and formatting. |
+| 05-01 | Changing utilization keeps importance and removal authority unchanged. The demo exposes no host data. | Verified | The single-dimension test changes utilization alone. The demo dispatch uses embedded batches. The isolated CLI and invalid-evidence checks kept markers and control file contents out of output. |
+| 05-02 | The reported upgraded version changes while logical and installation keys stay equal. | Verified | The Fedora before-and-after binary test compares structured keys and observed versions. Unit cases vary version, hash, capture time and utilization independently. |
+| 05-02 | Parallel installations separate on target, scope, principal, provider and slot. | Verified | The parallel installation binary test and `changing_each_identity_part_distinguishes_the_installation` check each key field. |
+| 05-02 | Missing identity stays unresolved. Ambiguous batches yield a stable diagnostic and withhold the report. | Verified | `missing_identity_evidence_never_enters_the_index` and the duplicate-key test remove or change only the relevant key evidence. The duplicate test reverses inputs and then restores a valid second slot. |
+| 05-03 | Both targets show dependencies, capability requirements and provider candidates as unverified. | Verified | The relationship and cross-target binary tests assert expected edge values and provider statuses. The verifier observed four Fedora edges and six macOS edges in the Linux report. |
+| 05-03 | A missing endpoint yields a stable error. A capability without a provider yields a visible gap. | Verified | The endpoint unit test removes and restores both endpoints of every edge. Capability declaration and ordering tests cover missing or duplicate declarations and stable diagnostics. The CLI reports `offline-index` as `missing-provider`. |
+| 05-03 | Both formats remain equivalent across repeated runs and leave isolated roots untouched. | Verified | `test_taxonomy_cross_platform_is_read_only` compares output bytes, field values and the before-and-after directory tree. The independent CLI check also left its empty root untouched. |
+
+## Implementation and wiring
+
+GSD artifact checks passed all 14 declarations across eight distinct Rust files. The generic GSD key-link check reported 0 of 11 with “Target not referenced in source.” The Rust links below were traced directly through module calls and verified through the compiled CLI. Several plan entries describe a data-flow direction or an indirect call.
+
+| Artifact | Contribution | Wiring |
+|---|---|---|
+| `src/cli/mod.rs` and `src/main.rs` | CLI registration, format selection and exit status | Clap parses `TaxonomyAction::Demo`. The command arm calls `taxonomy::run_demo` and exits 2 if it returns a diagnostic. |
+| `src/taxonomy/mod.rs` and `src/taxonomy/fixtures.rs` | Embedded data and buffered rendering | `run_demo` calls `write_report(fixtures::batches(), ...)`. The three batches supply before, after and current observations. The renderer completes validation before writing to stdout. |
+| `src/taxonomy/classification.rs` | Class rules, normalization and independent evidence | `mod.rs` calls `identity::index_batch`, which calls `checked_row` and `classify`. Classified fields and version evidence flow into `ReportRow`. |
+| `src/taxonomy/identity.rs` | Stable component and installation keys | `index_batch` builds keys from class, normalized name, target, scope, provider and slot. Version and other mutable fields stay in the report. A repeated complete key fails the batch. |
+| `src/taxonomy/relationships.rs` | References, missing checks and candidate status | The renderer calls `relationships::validate` after indexing each batch. The validator resolves endpoints against the batch's installation set and declared capabilities. `Named` checks remain labels. |
+| `tests/e2e_lifecycle.rs` | Binary acceptance and compatibility | `taxonomy_command` uses `ude_command(env!("CARGO_BIN_EXE_ude"))` with isolated HOME and XDG paths. Tests invoke the two formats and assert values, filesystem isolation and existing command registration. |
+
+## Behavioral evidence
+
+- The verifier independently ran ten named nextest cases through the existing Cargo build. Each selected one test, exited 0 and passed its assertion. Cases included class evidence, dimension isolation, upgrades, parallel installs, duplicate rejection, dangling endpoints, provider gaps, cross-target isolation, inadmissible data and literal missing-state labels.
+- A separate invocation of `target/debug/ude taxonomy demo` rendered 20 Fedora rows and four macOS rows under isolated roots. Default and explicit text outputs matched. Repeated JSON output was byte-identical. Exit status was 0, stderr was empty, and all five version-comparison rows had matching installation-version evidence.
+- The locked Linux workspace nextest run at `d572059` exited 0. All 813 passing JUnit case IDs matched the nonignored nextest inventory. The pre-existing ignored parity generator is outside the taxonomy requirements.
+- The final-source branch-instrumented run exited 0 and passed 24 taxonomy cases. LLVM summaries, including inline unit tests, measured 1,403/1,432 lines and 64/76 branches across the five taxonomy modules. `identity.rs` measured 371/376 lines and 14/16 branches. `relationships.rs` measured 270/275 lines and 28/32 branches.
+- Strict Clippy and formatting passed on the final source. Cargo-machete and the pinned dependency check passed at `3f8cae7`. Both commits use the same Cargo manifest, lockfile and scanner pins. The dependency check reported the existing duplicate and yanked-version warnings.
+- GSD's TDD check passed all three plans with zero violations. Both review regressions failed their intended assertions at `1d55f56` and passed at `d572059`. The independently re-reviewed fixes close CR-01 and WR-01.
+
+The retained local run evidence is under `.gsd/tdd-evidence/05-review/`. No separate shell probe is declared.
+
+## Requirements and decisions
+
+| Requirement | Plan sources | Status | Evidence |
+|---|---|---|---|
+| TAX-01 | 05-01, 05-03 | Satisfied | Class rules, isolated dimension changes and text/JSON evidence-state assertions. |
+| TAX-02 | 05-02, 05-03 | Satisfied | Stable keys on upgrade and distinct keys on one-at-a-time changes to identity fields. |
+| TAX-03 | 05-02, 05-03 | Satisfied | Batch-local endpoint validation and explicit provider gaps and uncertainty. |
+
+All three Phase 05 requirements appear in the plans and traceability table. GSD's decision-coverage check reported 4 of 4. D-01 maps to independent evidence, D-02 to key structure, D-03 to relationship validation, and D-04 to the isolated synthetic demo.
+
+## Security and test quality
+
+The reviewed path accepts a format choice, loads fixed synthetic inputs and writes a buffered report to stdout. It contains no host probe, file write, provider execution or external connection. Invalid identifiers and references return fixed diagnostic codes. Restoring the changed test input removes the corresponding failure. The four Phase 05 threats are closed within the synthetic-demo boundary.
+
+The requirement tests are active. They use fixed expected values for key fields, state distinctions and relationships. The full text-to-JSON comparison checks presentation parity, alongside independent expected values and failing-direction controls. The Phase 05 Rust paths contain no unresolved debt markers or stub implementations.
+
+## Verification scope
+
+No manual step is necessary for the automated Phase 05 truths. Mutation testing remains unverified because automatic review declined the Mac source transfer before the check ran. Plan 05-03 permits recording unavailable checks, and the unrun check is recorded in `.planning/WINDOWS.md`. Native macOS execution, hosted CI and full milestone acceptance remain unverified. The Linux run provides fixture evidence for PRD A1, A6, A8 and A9.
+
+`05-VALIDATION.md` is omitted from the covered-input fingerprint so DevFlow can rewrite its validation artifact after this report.

@@ -134,6 +134,95 @@ fn test_taxonomy_demo_reports_fedora() {
     assert!(fs::read_dir(root.path()).unwrap().next().is_none());
 }
 
+#[test]
+fn test_taxonomy_classes_preserve_unknowns() {
+    let root = tempdir().expect("create empty demo working directory");
+    let json = taxonomy_command(root.path())
+        .args(["taxonomy", "demo", "--format", "json"])
+        .output()
+        .expect("run JSON taxonomy demo");
+    assert!(json.status.success());
+    assert!(json.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON report");
+    let rows = report["rows"].as_array().expect("report rows");
+    let classes = [
+        "system-foundation",
+        "hardware-capabilities",
+        "packages",
+        "language-runtimes",
+        "development-tools",
+        "applications",
+        "configuration",
+        "shell-environment",
+        "identity-references",
+        "agent-infrastructure",
+        "services",
+        "projects",
+        "developer-data",
+        "preferences",
+        "ephemeral-state",
+        "unclassified",
+    ];
+    assert!(
+        classes
+            .iter()
+            .all(|class| rows.iter().any(|row| row["class"] == *class)),
+        "demo must cover all taxonomy classes"
+    );
+
+    let fedora = |name: &str| {
+        rows.iter()
+            .find(|row| row["platform"] == "fedora" && row["name"] == name)
+            .unwrap_or_else(|| panic!("missing synthetic Fedora row {name}"))
+    };
+    let application = fedora("org.example.Viewer");
+    let hardware = fedora("virtualization");
+    let preference = fedora("theme");
+    let recovery = fedora("recovery-tool");
+    let cache = fedora("preview-cache");
+    let package = fedora("example-overlay");
+    assert_eq!(application["utilization"]["state"], "unknown");
+    assert_eq!(hardware["utilization"]["state"], "known-absent");
+    assert_eq!(preference["utilization"]["state"], "observed");
+    assert_eq!(preference["utilization"]["value"], 0);
+    assert_eq!(recovery["importance"]["value"], "high");
+    assert_eq!(recovery["utilization"]["value"], 1);
+    assert_eq!(cache["importance"]["value"], "low");
+    assert_eq!(cache["utilization"]["value"], 100);
+    assert_eq!(cache["removal_authority"]["state"], "unknown");
+    assert_eq!(package["requested_package"]["value"], true);
+    assert_eq!(package["dependency_status"]["state"], "unknown");
+    assert_eq!(package["ownership"]["state"], "unknown");
+    assert_eq!(package["source"], "rpm-ostree");
+    assert_eq!(package["outcome"], "captured");
+
+    let human = taxonomy_command(root.path())
+        .args(["taxonomy", "demo", "--format", "text"])
+        .output()
+        .expect("run text taxonomy demo");
+    assert!(human.status.success());
+    assert!(human.stderr.is_empty());
+    let human = String::from_utf8(human.stdout).expect("UTF-8 text");
+    for class in classes {
+        assert!(
+            human
+                .lines()
+                .any(|line| line.contains(&format!(" | {class} | ")))
+        );
+    }
+    for (name, usage) in [
+        ("org.example.Viewer", "unknown"),
+        ("virtualization", "known-absent"),
+        ("theme", "0"),
+    ] {
+        assert!(human.lines().any(|line| {
+            line.contains(&format!(" | {name} | "))
+                && line.contains(&format!("utilization={usage}"))
+        }));
+    }
+    assert!(fs::read_dir(root.path()).unwrap().next().is_none());
+}
+
 /// The only git Command constructor in this file: ignores inherited repo-local
 /// variables, reads `global_config` as its only global config, never prompts.
 fn scrubbed_git(dir: &Path, global_config: &Path) -> Command {

@@ -105,7 +105,7 @@ pub(super) struct ReportRow {
     target: Evidence<TargetId>,
     scope_principal: Evidence<&'static str>,
     installation_slot: Evidence<&'static str>,
-    version: Evidence<&'static str>,
+    version: Evidence<String>,
     content_hash: Evidence<&'static str>,
     captured_at: Evidence<u64>,
 }
@@ -205,6 +205,7 @@ fn checked_row(
     } else {
         IdentityStatus::Unresolved
     };
+    let version = row.version_evidence(sample.version);
     Ok(ReportRow {
         batch,
         installation_key,
@@ -214,7 +215,7 @@ fn checked_row(
         target,
         scope_principal,
         installation_slot: sample.slot,
-        version: sample.version,
+        version,
         content_hash: sample.content_hash,
         captured_at: sample.captured_at,
     })

@@ -77,7 +77,10 @@ fn serialize_scope<S: Serializer>(
 impl<T: Display> Display for Evidence<T> {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Observed(value) => write!(output, "{value}"),
+            Self::Observed(value) => match value.to_string().as_str() {
+                label @ ("known-absent" | "unknown") => write!(output, "\"{label}\""),
+                label => output.write_str(label),
+            },
             Self::KnownAbsent => output.write_str("known-absent"),
             Self::Unknown => output.write_str("unknown"),
         }

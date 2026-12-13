@@ -19,6 +19,7 @@ pub(super) enum AcceptanceCheck {
 impl AcceptanceCheck {
     fn label(&self) -> &'static str {
         match self {
+            Self::Named("missing-check") => r#""missing-check""#,
             Self::Named(name) => name,
             Self::MissingCheck => "missing-check",
         }

@@ -90,6 +90,14 @@ pub(super) struct Row {
 }
 
 impl Row {
+    pub(super) fn version_evidence(&self, fallback: Evidence<&str>) -> Evidence<String> {
+        if self.comparison.field == "version" {
+            self.comparison.value.clone()
+        } else {
+            fallback.map(str::to_owned)
+        }
+    }
+
     pub(super) fn write_text(&self, output: &mut String) -> fmt::Result {
         let dims = &self.dimensions;
         write!(
@@ -301,6 +309,19 @@ mod tests {
             name: Reference(reference),
             comparable_value: Observed(Reference(reference)),
             ..sample()
+        }
+    }
+
+    #[test]
+    fn version_comparisons_preserve_missing_evidence() {
+        for (comparable_value, expected) in [(Unknown, Unknown), (KnownAbsent, KnownAbsent)] {
+            let row = classify(Observation {
+                kind: "package",
+                comparable_value,
+                ..sample()
+            })
+            .unwrap();
+            assert_eq!(row.version_evidence(Observed("stale")), expected);
         }
     }
 

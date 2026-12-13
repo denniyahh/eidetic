@@ -79,6 +79,11 @@ The demo shows one Fedora application upgrade with a stable installation key, th
 - Added a shared structured scope for classification and identity. Text and JSON retain known scope evidence on unresolved rows, including the distinction between a missing slot and a slot known to be absent.
 - Validate each batch independently. A key can recur in another batch, while an identical or conflicting repeat inside one batch produces a safe diagnostic and withholds the report. Ordering the diagnostic codes makes the result stable when inputs are reversed.
 
+## Task Commits
+
+1. **Task 1: Fedora upgrade tracer** — `b2fe71f` (test), `c6e1ff3` (feat)
+2. **Task 2: Parallel installs and collisions** — `5350d7d` (test), `1a2deeb` (feat)
+
 ## TDD Gate Compliance
 
 | Task | RED | GREEN | Evidence |

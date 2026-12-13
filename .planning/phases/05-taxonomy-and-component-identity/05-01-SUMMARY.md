@@ -58,7 +58,12 @@ status: complete
 - Defined recognition, normalization, and comparable fields for each class. The fixture distinguishes unknown utilization, known absence, and observed zero.
 - Embedded safe references for sensitive samples and validated the report before writing stdout. Invalid-record controls rejected an inert marker in both formats, and restoring the field produced a report.
 
-## Task commits and TDD evidence
+## Task Commits
+
+1. **Task 1: Fedora CLI tracer** — `bcb38b3` (test), `f3215cf` (feat)
+2. **Task 2: Class matrix** — `22829ff` (test), `df0985b` (feat), `b6b5876` (refactor)
+
+## TDD evidence
 
 | Task | RED | GREEN | Evidence |
 |---|---|---|---|

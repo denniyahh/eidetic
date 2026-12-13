@@ -79,6 +79,11 @@ status: complete
 - Show named and missing acceptance checks, capabilities with no providers, and unverified alternatives. The macOS fixture offers two alternatives for document previews. The report executes no acceptance checks.
 - Compare every CLI observation and relationship line against JSON. A test invokes the real binary twice per format under separate isolated roots, checks bytes and filesystem inventories, and varies an inert environment marker. Unit controls reverse input order and isolate invalid and repaired references.
 
+## Task Commits
+
+1. **Task 1: Fedora relationship tracer** — `7732484` (test), `a8c8bb8` (feat)
+2. **Task 2: Cross-platform fixture** — `2e6e215` (test), `3f8cae7` (feat)
+
 ## TDD Gate Compliance
 
 | Task | RED | GREEN | Evidence |

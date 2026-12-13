@@ -1,0 +1,65 @@
+{
+  "version": "1.0",
+  "timestamp": "2026-12-13T11:45:18.943Z",
+  "session_id": "01a26b8b-803c-7400-aebd-3e05fa2eaf0f",
+  "role": "eidetic-planning",
+  "role_id": "eidetic-planning",
+  "phase": "05",
+  "phase_name": "Taxonomy and component identity",
+  "phase_dir": ".planning/workstreams/eidetic/phases/05-taxonomy-and-component-identity",
+  "plan": 1,
+  "task": 1,
+  "total_tasks": 6,
+  "status": "paused",
+  "completed_tasks": [],
+  "remaining_tasks": [
+    {
+      "id": 1,
+      "name": "Show one Fedora observation",
+      "status": "not_started"
+    },
+    {
+      "id": 2,
+      "name": "Preserve unknown dimensions",
+      "status": "not_started"
+    },
+    {
+      "id": 3,
+      "name": "Preserve identity across upgrades",
+      "status": "not_started"
+    },
+    {
+      "id": 4,
+      "name": "Separate installations and reject collisions",
+      "status": "not_started"
+    },
+    {
+      "id": 5,
+      "name": "Validate dependency and capability edges",
+      "status": "not_started"
+    },
+    {
+      "id": 6,
+      "name": "Compare Fedora and macOS fixtures",
+      "status": "not_started"
+    }
+  ],
+  "blockers": [],
+  "async_jobs": [],
+  "human_actions_pending": [],
+  "decisions": [
+    {
+      "decision": "Use the full nine-phase PRD with focused per-phase research",
+      "rationale": "Operator approved the discovery through cloning preview milestone",
+      "phase": "05"
+    }
+  ],
+  "uncommitted_files": [
+    " M .planning/config.json",
+    " M .planning/estimation-calibration.json",
+    " M .planning/state.json",
+    "?? .planning/workstreams/eidetic/state.json"
+  ],
+  "next_action": "Run $gsd-execute-phase 05 --ws=eidetic when implementation is requested. Start with 05-01 task 1.",
+  "context_notes": "Local migration/ude. Signed migration c3f4347 and planning b807ccd. No publishing. Preserve the four working files. Legacy UDE Phase 03 has a stale README fingerprint. The legacy Phase 04 roadmap index warning concerns the parent roadmap. Use the eidetic workstream explicitly."
+}

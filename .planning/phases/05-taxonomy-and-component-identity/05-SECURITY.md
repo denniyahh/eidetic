@@ -1,7 +1,7 @@
 ---
 phase: "05"
 slug: taxonomy-and-component-identity
-status: draft
+status: secured
 asvs_level: 1
 threats_open: 0
 created: "2026-12-13"
@@ -9,7 +9,7 @@ created: "2026-12-13"
 
 # Phase 05 — Data boundaries
 
-Synthetic records flow into an in-memory model and then to the CLI. Review the following planned controls during implementation. Zero blocking threats at planning time conveys no implementation verdict.
+Synthetic records flow into an in-memory model and then to the CLI. Review the following planned controls during implementation. The implementation audit below applies to commit `3f8cae7` and the synthetic demo boundary.
 
 | ID | Risk | Severity | Required control and evidence |
 |---|---|---|---|
@@ -19,3 +19,20 @@ Synthetic records flow into an in-memory model and then to the CLI. Review the f
 | T-05-SC | Dependency tampering | High | All three plans use the existing lockfile and require no installs. Verify unchanged Cargo manifests and lockfile, run locked tests and the pinned dependency check. |
 
 No host probes, writes, provider execution, account access or external input ingestion in this phase. Revisit the model when collectors are introduced.
+
+## Implementation audit
+
+| ID | Status | Evidence |
+|---|---|---|
+| T-05-01 | Closed | The CLI dispatches to embedded fixtures. `test_taxonomy_cross_platform_is_read_only` checks isolated filesystem inventories and output stability. `invalid_evidence_withholds_the_entire_report_and_marker` and `invalid_relationship_evidence_stays_out_of_both_formats` exercise safe diagnostics and withheld output. |
+| T-05-02 | Closed | `index_batch` validates identity and rejects a repeated installation key. `duplicate_keys_fail_in_either_order_and_a_distinct_slot_repairs_the_batch` covers both input orders and restores a valid batch. |
+| T-05-03 | Closed | `every_edge_requires_each_installation_in_the_same_batch` and `requires_and_provides_each_need_a_unique_declared_capability` check missing endpoints and declarations. The CLI tests confirm provider candidates remain unverified. |
+| T-05-SC | Closed | Cargo.toml, Cargo.lock, and scanner pins are unchanged from the phase baseline. The locked Linux suite and pinned `mise run supply-chain` exited 0. The dependency scanner reported the existing duplicate and yanked-version warnings. |
+
+## Security Audit 2026-12-13
+
+| Metric | Count |
+|---|---|
+| Threats found | 4 |
+| Closed | 4 |
+| Open | 0 |

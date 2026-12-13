@@ -1,16 +1,20 @@
 //! Read-only demonstration using embedded synthetic observations.
 
+mod classification;
 mod fixtures;
 
 use crate::cli::TaxonomyFormat;
+use classification::{Observation, Row, classify};
 use serde::Serialize;
-use std::fmt::{self, Display, Write as _};
+use std::fmt::{self, Display};
 use std::io::{self, Write as _};
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(tag = "state", content = "value", rename_all = "kebab-case")]
 enum Evidence<T> {
     Observed(T),
+    KnownAbsent,
+    #[default]
     Unknown,
 }
 
@@ -18,45 +22,10 @@ impl<T: Display> Display for Evidence<T> {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Observed(value) => write!(output, "{value}"),
+            Self::KnownAbsent => output.write_str("known-absent"),
             Self::Unknown => output.write_str("unknown"),
         }
     }
-}
-
-struct Observation {
-    platform: &'static str,
-    source: &'static str,
-    name: &'static str,
-    scope: Evidence<&'static str>,
-}
-
-#[derive(Eq, Ord, PartialEq, PartialOrd, Serialize)]
-struct Row {
-    platform: &'static str,
-    class: &'static str,
-    name: &'static str,
-    source: &'static str,
-    scope: Evidence<&'static str>,
-    ownership: Evidence<&'static str>,
-}
-
-fn classify(observation: Observation) -> Result<Row, &'static str> {
-    if observation.name.is_empty()
-        || !observation
-            .name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-    {
-        return Err("taxonomy.invalid-name");
-    }
-    Ok(Row {
-        platform: observation.platform,
-        class: "applications",
-        name: observation.name,
-        source: observation.source,
-        scope: observation.scope,
-        ownership: Evidence::Unknown,
-    })
 }
 
 #[derive(Serialize)]
@@ -82,12 +51,9 @@ fn render(
         TaxonomyFormat::Text => {
             let mut text = format!("Taxonomy demo (schema {})\n", report.schema_revision);
             for row in report.rows {
-                writeln!(
-                    text,
-                    "{} | {} | {} | scope={} | source={} | ownership={}",
-                    row.platform, row.class, row.name, row.scope, row.source, row.ownership,
-                )
-                .map_err(|_| "taxonomy.render-failed")?;
+                row.write_text(&mut text)
+                    .map_err(|_| "taxonomy.render-failed")?;
+                text.push('\n');
             }
             Ok(text)
         }

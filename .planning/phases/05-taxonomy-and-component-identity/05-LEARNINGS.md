@@ -5,8 +5,8 @@ project: "Eidetic"
 generated: "2026-12-13"
 counts:
   decisions: 1
-  lessons: 2
-  patterns: 1
+  lessons: 3
+  patterns: 2
   surprises: 1
 missing_artifacts:
   - "05-UAT.md"
@@ -36,6 +36,12 @@ Loopback-dependent legacy tests failed to bind inside the sandbox. The same chec
 
 **Source** [Wave 1 summary](05-01-SUMMARY.md) and [phase verification](05-VERIFICATION.md).
 
+### Give loopback fixtures a private network namespace
+
+Two publication runs received unexpected loopback traffic. Both fixtures passed when rerun in private namespaces, and all 818 Phase 05 tests passed on the signed PR commit. Use separate build directories for different checkouts so Nextest discovers the expected binary and test inventory.
+
+**Source** [Phase closeout](05-CLOSEOUT.md).
+
 ## Patterns
 
 ### Validate an entire batch before rendering it
@@ -43,6 +49,12 @@ Loopback-dependent legacy tests failed to bind inside the sandbox. The same chec
 Index complete keys within each batch and validate both ends of every relationship before emitting output. Remove and restore one endpoint at a time in tests to verify the diagnostic and recovery.
 
 **Source** [Relationship summary](05-03-SUMMARY.md).
+
+### Preserve the distinction between uncollected and observed-empty relationships
+
+Report coverage for every batch. An absent relationship input yields uncollected coverage, and a supplied empty graph yields observed coverage. Tests exercise both states and ensure earlier edges and unresolved provider candidates survive.
+
+**Source** [Quick fix summary](../../quick/261213-ifp-phase-05-external-review-gaps-issue-3/261213-ifp-SUMMARY.md).
 
 ## Surprises
 

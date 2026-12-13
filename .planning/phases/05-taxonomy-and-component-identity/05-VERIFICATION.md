@@ -1,6 +1,6 @@
 ---
 phase: 05-taxonomy-and-component-identity
-verified: 2026-12-13T15:12:02Z
+verified: 2026-12-13T18:45:33Z
 status: passed
 score: 12/12 must-haves verified
 behavior_unverified: 0
@@ -27,14 +27,21 @@ covered_files:
   - src/taxonomy/mod.rs
   - src/taxonomy/relationships.rs
   - tests/e2e_lifecycle.rs
-covered_digest: "v4:sha256:dbf52c9906f76856626872ea808ec327e9049901127a571579a2ad539b0700f1"
+covered_digest: "v4:sha256:d1cb2acfe80cce35dbca02d5d17705debc0bf3d3f09602333307bbc54d6ad059"
+re_verification:
+  previous_status: passed
+  previous_score: 12/12
+  gaps_closed:
+    - "Quick 261213-ifp addressed external review findings under denniyahh/eidetic#3."
+  gaps_remaining: []
+  regressions: []
 ---
 
 # Phase 05 Verification — Taxonomy and component identity
 
 **Phase goal** Give developers a stable vocabulary for comparing installations across targets.
 
-**Outcome** The three roadmap criteria and nine plan assertions pass on Fedora at `fde15f7`. That commit adds a declaration-only capability regression test to implementation `d572059`. The planning head `7e9843a` has the same source, tests and Cargo inputs as `fde15f7`. The verified Linux executable renders synthetic Fedora and macOS fixture data.
+**Outcome** All three roadmap criteria and nine plan assertions pass on Fedora at signed implementation `2ee1169f87fdff02e67b3dae96efbf104bf6e554`. The verifier checked the current source, test records and executable after Quick 261213-ifp. The original Claude and agy review and Git note apply only to `46914ac8e646e3bcf12bd6f2c4bbe2f0335f8a9b`. DevFlow Validate remains the operator's decision.
 
 ## Goal achievement
 
@@ -66,7 +73,18 @@ GSD artifact checks passed all 14 declarations across eight distinct Rust files.
 | `src/taxonomy/relationships.rs` | References, missing checks and candidate status | The renderer calls `relationships::validate` after indexing each batch. The validator resolves endpoints against the batch's installation set and declared capabilities. `Named` checks remain labels. |
 | `tests/e2e_lifecycle.rs` | Binary acceptance and compatibility | `taxonomy_command` uses `ude_command(env!("CARGO_BIN_EXE_ude"))` with isolated HOME and XDG paths. Tests invoke the two formats and assert values, filesystem isolation and existing command registration. |
 
-## Behavioral evidence
+## Post-fix behavioral evidence for #3
+
+The entries below refer to the tested implementation above. The local evidence directory is `.gsd/tdd-evidence/05-issue3/`. Source, tests and Cargo inputs match the tested commit.
+
+- The verifier invoked `target/debug/ude taxonomy demo --format json` and found 24 rows. Coverage is uncollected for fedora-after and observed for fedora-before and macos-current. The latter two retain four and six edges respectively. All four provider entries remain unverified. The saved CLI comparison shows the original rows and graph payloads preserved apart from coverage.
+- Four independent single-test runs with `--exact` each passed one case. `test_taxonomy_upgrade_keeps_key` proves upgrade stability. `test_taxonomy_cross_platform_is_read_only` checks the isolated executable, scoped viewer selection, coverage, provider counts, status and reserved-label parity. `version_sources_must_agree` verifies unknown, explicit absence, matching and conflicting evidence, and rejection of reference labels. `declarations_edges_and_invalid_diagnostics_are_order_independent` verifies declaration precedence under reordering.
+- The focused suite also checks observed empty graphs, dangling endpoints after valid declarations, contradictory principals, unresolved unknown principals and noncanonical sensitivity. The red JUnit file has seven failures in 29 cases. The repaired suite passed 29/29 and the locked workspace rerun passed 818/818 active cases, with one ignored parity generator. The first workspace attempt encountered quota and local socket restrictions and exited 124. The rerun used disk-backed fixtures with host socket access.
+- Strict workspace Clippy, formatting, cargo-machete, Gitleaks and the pinned supply-chain check passed. Cargo-deny needed host cache access and warned about duplicate syn and yanked serde family versions. LLVM coverage including inline tests measured 1,510/1,538 lines and 71/80 branches in the five taxonomy modules.
+- The first mutation baseline ran out of temporary space. The authorized local Fedora retry with `AGENTS_LOCAL_HEAVY=1` selected the taxonomy diff against 46914ac. The run caught all 15 viable mutants. Fourteen were unviable, none survived and none timed out. See `retry/mutants.out/outcomes.json` and `retry/full.xml`.
+- The shared-branch artifact check failed at both 46914ac and the fix. It flags tracked agent and planning files including new Quick records. The worktree is local and unsuitable for direct publication. This check concerns publication and does not change the three taxonomy outcomes.
+
+## Historical behavioral evidence before #3
 
 - The verifier independently ran ten named nextest cases at `d572059`. Each selected one test, exited 0 and passed its assertion. Cases included class evidence, dimension isolation, upgrades, parallel installs, duplicate rejection, dangling endpoints, provider gaps, cross-target isolation, inadmissible data and literal missing-state labels. On refresh at `fde15f7`, the verifier selected only `declared_capability_without_edges_reports_missing_provider` and it passed.
 - A separate invocation of `target/debug/ude taxonomy demo` rendered 20 Fedora rows and four macOS rows under isolated roots. Default and explicit text outputs matched. Repeated JSON output was byte-identical. Exit status was 0, stderr was empty, and all five version-comparison rows had matching installation-version evidence.
@@ -77,7 +95,7 @@ GSD artifact checks passed all 14 declarations across eight distinct Rust files.
 
 The retained local run evidence is under `.gsd/tdd-evidence/05-review/`. No separate shell probe is declared.
 
-### Mutation control
+### Historical mutation control before #3
 
 DevFlow question `18f0d499d997642a` asked where to run the two planned mutation checks. The operator, `denniyahh`, authorized the documented `AGENTS_LOCAL_HEAVY=1` override on Fedora, limited to `src/taxonomy/identity.rs` and `src/taxonomy/relationships.rs`. The Mac was under maintenance. The tests ran locally.
 
@@ -91,7 +109,7 @@ At `d572059`, cargo-mutants evaluated 39 mutations across the two files and exit
 | TAX-02 | 05-02, 05-03 | Satisfied | Stable keys on upgrade and distinct keys on one-at-a-time changes to identity fields. |
 | TAX-03 | 05-02, 05-03 | Satisfied | Batch-local endpoint validation and explicit provider gaps and uncertainty. |
 
-All three Phase 05 requirements appear in the plans and traceability table. GSD's decision-coverage check reported 4 of 4. D-01 maps to independent evidence, D-02 to key structure, D-03 to relationship validation, and D-04 to the isolated synthetic demo.
+All three Phase 05 requirements appear in the plans and traceability table. GSD's decision-coverage check reported 4 of 4. All trackable CONTEXT.md decisions are honored by shipped artifacts. D-01 maps to independent evidence, D-02 to key structure, D-03 to relationship validation, and D-04 to the isolated synthetic demo.
 
 ## Security and test quality
 
@@ -101,6 +119,6 @@ The requirement tests are active. They use fixed expected values for key fields,
 
 ## Verification scope
 
-No manual step is necessary for the automated Phase 05 truths. Mutation evidence covers the two operator-authorized files and the focused taxonomy suite. Native macOS execution, hosted CI and full milestone acceptance remain unverified. The Linux run provides fixture evidence for PRD A1, A6, A8 and A9.
+No manual step is necessary for the automated Phase 05 truths. Current mutation evidence covers the generated diff inventory only. The earlier two-file run is historical. Native macOS execution, hosted CI and full milestone acceptance remain unverified. The Linux run provides fixture evidence for PRD A1, A6, A8 and A9.
 
 `05-VALIDATION.md` is omitted from the covered-input fingerprint so DevFlow can rewrite its validation artifact after this report.

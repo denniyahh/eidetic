@@ -6,6 +6,7 @@ pub mod process;
 pub mod sanitizer;
 pub mod semantic;
 pub mod sync;
+mod taxonomy;
 pub mod template;
 
 use clap::Parser;
@@ -65,6 +66,14 @@ fn main() {
     let args = cli::Cli::parse();
 
     match args.command {
+        cli::Commands::Taxonomy(cli::TaxonomyCommands {
+            action: cli::TaxonomyAction::Demo { format },
+        }) => {
+            if let Err(error) = taxonomy::run_demo(format) {
+                eprintln!("{error}");
+                std::process::exit(EXIT_HARD_FAILURE);
+            }
+        }
         cli::Commands::Doctor(doctor_args) => {
             let auditor = audit::Auditor::new();
             let host_reports = auditor.audit_host();

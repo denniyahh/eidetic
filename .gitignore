@@ -1,0 +1,35 @@
+# Build & compiler artifacts
+/target/
+node_modules/
+
+# Local state & overrides
+*.local.*
+*.local
+.ude/overrides/
+.ude/cache/
+
+# IDE & OS scratch files
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# GSD research cache (regenerated)
+.planning/research/.cache/
+
+# Knowledge graph build outputs (rebuild with /gsd-graphify build)
+graphify-out/
+.planning/graphs/
+
+# MemPalace capture staging (GSD)
+.planning/.mempalace-stage/
+
+# Eidetic local data and runtime artifacts
+*.db-wal
+*.db-shm
+*.log
+*.tmp
+/data/*.db
+/.devflow/
+/.worktrees/
+/.gsd/

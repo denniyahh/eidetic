@@ -1,0 +1,16 @@
+# {{ project_name }}
+
+> {{ project_description }}
+
+## Development Workflow
+
+This repository uses DevFlow and GSD workflow standards.
+
+- **Tasks**: Managed via \`mise\` (\`mise tasks\`).
+- **Memory & Context**:
+  - **MemPalace**: Cross-session memory (\`.planning/.mempalace-stage\`).
+  - **Graphify**: Knowledge graph engine (\`graphify-out/\`, run via \`mise run graphify\`).
+- **Syncing Environment**:
+  - Pull personal environment: \`mise run sync:env\`
+  - Push back changes: \`mise run push:env\`
+- **Worktree-Isolated Tasks**: \`mise run start:wt <type> <issue-number> <slug>\`

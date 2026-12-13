@@ -1,0 +1,52 @@
+[tools]
+{% if project_type == 'node' %}
+node = "24"
+{% elif project_type == 'rust' %}
+rust = "latest"
+{% else %}
+node = "24"
+rust = "latest"
+{% endif %}
+
+[tasks."sync:env"]
+description = "Pull latest personal environment (.planning, scratch, .agents) from personal workspace"
+run = "./scratch/sync-personal-env.sh pull"
+
+[tasks."push:env"]
+description = "Reconcile worktree .planning and scratch changes back to personal workspace"
+run = "./scratch/sync-personal-env.sh push"
+
+[tasks."start:wt"]
+description = "Create a new isolated task worktree with inherited capabilities"
+run = "./scratch/new-worktree.sh"
+
+[tasks.graphify]
+description = "Run graphify knowledge graph extraction on this codebase"
+run = "graphify . --update"
+
+[tasks.check]
+description = "Run pre-flight checks"
+{% if project_type == 'node' -%}
+run = ["npm test", "npm run lint"]
+{% elif project_type == 'rust' -%}
+run = ["cargo test", "cargo clippy --all-targets -- -D warnings"]
+{% elif project_type == 'polyglot' -%}
+run = ["npm test", "npm run lint", "cargo test", "cargo clippy --all-targets -- -D warnings"]
+{% else -%}
+# Syntax-check the shipped hooks and scripts with the shell each shebang names.
+run = '''
+for f in scripts/hooks/* scripts/check-in-container.sh scratch/*.sh; do
+  [ -f "$f" ] || continue
+  first=""
+  IFS= read -r first < "$f" || true
+  case "$first" in
+    *bash*) checker=bash ;;
+    *) checker=sh ;;
+  esac
+  if ! "$checker" -n "$f"; then
+    echo "syntax check failed: $f" >&2
+    exit 1
+  fi
+done
+'''
+{% endif -%}

@@ -99,7 +99,15 @@ Both GREEN commits descend from their signed RED commits. The GSD phase TDD revi
 - Both `cargo run --locked -- taxonomy demo` formats exited 0. The output contains 20 Fedora and four macOS observations, four capability rows, and four provider rows. The Fedora upgrade and parallel installation tests remained green.
 - Formatting, strict Clippy, cargo-machete, pinned cargo-deny, and pinned Gitleaks exited 0. The dependency check repeated the existing duplicate `syn` and yanked `serde` family warnings. Manifest, lockfile, scanner pins, and CI workflow bytes match the Wave 3 baseline.
 - Nightly `cargo llvm-cov nextest --workspace` with branch instrumentation and the 22-case taxonomy filter exited 0. LLVM file summaries, including inline unit tests, measured 241/246 lines and 28/32 branches in `relationships.rs`, and 370/375 lines and 14/16 branches in `identity.rs`.
-- Mutation coverage remains unverified. Automatic approval review denied sending the signed Rust source, tests, and build inputs to the configured Mac before the command ran. The host guard requires Mac routing for cargo-mutants while that host is reachable. The project verification ledger records the unrun check.
+- Mutation coverage was unverified at wave close. Automatic approval review denied the Mac source transfer before launch. The local follow-up resolved the open verification ledger entry.
+
+## Mutation follow-up
+
+The operator answered DevFlow question `18f0d499d997642a` and authorized the documented local-heavy override on Fedora, limited to `src/taxonomy/identity.rs` and `src/taxonomy/relationships.rs`. The Mac was under maintenance. No source was transferred.
+
+- At `d5720590c93ef4ee56ef7c6236027d04d1fa00da`, the unmutated taxonomy selection passed. Cargo-mutants evaluated all 39 mutations across the two files against the focused taxonomy suite. It caught 24, found 14 unviable, and reported one survivor, with exit 2 and no timeouts.
+- The survivor replaced the empty-report guard's `&&` with `||`. Test-only commit `fde15f784fe5c1673dd9586ce7e6d7bd0622ee7c` adds a declaration-only batch control. The unmutated baseline passed 25 of 25 taxonomy cases. The exact survivor then failed the new assertion and was caught, with exit 0 for the targeted mutation rerun.
+- All 25 viable mutants were caught across the two runs. The 14 unviable mutants did not compile. The added test changed only test code. The ignored `.gsd/tdd-evidence/05-review/mutation/` directory contains both logs, selected mutation inventories and code SHAs. Native macOS execution remains unverified.
 
 ## Execution notes
 

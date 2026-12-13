@@ -1,7 +1,7 @@
 //! Checked in-memory installation identity for the demonstration.
 
 use super::classification::{Row, classify, safe_token};
-use super::{Batch, Evidence, Sample, Scope};
+use super::{Batch, Evidence, Sample, Scope, ScopeKind};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fmt::{self, Display, Write as _};
@@ -21,6 +21,12 @@ impl Display for ComponentId {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub(super) struct TargetId(&'static str);
 
+impl Display for TargetId {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.write_str(self.0)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 struct ProviderId(&'static str);
 
@@ -28,16 +34,19 @@ struct ProviderId(&'static str);
 struct SlotId(&'static str);
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-enum ScopeId {
-    System,
+struct ScopeId {
+    kind: ScopeKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    principal: Option<&'static str>,
 }
 
 impl Display for ScopeId {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::System => output.write_str("system"),
+        output.write_str(self.kind.label())?;
+        if let Some(principal) = self.principal {
+            write!(output, "/{principal}")?;
         }
+        Ok(())
     }
 }
 
@@ -63,13 +72,24 @@ impl Display for InstallationKey {
 #[derive(Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub(super) struct ReportRow {
     batch: &'static str,
-    installation_key: Option<InstallationKey>,
+    pub(super) installation_key: Option<InstallationKey>,
+    identity_status: IdentityStatus,
     #[serde(flatten)]
     row: Row,
     component_id: ComponentId,
+    target: Evidence<TargetId>,
+    scope_principal: Evidence<&'static str>,
+    installation_slot: Evidence<&'static str>,
     version: Evidence<&'static str>,
     content_hash: Evidence<&'static str>,
     captured_at: Evidence<u64>,
+}
+
+#[derive(Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum IdentityStatus {
+    Resolved,
+    Unresolved,
 }
 
 impl ReportRow {
@@ -77,8 +97,17 @@ impl ReportRow {
         self.row.write_text(output)?;
         write!(
             output,
-            " | batch={} | component={} | version={} | content_hash={} | captured_at={} | installation=",
-            self.batch, self.component_id, self.version, self.content_hash, self.captured_at,
+            " | batch={} | component={} | target={} | scope_principal={} | installation_slot={}",
+            self.batch,
+            self.component_id,
+            self.target,
+            self.scope_principal,
+            self.installation_slot,
+        )?;
+        write!(
+            output,
+            " | version={} | content_hash={} | captured_at={} | installation=",
+            self.version, self.content_hash, self.captured_at,
         )?;
         match &self.installation_key {
             Some(key) => write!(output, "{key}"),
@@ -93,23 +122,31 @@ fn checked_id(raw: &str) -> Result<&str, &'static str> {
         .ok_or("taxonomy.invalid-identity")
 }
 
-fn checked_evidence(raw: Evidence<&str>) -> Result<Option<&str>, &'static str> {
-    match raw {
-        Evidence::Observed(value) => checked_id(value).map(Some),
-        Evidence::Unknown | Evidence::KnownAbsent => Ok(None),
+fn checked_evidence(raw: Evidence<&str>) -> Result<Evidence<&str>, &'static str> {
+    if let Evidence::Observed(value) = raw {
+        checked_id(value)?;
     }
+    Ok(raw)
 }
 
-fn checked_scope(scope: Evidence<Scope>) -> Option<ScopeId> {
-    match scope {
-        Evidence::Observed(Scope::System) => Some(ScopeId::System),
-        Evidence::Unknown | Evidence::KnownAbsent => None,
-    }
+fn checked_scope(scope: Evidence<Scope>) -> Result<Option<ScopeId>, &'static str> {
+    let Evidence::Observed(scope) = scope else {
+        return Ok(None);
+    };
+    let principal = match (scope.kind, scope.principal) {
+        (_, Evidence::Observed(principal)) => Some(checked_id(principal)?),
+        (ScopeKind::System, Evidence::KnownAbsent) => None,
+        _ => return Ok(None),
+    };
+    Ok(Some(ScopeId {
+        kind: scope.kind,
+        principal,
+    }))
 }
 
 fn checked_row(
     batch: &'static str,
-    target: Option<TargetId>,
+    target: Evidence<TargetId>,
     sample: Sample,
 ) -> Result<ReportRow, &'static str> {
     let row = classify(sample.observation)?;
@@ -117,25 +154,41 @@ fn checked_row(
         class: row.class,
         name: row.name.clone(),
     };
-    let scope = checked_scope(row.dimensions.scope);
+    let scope = checked_scope(row.dimensions.scope)?;
+    let scope_principal = match row.dimensions.scope {
+        Evidence::Observed(scope) => scope.principal,
+        Evidence::KnownAbsent => Evidence::KnownAbsent,
+        Evidence::Unknown => Evidence::Unknown,
+    };
     let slot = checked_evidence(sample.slot)?.map(SlotId);
     checked_evidence(sample.version)?;
     checked_evidence(sample.content_hash)?;
     let installation_key = match (target, scope, slot) {
-        (Some(target), Some(scope), Some(slot)) => Some(InstallationKey {
-            component: component_id.clone(),
-            target,
-            scope,
-            provider: ProviderId(checked_id(row.source)?),
-            slot,
-        }),
+        (Evidence::Observed(target), Some(scope), Evidence::Observed(slot)) => {
+            Some(InstallationKey {
+                component: component_id.clone(),
+                target,
+                scope,
+                provider: ProviderId(checked_id(row.source)?),
+                slot,
+            })
+        }
         _ => None,
+    };
+    let identity_status = if installation_key.is_some() {
+        IdentityStatus::Resolved
+    } else {
+        IdentityStatus::Unresolved
     };
     Ok(ReportRow {
         batch,
         installation_key,
+        identity_status,
         row,
         component_id,
+        target,
+        scope_principal,
+        installation_slot: sample.slot,
         version: sample.version,
         content_hash: sample.content_hash,
         captured_at: sample.captured_at,
@@ -146,23 +199,39 @@ pub(super) fn index_batch(batch: Batch) -> Result<Vec<ReportRow>, &'static str> 
     checked_id(batch.id)?;
     let target = checked_evidence(batch.target)?.map(TargetId);
     let mut keys = BTreeSet::new();
+    let mut issues = BTreeSet::new();
     let mut rows = Vec::with_capacity(batch.samples.len());
     for sample in batch.samples {
-        let row = checked_row(batch.id, target, sample)?;
-        if let Some(key) = &row.installation_key
-            && !keys.insert(key.clone())
-        {
-            return Err("taxonomy.duplicate-installation");
+        match checked_row(batch.id, target, sample) {
+            Ok(row) => {
+                if let Some(key) = &row.installation_key
+                    && !keys.insert(key.clone())
+                {
+                    issues.insert("taxonomy.duplicate-installation");
+                } else {
+                    rows.push(row);
+                }
+            }
+            Err(code) => {
+                issues.insert(code);
+            }
         }
-        rows.push(row);
     }
-    Ok(rows)
+    match issues.first() {
+        Some(code) => Err(code),
+        None => Ok(rows),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::taxonomy::{Evidence::Observed, fixtures};
+    use crate::cli::TaxonomyFormat;
+    use crate::taxonomy::classification::InputToken::Synthetic;
+    use crate::taxonomy::{
+        Evidence::{KnownAbsent, Observed, Unknown},
+        fixtures, render,
+    };
 
     fn viewer() -> Sample {
         let [before, _] = fixtures::batches();
@@ -172,8 +241,9 @@ mod tests {
     #[test]
     fn changing_and_restoring_each_mutable_field_preserves_identity() {
         let sample = viewer();
-        let row =
-            |sample| checked_row("before", Some(TargetId("fedora-workstation")), sample).unwrap();
+        let row = |sample| {
+            checked_row("before", Observed(TargetId("fedora-workstation")), sample).unwrap()
+        };
         let baseline = row(sample);
         let mut variant = Sample {
             version: Observed("2.0.0"),
@@ -214,17 +284,230 @@ mod tests {
     #[test]
     fn logical_component_is_independent_of_target() {
         let sample = viewer();
-        let before = checked_row("before", Some(TargetId("fedora-workstation")), sample).unwrap();
+        let before =
+            checked_row("before", Observed(TargetId("fedora-workstation")), sample).unwrap();
         let other_target =
-            checked_row("before", Some(TargetId("another-workstation")), sample).unwrap();
+            checked_row("before", Observed(TargetId("another-workstation")), sample).unwrap();
         assert_eq!(before.component_id, other_target.component_id);
         assert_ne!(before.installation_key, other_target.installation_key);
 
         let mut renamed = sample;
-        renamed.observation.name =
-            crate::taxonomy::classification::InputToken::Synthetic("org.example.Other");
-        let renamed = checked_row("before", Some(TargetId("fedora-workstation")), renamed).unwrap();
+        renamed.observation.name = Synthetic("org.example.Other");
+        let renamed =
+            checked_row("before", Observed(TargetId("fedora-workstation")), renamed).unwrap();
         assert_ne!(renamed.component_id, before.component_id);
         assert_ne!(renamed.installation_key, before.installation_key);
+    }
+
+    fn fixture_batch(samples: Vec<Sample>) -> Batch {
+        Batch {
+            id: "fedora-check",
+            target: Observed("fedora-workstation"),
+            samples,
+        }
+    }
+
+    #[test]
+    fn changing_each_identity_part_distinguishes_the_installation() {
+        let mut original = viewer();
+        let scope = Scope {
+            kind: ScopeKind::User,
+            principal: Observed("demo-user"),
+        };
+        original.observation.dimensions.scope = Observed(scope);
+        let target = Observed(TargetId("fedora-workstation"));
+        let baseline = checked_row("before", target, original)
+            .unwrap()
+            .installation_key;
+        assert!(baseline.is_some());
+
+        type CopyPart = fn(&mut Sample, &mut Evidence<TargetId>, Sample, Evidence<TargetId>);
+        let changes: [(&str, CopyPart); 6] = [
+            ("component", |to, _, from, _| {
+                to.observation.name = from.observation.name
+            }),
+            ("target", |_, to, _, from| *to = from),
+            ("scope kind", |to, _, from, _| {
+                let (Observed(scope), Observed(source)) = (
+                    &mut to.observation.dimensions.scope,
+                    from.observation.dimensions.scope,
+                ) else {
+                    unreachable!()
+                };
+                scope.kind = source.kind;
+            }),
+            ("principal", |to, _, from, _| {
+                let (Observed(scope), Observed(source)) = (
+                    &mut to.observation.dimensions.scope,
+                    from.observation.dimensions.scope,
+                ) else {
+                    unreachable!()
+                };
+                scope.principal = source.principal;
+            }),
+            ("provider", |to, _, from, _| {
+                to.observation.source = from.observation.source
+            }),
+            ("slot", |to, _, from, _| to.slot = from.slot),
+        ];
+        let mut variant = original;
+        variant.observation.name = Synthetic("org.example.Other");
+        variant.observation.source = "other-provider";
+        variant.observation.dimensions.scope = Observed(Scope {
+            kind: ScopeKind::System,
+            principal: Observed("other-user"),
+        });
+        variant.slot = Observed("viewer-parallel");
+
+        for (part, copy) in changes {
+            let mut input = original;
+            let mut input_target = target;
+            copy(
+                &mut input,
+                &mut input_target,
+                variant,
+                Observed(TargetId("other-target")),
+            );
+            let key = checked_row("before", input_target, input)
+                .unwrap()
+                .installation_key;
+            assert!(key.is_some(), "{part} made the installation unresolved");
+            assert_ne!(key, baseline, "{part} did not change identity");
+            copy(&mut input, &mut input_target, original, target);
+            assert_eq!(
+                checked_row("before", input_target, input)
+                    .unwrap()
+                    .installation_key,
+                baseline,
+                "{part} did not restore identity"
+            );
+        }
+    }
+
+    #[test]
+    fn missing_identity_evidence_never_enters_the_index() {
+        let complete = viewer();
+        let mut missing_principal = complete;
+        missing_principal.observation.dimensions.scope = Observed(Scope {
+            kind: ScopeKind::User,
+            principal: Unknown,
+        });
+        let mut missing_scope = complete;
+        missing_scope.observation.dimensions.scope = Unknown;
+        let samples = vec![
+            complete,
+            Sample {
+                slot: Unknown,
+                ..complete
+            },
+            Sample {
+                slot: KnownAbsent,
+                ..complete
+            },
+            missing_principal,
+            missing_scope,
+        ];
+        let rows = index_batch(fixture_batch(samples)).unwrap();
+        assert_eq!(rows.len(), 5);
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.installation_key.is_some())
+                .count(),
+            1
+        );
+        assert_eq!(rows[1].installation_slot, Unknown);
+        assert_eq!(rows[2].installation_slot, KnownAbsent);
+        let mut no_target = fixture_batch(vec![complete]);
+        no_target.target = Unknown;
+        assert!(
+            index_batch(no_target).unwrap()[0]
+                .installation_key
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn duplicate_keys_fail_in_either_order_and_a_distinct_slot_repairs_the_batch() {
+        let first = viewer();
+        for replacement_version in [first.version, Observed("2.0.0")] {
+            let second = Sample {
+                version: replacement_version,
+                ..first
+            };
+            for format in [TaxonomyFormat::Text, TaxonomyFormat::Json] {
+                let failure = |samples| render([fixture_batch(samples)], format).unwrap_err();
+                assert_eq!(
+                    failure(vec![first, second]),
+                    "taxonomy.duplicate-installation"
+                );
+                assert_eq!(
+                    failure(vec![second, first]),
+                    "taxonomy.duplicate-installation"
+                );
+
+                let second = Sample {
+                    slot: Observed("viewer-parallel"),
+                    ..second
+                };
+                let corrected = |samples| render([fixture_batch(samples)], format).unwrap();
+                let report = corrected(vec![first, second]);
+                assert_eq!(report, corrected(vec![second, first]));
+                assert!(report.contains("viewer-primary"));
+                assert!(report.contains("viewer-parallel"));
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_key_parts_are_redacted_and_issue_order_is_stable() {
+        const MARKER: &str = "INERT-KEY-642";
+        const INVALID: &str = "INERT-KEY-642 / raw spelling";
+        let complete = viewer();
+        let bad_slot = Sample {
+            slot: Observed(INVALID),
+            ..complete
+        };
+        let mut bad_principal = complete;
+        bad_principal.observation.dimensions.scope = Observed(Scope {
+            kind: ScopeKind::User,
+            principal: Observed(INVALID),
+        });
+        let mut bad_provider = complete;
+        bad_provider.observation.source = INVALID;
+        for format in [TaxonomyFormat::Text, TaxonomyFormat::Json] {
+            let failure = |samples| render([fixture_batch(samples)], format).unwrap_err();
+            for sample in [bad_slot, bad_principal] {
+                let first = failure(vec![complete, sample]);
+                assert_eq!(first, "taxonomy.invalid-identity");
+                assert_eq!(first.as_bytes(), failure(vec![sample, complete]).as_bytes());
+                assert!(!first.contains(MARKER));
+            }
+            let multiple = failure(vec![bad_slot, bad_provider]);
+            assert_eq!(multiple, failure(vec![bad_provider, bad_slot]));
+            assert!(!multiple.contains(MARKER));
+
+            let mut bad_target = fixture_batch(vec![complete]);
+            bad_target.target = Observed(INVALID);
+            assert_eq!(
+                render([bad_target], format).unwrap_err(),
+                "taxonomy.invalid-identity"
+            );
+            let mut bad_batch = fixture_batch(vec![complete]);
+            bad_batch.id = INVALID;
+            assert_eq!(
+                render([bad_batch], format).unwrap_err(),
+                "taxonomy.invalid-identity"
+            );
+            let duplicate_batch = [fixture_batch(vec![complete]), fixture_batch(vec![complete])];
+            assert_eq!(
+                render(duplicate_batch, format).unwrap_err(),
+                "taxonomy.duplicate-batch"
+            );
+            assert!(
+                !render([fixture_batch(vec![complete])], format)
+                    .unwrap()
+                    .contains(MARKER)
+            );
+        }
     }
 }

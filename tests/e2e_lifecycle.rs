@@ -236,7 +236,11 @@ fn test_taxonomy_upgrade_keeps_key() {
     let rows = report["rows"].as_array().expect("report rows");
     let viewer = |batch| {
         rows.iter()
-            .find(|row| row["batch"] == batch && row["name"] == "org.example.Viewer")
+            .find(|row| {
+                row["batch"] == batch
+                    && row["name"] == "org.example.Viewer"
+                    && row["scope"]["value"] == "system"
+            })
             .unwrap_or_else(|| panic!("demo must retain the Fedora {batch} upgrade observation"))
     };
     let before = viewer("fedora-before");
@@ -330,6 +334,8 @@ fn test_taxonomy_parallel_installs() {
     assert_eq!(unresolved["identity_status"], "unresolved");
     assert_eq!(unresolved["component_id"], component);
     assert_eq!(unresolved["scope"]["value"], "user");
+    assert_eq!(unresolved["scope_principal"]["value"], "demo-user");
+    assert_eq!(unresolved["installation_slot"]["state"], "unknown");
 
     let human = taxonomy_command(root.path())
         .args(["taxonomy", "demo"])

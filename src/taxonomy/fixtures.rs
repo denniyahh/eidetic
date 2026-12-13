@@ -1,6 +1,6 @@
 use super::Evidence::{KnownAbsent, Observed, Unknown};
 use super::classification::{Dimensions, InputToken, Observation, Outcome, SafeReference};
-use super::{Batch, Sample, Scope};
+use super::{Batch, Sample, Scope, ScopeKind};
 
 fn sample(
     kind: &'static str,
@@ -51,7 +51,7 @@ fn fedora_classifications() -> [Observation; 16] {
     [
         Observation {
             dimensions: Dimensions {
-                scope: Observed(Scope::System),
+                scope: Observed(Scope::SYSTEM),
                 portability: Observed("cross-target"),
                 lifecycle: Observed("installed"),
                 ..Dimensions::default()
@@ -78,7 +78,7 @@ fn fedora_classifications() -> [Observation; 16] {
         },
         Observation {
             dimensions: Dimensions {
-                scope: Observed(Scope::System),
+                scope: Observed(Scope::SYSTEM),
                 mutability: Observed("layered"),
                 ..Dimensions::default()
             },
@@ -163,12 +163,26 @@ pub(super) fn batches() -> [Batch; 2] {
         captured_at: Observed(2),
         ..viewer
     };
+    let mut user_viewer = viewer;
+    user_viewer.observation.dimensions.scope = Observed(Scope {
+        kind: ScopeKind::User,
+        principal: Observed("demo-user"),
+    });
+    let side_by_side_viewer = Sample {
+        slot: Observed("viewer-parallel"),
+        ..user_viewer
+    };
+    let unresolved_viewer = Sample {
+        slot: Unknown,
+        ..user_viewer
+    };
     let target = Observed("fedora-workstation");
     [
         Batch {
             id: "fedora-before",
             target,
-            samples: std::iter::once(viewer)
+            samples: [viewer, user_viewer, side_by_side_viewer, unresolved_viewer]
+                .into_iter()
                 .chain(rest.into_iter().map(Sample::from))
                 .collect(),
         },

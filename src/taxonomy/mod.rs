@@ -8,6 +8,7 @@ use crate::cli::TaxonomyFormat;
 use classification::Observation;
 use identity::ReportRow;
 use serde::{Serialize, Serializer};
+use std::collections::BTreeSet;
 use std::fmt::{self, Display};
 use std::io::{self, Write as _};
 
@@ -20,22 +21,48 @@ enum Evidence<T> {
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Scope {
-    System,
-}
-
-impl Scope {
-    fn kind(self) -> &'static str {
+impl<T> Evidence<T> {
+    fn map<U>(self, transform: impl FnOnce(T) -> U) -> Evidence<U> {
         match self {
-            Self::System => "system",
+            Self::Observed(value) => Evidence::Observed(transform(value)),
+            Self::KnownAbsent => Evidence::KnownAbsent,
+            Self::Unknown => Evidence::Unknown,
         }
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum ScopeKind {
+    System,
+    User,
+}
+
+impl ScopeKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::User => "user",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Scope {
+    kind: ScopeKind,
+    principal: Evidence<&'static str>,
+}
+
+impl Scope {
+    const SYSTEM: Self = Self {
+        kind: ScopeKind::System,
+        principal: Evidence::KnownAbsent,
+    };
+}
+
 impl Display for Scope {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        output.write_str(self.kind())
+        output.write_str(self.kind.label())
     }
 }
 
@@ -43,12 +70,7 @@ fn serialize_scope<S: Serializer>(
     scope: &Evidence<Scope>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    let label = match scope {
-        Evidence::Observed(scope) => Evidence::Observed(scope.kind()),
-        Evidence::KnownAbsent => Evidence::KnownAbsent,
-        Evidence::Unknown => Evidence::Unknown,
-    };
-    label.serialize(serializer)
+    scope.map(|scope| scope.kind.label()).serialize(serializer)
 }
 
 impl<T: Display> Display for Evidence<T> {
@@ -99,8 +121,21 @@ fn render(
     format: TaxonomyFormat,
 ) -> Result<String, &'static str> {
     let mut rows = Vec::new();
+    let mut batch_ids = BTreeSet::new();
+    let mut issues = BTreeSet::new();
     for batch in batches {
-        rows.extend(identity::index_batch(batch)?);
+        if !batch_ids.insert(batch.id) {
+            issues.insert("taxonomy.duplicate-batch");
+        }
+        match identity::index_batch(batch) {
+            Ok(batch_rows) => rows.extend(batch_rows),
+            Err(code) => {
+                issues.insert(code);
+            }
+        }
+    }
+    if let Some(code) = issues.first() {
+        return Err(code);
     }
     rows.sort();
     let report = Report {

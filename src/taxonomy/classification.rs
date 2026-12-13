@@ -391,7 +391,7 @@ mod tests {
         let dims = base.dimensions;
         let baseline = serde_json::to_value(classify(base).unwrap()).unwrap();
         let changes: [(&str, ChangeDimension); 10] = [
-            ("scope", |dims| dims.scope = Observed(Scope::System)),
+            ("scope", |dims| dims.scope = Observed(Scope::SYSTEM)),
             ("ownership", |dims| dims.ownership = Observed("user")),
             ("portability", |dims| dims.portability = Observed("target")),
             ("mutability", |dims| dims.mutability = Observed("editable")),

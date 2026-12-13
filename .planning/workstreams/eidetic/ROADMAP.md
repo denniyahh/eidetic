@@ -1,0 +1,156 @@
+# Roadmap: Eidetic
+
+## Overview
+
+Deliver a local, reviewable record of developer environments and deterministic cloning previews. [Milestone strategy](MILESTONE-STRATEGY.md) · [PRD](../../../docs/PRD-v0.1.md)
+
+## Milestones
+
+- 🚧 **v0.1 Discovery and Version Control** — Phases 5–13
+
+## Phases
+
+- [ ] **Phase 5: Taxonomy and component identity** — Give developers a stable vocabulary for comparing installations across targets.
+- [ ] **Phase 6: Profiles and targets** — Let users declare shared intent and explicit differences before a machine exists.
+- [ ] **Phase 7: Canonical representation and privacy** — Make equivalent content comparable and safe to retain.
+- [ ] **Phase 8: System discovery** — Produce a useful inventory under current user permissions without setup.
+- [ ] **Phase 9: Snapshots and history** — Save comparable observations that survive interruptions.
+- [ ] **Phase 10: Semantic diffs and profile editing** — Let developers explain and deliberately adopt changes.
+- [ ] **Phase 11: Optional monitoring and reconciliation** — Recover persistent changes across monitoring gaps.
+- [ ] **Phase 12: Platform resolution and clone previews** — Preview portable intent for a new computer, VM or container.
+- [ ] **Phase 13: Multi-machine acceptance** — Demonstrate a reproducible, local, end-to-end user journey.
+
+## Phase Details
+
+### Phase 5: Taxonomy and component identity
+
+**Goal**: Give developers a stable vocabulary for comparing installations across targets.
+**Depends on**: Nothing (first Eidetic phase)
+**Requirements**: TAX-01, TAX-02, TAX-03
+**Success Criteria** (what must be TRUE):
+1. Classify components using independent dimensions with explicit unknowns, including ownership, portability, sensitivity and utilization.
+2. An upgrade retains identity while parallel installations remain distinct, even across scopes.
+3. Represent dependencies and provider alternatives without assuming functional equivalence. Reject ambiguous identities and broken references.
+
+PRD acceptance coverage — A1, A6, A8.
+**Plans**: 3 plans
+
+Plans:
+**Wave 1**
+- [ ] 05-01-PLAN.md — Read-only CLI and independent classification dimensions
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 05-02-PLAN.md — Stable identity, parallel installations and collision handling
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 05-03-PLAN.md — Dependency validation and Fedora/macOS fixture comparisons
+
+### Phase 6: Profiles and targets
+
+**Goal**: Let users declare shared intent and explicit differences before a machine exists.
+**Depends on**: Phase 5
+**Requirements**: PROF-01, PROF-02
+**Success Criteria** (what must be TRUE):
+1. Standalone and linked profiles pin a revision. Resolve inheritance and omissions with per-value provenance and reject cycles.
+2. Targets retain independent identities, profile assignments and history. Preview conflicting parent updates without advancing children.
+
+PRD acceptance coverage — A6, A7.
+**Plans**: TBD
+
+### Phase 7: Canonical representation and privacy
+
+**Goal**: Make equivalent content comparable and safe to retain.
+**Depends on**: Phase 6
+**Requirements**: DATA-01, DATA-02
+**Success Criteria** (what must be TRUE):
+1. Stable versioned digests ignore enumeration order and volatile metadata. Explain incompatible schema versions.
+2. Keep records local, redact before retention, use references for sensitive inputs, and require explicit content retention and export choices.
+
+PRD acceptance coverage — A1, A9.
+**Plans**: TBD
+
+### Phase 8: System discovery
+
+**Goal**: Produce a useful inventory under current user permissions without setup.
+**Depends on**: Phase 7
+**Requirements**: SCAN-01, SCAN-02
+**Success Criteria** (what must be TRUE):
+1. Read-only Fedora collectors cover requested layers, applications, tools, runtimes, selected configuration, project manifests, directory presence and user services.
+2. Expose selectable scopes, exclusions, provenance, unclassified observations and per-collector coverage. A failed collector leaves other results usable.
+
+PRD acceptance coverage — A3, A9, A10.
+**Plans**: TBD
+
+### Phase 9: Snapshots and history
+
+**Goal**: Save comparable observations that survive interruptions.
+**Depends on**: Phase 8
+**Requirements**: HIST-01, HIST-02
+**Success Criteria** (what must be TRUE):
+1. Save immutable snapshots and named baselines atomically with coverage and profile revision. Preserve the last good state through interrupted writes.
+2. Compare retained scans after later edits and bound retries for unstable observations. Retain the last complete observation per scope.
+
+PRD acceptance coverage — A4, A5.
+**Plans**: TBD
+
+### Phase 10: Semantic diffs and profile editing
+
+**Goal**: Let developers explain and deliberately adopt changes.
+**Depends on**: Phase 9
+**Requirements**: DIFF-01, DIFF-02
+**Success Criteria** (what must be TRUE):
+1. Compare targets, revisions and desired state. Distinguish intent, substitutions, unknowns, unmanaged additions and drift in JSON and human-readable reports.
+2. Select, promote, revert or omit individual settings with impact previews. Preserve historical observations and unrelated overrides.
+
+PRD acceptance coverage — A3, A5, A6, A7, A9.
+**Plans**: TBD
+
+### Phase 11: Optional monitoring and reconciliation
+
+**Goal**: Recover persistent changes across monitoring gaps.
+**Depends on**: Phase 10
+**Requirements**: MON-01, MON-02
+**Success Criteria** (what must be TRUE):
+1. Pause and resume optional monitoring within measured resource budgets. Events trigger reobservation, with full reconciliation after uncertain gaps.
+2. Report net differences and unknown intervals without inventing event times. Missing coverage cannot establish deletion.
+
+PRD acceptance coverage — A2, A3, A4.
+**Plans**: TBD
+
+### Phase 12: Platform resolution and clone previews
+
+**Goal**: Preview portable intent for a new computer, VM or container.
+**Depends on**: Phase 11
+**Requirements**: CLONE-01, CLONE-02
+**Success Criteria** (what must be TRUE):
+1. Create linked or independent profiles from selected declared components and dependencies. Review local additions and omit host-bound identity.
+2. Pin resolver inputs, explain exact, substitute, partial, manual and unavailable outcomes and separate required gaps. Preview changes without applying them.
+
+PRD acceptance coverage — A7, A8, A10.
+**Plans**: TBD
+
+### Phase 13: Multi-machine acceptance
+
+**Goal**: Demonstrate a reproducible, local, end-to-end user journey.
+**Depends on**: Phase 12
+**Requirements**: UAT-01, UAT-02
+**Success Criteria** (what must be TRUE):
+1. Run the PRD journey on representative Fedora and macOS machines plus VM and Docker fixtures, including offline catch-up and profile conflicts.
+2. Record A1–A10 with target, revision and outcome. Confirm repeatable previews, JSON and Markdown agreement and operation with monitoring disabled.
+
+PRD acceptance coverage — A1–A10.
+**Plans**: TBD
+
+## Progress
+
+| Phase | Plans Complete | Status | Completed |
+|---|---|---|---|
+| 5. Taxonomy and component identity | 0/3 | Planned | - |
+| 6. Profiles and targets | 0/0 | Not started | - |
+| 7. Canonical representation and privacy | 0/0 | Not started | - |
+| 8. System discovery | 0/0 | Not started | - |
+| 9. Snapshots and history | 0/0 | Not started | - |
+| 10. Semantic diffs and profile editing | 0/0 | Not started | - |
+| 11. Optional monitoring and reconciliation | 0/0 | Not started | - |
+| 12. Platform resolution and clone previews | 0/0 | Not started | - |
+| 13. Multi-machine acceptance | 0/0 | Not started | - |

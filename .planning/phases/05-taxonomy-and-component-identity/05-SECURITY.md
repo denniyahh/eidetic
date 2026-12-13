@@ -26,8 +26,8 @@ No host probes, writes, provider execution, account access or external input ing
 |---|---|---|
 | T-05-01 | Closed | The CLI dispatches to embedded fixtures. `test_taxonomy_cross_platform_is_read_only` checks isolated filesystem inventories and output stability. `invalid_evidence_withholds_the_entire_report_and_marker` and `invalid_relationship_evidence_stays_out_of_both_formats` exercise safe diagnostics and withheld output. |
 | T-05-02 | Closed | `index_batch` validates identity and rejects a repeated installation key. `duplicate_keys_fail_in_either_order_and_a_distinct_slot_repairs_the_batch` covers both input orders and restores a valid batch. |
-| T-05-03 | Closed | `every_edge_requires_each_installation_in_the_same_batch` and `requires_and_provides_each_need_a_unique_declared_capability` check missing endpoints and declarations. The CLI tests confirm provider candidates remain unverified. |
-| T-05-SC | Closed | Cargo.toml, Cargo.lock, and scanner pins match the phase baseline. All 813 nonignored locked Linux tests passed at `d572059`. Pinned `mise run supply-chain` exited 0 at `3f8cae7` on the same dependency inputs, with existing duplicate and yanked-version warnings. |
+| T-05-03 | Closed | `every_edge_requires_each_installation_in_the_same_batch` and `requires_and_provides_each_need_a_unique_declared_capability` check missing endpoints and declarations. The CLI tests confirm provider candidates remain unverified. `declared_capability_without_edges_reports_missing_provider` catches suppression of a declaration-only batch. |
+| T-05-SC | Closed | Cargo.toml, Cargo.lock, and scanner pins match the phase baseline. All 814 nonignored locked Fedora tests passed at `fde15f7`. Pinned `mise run supply-chain` exited 0 at `3f8cae7` on the same dependency inputs, with existing duplicate and yanked-version warnings. |
 
 ## Security Audit 2026-12-13
 

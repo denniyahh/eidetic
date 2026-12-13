@@ -4,9 +4,9 @@
 
 ### Taxonomy and component identity
 
-- [ ] **TAX-01**: Classify components using independent dimensions with explicit unknowns, including ownership, portability, sensitivity and utilization.
-- [ ] **TAX-02**: An upgrade retains identity while parallel installations remain distinct, even across scopes.
-- [ ] **TAX-03**: Represent dependencies and provider alternatives without assuming functional equivalence. Reject ambiguous identities and broken references.
+- [x] **TAX-01**: Classify components using independent dimensions with explicit unknowns, including ownership, portability, sensitivity and utilization.
+- [x] **TAX-02**: An upgrade retains identity while parallel installations remain distinct, even across scopes.
+- [x] **TAX-03**: Represent dependencies and provider alternatives without assuming functional equivalence. Reject ambiguous identities and broken references.
 
 ### Profiles and targets
 
@@ -60,9 +60,9 @@ No installation or remediation of target software, unattended publication, raw c
 
 | Requirement | Phase | Status |
 |---|---|---|
-| TAX-01 | Phase 5 | Pending |
-| TAX-02 | Phase 5 | Pending |
-| TAX-03 | Phase 5 | Pending |
+| TAX-01 | Phase 5 | Complete |
+| TAX-02 | Phase 5 | Complete |
+| TAX-03 | Phase 5 | Complete |
 | PROF-01 | Phase 6 | Pending |
 | PROF-02 | Phase 6 | Pending |
 | DATA-01 | Phase 7 | Pending |

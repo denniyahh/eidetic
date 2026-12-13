@@ -33,7 +33,7 @@ Phases 5–13.
 3. Represent dependencies and provider alternatives without assuming functional equivalence. Reject ambiguous identities and broken references.
 
 PRD acceptance coverage — A1, A6, A8.
-**Plans**: 2/3 plans executed
+**Plans**: 3/3 plans executed
 
 Plans:
 **Wave 1**
@@ -43,7 +43,7 @@ Plans:
 - [x] 05-02-PLAN.md — Stable identity, parallel installations and collision handling
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 05-03-PLAN.md — Dependency validation and Fedora/macOS fixture comparisons
+- [x] 05-03-PLAN.md — Dependency validation and Fedora/macOS fixture comparisons
 
 ### Phase 6: Profiles and targets
 
@@ -145,7 +145,7 @@ PRD acceptance coverage — A1–A10.
 
 | Phase | Plans Complete | Status | Completed |
 |---|---|---|---|
-| 5. Taxonomy and component identity | 2/3 | In Progress | - |
+| 5. Taxonomy and component identity | 3/3 | In Progress | - |
 | 6. Profiles and targets | 0/0 | Not started | - |
 | 7. Canonical representation and privacy | 0/0 | Not started | - |
 | 8. System discovery | 0/0 | Not started | - |

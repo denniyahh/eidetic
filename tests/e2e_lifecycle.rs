@@ -276,6 +276,92 @@ fn test_taxonomy_upgrade_keeps_key() {
     assert!(fs::read_dir(root.path()).unwrap().next().is_none());
 }
 
+#[test]
+fn test_taxonomy_parallel_installs() {
+    let root = tempdir().expect("create empty demo working directory");
+    let json = taxonomy_command(root.path())
+        .args(["taxonomy", "demo", "--format", "json"])
+        .output()
+        .expect("run JSON taxonomy demo");
+    assert!(json.status.success());
+    assert!(json.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON report");
+    let rows = report["rows"].as_array().expect("report rows");
+    let installs: Vec<_> = rows
+        .iter()
+        .filter(|row| row["batch"] == "fedora-before" && row["name"] == "org.example.Viewer")
+        .collect();
+    assert_eq!(
+        installs.len(),
+        4,
+        "demo must retain all parallel and unresolved Fedora observations"
+    );
+    let component = serde_json::json!({"class": "applications", "name": "org.example.Viewer"});
+    let resolved = [
+        ("system", None, "viewer-primary"),
+        ("user", Some("demo-user"), "viewer-primary"),
+        ("user", Some("demo-user"), "viewer-parallel"),
+    ];
+    for (kind, principal, slot) in resolved {
+        let scope = match principal {
+            Some(principal) => serde_json::json!({"kind": kind, "principal": principal}),
+            None => serde_json::json!({"kind": kind}),
+        };
+        let key = serde_json::json!({
+            "component": component,
+            "target": "fedora-workstation",
+            "scope": scope,
+            "provider": "flatpak",
+            "slot": slot,
+        });
+        assert_eq!(
+            installs
+                .iter()
+                .filter(|row| row["installation_key"] == key && row["scope"]["value"] == kind)
+                .count(),
+            1,
+            "missing or repeated installation key {key}",
+        );
+    }
+    let unresolved = installs
+        .iter()
+        .find(|row| row["installation_key"].is_null())
+        .expect("unresolved observation");
+    assert_eq!(unresolved["identity_status"], "unresolved");
+    assert_eq!(unresolved["component_id"], component);
+    assert_eq!(unresolved["scope"]["value"], "user");
+
+    let human = taxonomy_command(root.path())
+        .args(["taxonomy", "demo"])
+        .output()
+        .expect("run default taxonomy demo");
+    assert!(human.status.success());
+    assert!(human.stderr.is_empty());
+    let human = String::from_utf8(human.stdout).expect("UTF-8 text");
+    let rows: Vec<_> = human
+        .lines()
+        .filter(|line| {
+            line.contains(" | org.example.Viewer | ") && line.contains("batch=fedora-before")
+        })
+        .collect();
+    assert_eq!(rows.len(), 4);
+    for (kind, principal, slot) in resolved {
+        let scope = principal.map_or_else(
+            || kind.to_owned(),
+            |principal| format!("{kind}/{principal}"),
+        );
+        let key = format!(
+            "installation=applications/org.example.Viewer@fedora-workstation/{scope}/flatpak/{slot}"
+        );
+        assert!(rows.iter().any(|row| row.ends_with(&key)), "missing {key}");
+    }
+    assert!(
+        rows.iter()
+            .any(|row| row.ends_with("installation=unresolved"))
+    );
+    assert!(fs::read_dir(root.path()).unwrap().next().is_none());
+}
+
 /// The only git Command constructor in this file: ignores inherited repo-local
 /// variables, reads `global_config` as its only global config, never prompts.
 fn scrubbed_git(dir: &Path, global_config: &Path) -> Command {

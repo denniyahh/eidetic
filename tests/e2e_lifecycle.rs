@@ -451,6 +451,271 @@ fn test_taxonomy_relationships_show_gaps() {
     assert!(fs::read_dir(root.path()).unwrap().next().is_none());
 }
 
+#[test]
+fn test_taxonomy_cross_platform_is_read_only() {
+    use serde_json::Value;
+
+    let run = |format, marker| {
+        let root = tempdir().expect("create isolated demo root");
+        fs::create_dir(root.path().join("home")).unwrap();
+        fs::write(root.path().join("home/control.txt"), "demo fixture control").unwrap();
+        let before = snapshot_tree(root.path());
+        let output = taxonomy_command(root.path())
+            .args(["taxonomy", "demo", "--format", format])
+            .env("EIDETIC_TAXONOMY_FIXTURE_MARKER", marker)
+            .output()
+            .expect("run isolated taxonomy demo");
+        assert_eq!(output.status.code(), Some(0));
+        assert!(output.stderr.is_empty());
+        assert_eq!(snapshot_tree(root.path()), before);
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let json = run("json", "inert-marker-one");
+    assert_eq!(json, run("json", "inert-marker-two"));
+    let text = run("text", "inert-marker-one");
+    assert_eq!(text, run("text", "inert-marker-two"));
+    for report in [&json, &text] {
+        assert!(!report.contains("inert-marker-"));
+        assert!(!report.contains("demo fixture control"));
+    }
+    let report: Value = serde_json::from_str(&json).unwrap();
+    let rows = report["rows"].as_array().unwrap();
+    let mac: Vec<_> = rows
+        .iter()
+        .filter(|row| row["platform"] == "macos")
+        .collect();
+    assert_eq!(
+        mac.len(),
+        4,
+        "demo must include the synthetic macOS observations"
+    );
+    assert_eq!(rows.len(), 24);
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row["platform"] == "fedora")
+            .count(),
+        20
+    );
+    let mac_row = |name| *mac.iter().find(|row| row["name"] == name).unwrap();
+    let viewer = mac_row("org.example.Viewer");
+    let brew = mac_row("brew-preview");
+    let native = mac_row("native-preview");
+    let release = mac_row("macos");
+    let component = serde_json::json!({"class":"applications", "name":"org.example.Viewer"});
+    assert_eq!(viewer["component_id"], component);
+    assert_eq!(viewer["portability"]["value"], "cross-target");
+    assert_eq!(viewer["ownership"]["state"], "unknown");
+    assert_eq!(
+        viewer["installation_key"],
+        serde_json::json!({
+            "component": component, "target": "macos-workstation", "scope": {"kind": "system"},
+            "provider": "native-app", "slot": "viewer-primary"
+        })
+    );
+    let fedora = rows
+        .iter()
+        .find(|row| row["batch"] == "fedora-after" && row["name"] == "org.example.Viewer")
+        .unwrap();
+    assert_eq!(fedora["component_id"], viewer["component_id"]);
+    assert_ne!(fedora["installation_key"], viewer["installation_key"]);
+    assert_eq!(brew["class"], "development-tools");
+    assert_eq!(brew["source"], "homebrew");
+    assert_eq!(native["class"], "development-tools");
+    assert_eq!(native["source"], "native-tool");
+    assert_eq!(release["class"], "system-foundation");
+    assert_eq!(release["identity_status"], "unresolved");
+    assert!(release["installation_key"].is_null());
+
+    let graphs = report["relationships"].as_array().unwrap();
+    assert_eq!(graphs.len(), 2);
+    let graph = graphs
+        .iter()
+        .find(|graph| graph["batch"] == "macos-current")
+        .unwrap();
+    let viewer = &viewer["installation_key"];
+    let brew = &brew["installation_key"];
+    let native = &native["installation_key"];
+    assert_eq!(
+        graph["edges"],
+        serde_json::json!([
+            {"kind":"depends-on", "installation":viewer, "dependency":native},
+            {"kind":"requires", "installation":viewer, "capability":"document-preview"},
+            {"kind":"requires", "installation":viewer, "capability":"workspace-search"},
+            {"kind":"provides", "installation":brew, "capability":"document-preview"},
+            {"kind":"provides", "installation":native, "capability":"document-preview"},
+            {"kind":"provides", "installation":native, "capability":"workspace-search"},
+        ])
+    );
+    assert_eq!(
+        graph["capabilities"],
+        serde_json::json!([
+            {
+                "id":"document-preview", "acceptance_check":{"status":"named","name":"preview-roundtrip"},
+                "provider_status":"unverified",
+                "providers":[{"installation":brew,"status":"unverified"},{"installation":native,"status":"unverified"}]
+            },
+            {
+                "id":"workspace-search", "acceptance_check":{"status":"missing-check"},
+                "provider_status":"unverified", "providers":[{"installation":native,"status":"unverified"}]
+            }
+        ])
+    );
+    assert_taxonomy_text_matches_json(&text, &report);
+}
+
+fn assert_taxonomy_text_matches_json(text: &str, report: &serde_json::Value) {
+    use serde_json::Value;
+
+    fn label(value: &Value) -> String {
+        value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_owned)
+    }
+
+    fn evidence(value: &Value) -> String {
+        match value["state"].as_str().expect("evidence state") {
+            "observed" => label(&value["value"]),
+            "known-absent" => "known-absent".to_owned(),
+            "unknown" => "unknown".to_owned(),
+            state => panic!("unexpected evidence state {state}"),
+        }
+    }
+
+    fn installation(key: &Value) -> String {
+        if key.is_null() {
+            return "unresolved".to_owned();
+        }
+        let scope = &key["scope"];
+        let kind = label(&scope["kind"]);
+        let scope = match scope["principal"].as_str() {
+            Some(principal) => format!("{kind}/{principal}"),
+            None => kind,
+        };
+        format!(
+            "{}/{}@{}/{scope}/{}/{}",
+            label(&key["component"]["class"]),
+            label(&key["component"]["name"]),
+            label(&key["target"]),
+            label(&key["provider"]),
+            label(&key["slot"])
+        )
+    }
+
+    let mut lines = text.lines();
+    assert_eq!(
+        lines.next().unwrap(),
+        format!("Taxonomy demo (schema {})", report["schema_revision"])
+    );
+    for row in report["rows"].as_array().unwrap() {
+        let line = lines.next().expect("matching observation line");
+        let mut columns = line.split(" | ");
+        for field in ["platform", "class", "name"] {
+            assert_eq!(columns.next().unwrap(), label(&row[field]));
+        }
+        for (key, value) in [
+            ("scope", evidence(&row["scope"])),
+            ("source", label(&row["source"])),
+            ("ownership", evidence(&row["ownership"])),
+            ("outcome", label(&row["outcome"])),
+        ]
+        .into_iter()
+        .chain(
+            [
+                "portability",
+                "mutability",
+                "sensitivity",
+                "reproduction_strategy",
+                "importance",
+                "utilization",
+                "lifecycle",
+                "requested_package",
+                "dependency_status",
+                "removal_authority",
+            ]
+            .map(|key| (key, evidence(&row[key]))),
+        ) {
+            assert_eq!(columns.next().unwrap(), format!("{key}={value}"));
+        }
+        assert_eq!(
+            columns.next().unwrap(),
+            format!(
+                "compare.{}={}",
+                label(&row["comparison"]["field"]),
+                evidence(&row["comparison"]["value"])
+            )
+        );
+        assert_eq!(
+            columns.next().unwrap(),
+            format!("batch={}", label(&row["batch"]))
+        );
+        assert_eq!(
+            columns.next().unwrap(),
+            format!(
+                "component={}/{}",
+                label(&row["component_id"]["class"]),
+                label(&row["component_id"]["name"])
+            )
+        );
+        for key in [
+            "target",
+            "scope_principal",
+            "installation_slot",
+            "version",
+            "content_hash",
+            "captured_at",
+        ] {
+            assert_eq!(
+                columns.next().unwrap(),
+                format!("{key}={}", evidence(&row[key]))
+            );
+        }
+        assert_eq!(
+            columns.next().unwrap(),
+            format!("installation={}", installation(&row["installation_key"]))
+        );
+        assert_eq!(columns.next(), None);
+    }
+    for graph in report["relationships"].as_array().unwrap() {
+        let batch = label(&graph["batch"]);
+        for edge in graph["edges"].as_array().unwrap() {
+            let kind = label(&edge["kind"]);
+            let from = installation(&edge["installation"]);
+            let to = match kind.as_str() {
+                "depends-on" => installation(&edge["dependency"]),
+                "requires" | "provides" => label(&edge["capability"]),
+                _ => panic!("unexpected relationship {kind}"),
+            };
+            assert_eq!(
+                lines.next().unwrap(),
+                format!("edge | {batch} | {kind} | {from} | {to}")
+            );
+        }
+        for capability in graph["capabilities"].as_array().unwrap() {
+            let id = label(&capability["id"]);
+            let check = &capability["acceptance_check"];
+            let check = match check["status"].as_str() {
+                Some("named") => label(&check["name"]),
+                Some("missing-check") => "missing-check".to_owned(),
+                status => panic!("unexpected acceptance check {status:?}"),
+            };
+            let providers = label(&capability["provider_status"]);
+            assert_eq!(
+                lines.next().unwrap(),
+                format!("capability | {batch} | {id} | check={check} | providers={providers}")
+            );
+            for candidate in capability["providers"].as_array().unwrap() {
+                let key = installation(&candidate["installation"]);
+                assert_eq!(candidate["status"], "unverified");
+                assert_eq!(
+                    lines.next().unwrap(),
+                    format!("provider | {batch} | {id} | {key} | unverified")
+                );
+            }
+        }
+    }
+    assert_eq!(lines.next(), None, "text contained extra rows");
+}
+
 /// The only git Command constructor in this file: ignores inherited repo-local
 /// variables, reads `global_config` as its only global config, never prompts.
 fn scrubbed_git(dir: &Path, global_config: &Path) -> Command {

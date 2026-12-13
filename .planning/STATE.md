@@ -6,10 +6,10 @@ current_phase: 6
 current_phase_name: Profiles and targets
 status: planning
 stopped_at: Phase 05 Quick 261213-ifp awaiting DevFlow Validate
-last_updated: "2026-12-13T18:37:17.504Z"
+last_updated: "2026-12-13T20:47:24.770Z"
 last_activity: 2026-12-13
-last_activity_desc: Quick 261213-ifp repaired Phase 05 evidence and coverage (#3)
-state_head: 2ee1169f87fdff02e67b3dae96efbf104bf6e554
+last_activity_desc: "Quick 261213-ifp repaired Phase 05 evidence and coverage (#3)"
+state_head: 2dadde85e02cee9a7c58e9430acef9ebd0d3073a
 progress:
   total_phases: 9
   completed_phases: 1
@@ -34,7 +34,7 @@ Phase: 6 — Profiles and targets
 Plan: Not started
 Status: Ready to plan
 Last activity: 2026-12-13 — Quick 261213-ifp repaired Phase 05 evidence and coverage (#3)
-Progress: [████████████████████] 3/3 plans (100%)
+Progress: [████████████████████] 3/3 plans ([█░░░░░░░░░] 11%)
 
 ## Decisions
 

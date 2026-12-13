@@ -1,0 +1,78 @@
+{
+  "version": "1.0",
+  "timestamp": "2026-12-13T22:50:20.843Z",
+  "session_id": "01a27174-48d4-7601-b197-30c9c0aabba5",
+  "role": null,
+  "role_id": null,
+  "phase": "06",
+  "phase_name": "Profiles and targets",
+  "phase_dir": ".planning/phases/06-profiles-and-targets",
+  "plan": 1,
+  "task": 1,
+  "total_tasks": 6,
+  "status": "paused",
+  "completed_tasks": [
+    {
+      "id": "context",
+      "name": "Capture the Phase 06 discussion decisions",
+      "status": "done",
+      "commit": "6244c55"
+    },
+    {
+      "id": "planning",
+      "name": "Deliver three plans and pass the independent plan recheck",
+      "status": "done",
+      "commit": "b0a0fd4"
+    }
+  ],
+  "remaining_tasks": [
+    {
+      "id": 1,
+      "name": "06-01 Task 1 \u2014 Resolve one declared standalone revision through the real binary",
+      "status": "not_started"
+    },
+    {
+      "id": 2,
+      "name": "06-01 Task 2 \u2014 Resolve linked revisions with exact origins and reject broken chains",
+      "status": "not_started"
+    },
+    {
+      "id": 3,
+      "name": "06-02 Task 1 \u2014 Report independent target assignments and historical pins",
+      "status": "not_started"
+    },
+    {
+      "id": 4,
+      "name": "06-02 Task 2 \u2014 Demonstrate the laptop and pinned VM intent origins",
+      "status": "not_started"
+    },
+    {
+      "id": 5,
+      "name": "06-03 Task 1 \u2014 Preview a conflicting and compatible parent update end to end",
+      "status": "not_started"
+    },
+    {
+      "id": 6,
+      "name": "06-03 Task 2 \u2014 Trace exact affected targets and prove preview makes no changes",
+      "status": "not_started"
+    }
+  ],
+  "blockers": [],
+  "async_jobs": [],
+  "human_actions_pending": [],
+  "decisions": [
+    {
+      "decision": "Preview parent updates with a read-only three-way comparison of pinned parent, proposed parent, and local overrides or omissions.",
+      "rationale": "Explain incompatible overlaps and affected linked targets while preserving explicit omissions, pins, and independent target history.",
+      "phase": "06"
+    },
+    {
+      "decision": "Run DevFlow from the private personal/workspace baseline in an isolated worktree, with supervise mode and a Plan cap.",
+      "rationale": "Use the merged Phase 05 baseline and stop before implementation pending the next instruction.",
+      "phase": "06"
+    }
+  ],
+  "uncommitted_files": [],
+  "next_action": "devflow resume --phase 6 /var/home/denniyahh/Github/eidetic/.worktrees/personal-workspace",
+  "context_notes": "DevFlow phase 6 is stopped after Plan with no open gates. feature/phase-06 contains local planning commit b0a0fd4 and was clean before the pause. The next stage is Code, starting plan 06-01 task 1. Runtime tests are pending implementation. The main migration/ude checkout has unrelated planning changes. Resume through DevFlow so its saved worktree and stage remain authoritative."
+}

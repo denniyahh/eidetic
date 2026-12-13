@@ -55,6 +55,719 @@ fn ude_default_config_home() -> PathBuf {
     std::env::temp_dir().join(format!("ude-e2e-no-global-config-{}", std::process::id()))
 }
 
+fn taxonomy_command(root: &Path) -> Command {
+    assert!(root.is_absolute());
+    let mut command = ude_command(env!("CARGO_BIN_EXE_ude"));
+    command
+        .current_dir(root)
+        .env("HOME", root.join("home"))
+        .env("USERPROFILE", root.join("profile"))
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_CACHE_HOME", root.join("cache"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("XDG_DATA_HOME", root.join("data"))
+        .stdin(Stdio::null());
+    command
+}
+
+fn system_viewer<'a>(report: &'a serde_json::Value, batch: &str) -> &'a serde_json::Value {
+    report["rows"]
+        .as_array()
+        .expect("report rows")
+        .iter()
+        .find(|row| {
+            row["batch"] == batch
+                && row["scope"]["value"] == "system"
+                && row["name"] == "org.example.Viewer"
+        })
+        .unwrap_or_else(|| panic!("missing system viewer in {batch}"))
+}
+
+#[test]
+fn test_taxonomy_demo_reports_fedora() {
+    let root = tempdir().expect("create empty demo working directory");
+    let help = taxonomy_command(root.path())
+        .arg("--help")
+        .output()
+        .expect("run ude help");
+    assert!(help.status.success(), "ude help failed");
+    let help = String::from_utf8(help.stdout).expect("UTF-8 help");
+    for command in ["doctor", "init", "project", "sync", "taxonomy"] {
+        assert!(
+            help.lines()
+                .any(|line| line.split_whitespace().next() == Some(command)),
+            "ude help must list {command}"
+        );
+    }
+
+    let json = taxonomy_command(root.path())
+        .args(["taxonomy", "demo", "--format", "json"])
+        .output()
+        .expect("run JSON taxonomy demo");
+    assert!(json.status.success());
+    assert!(json.stderr.is_empty());
+    let output = String::from_utf8(json.stdout).expect("UTF-8 JSON");
+    assert_eq!(output.lines().count(), 1, "JSON must be compact");
+    let report: serde_json::Value = serde_json::from_str(&output).expect("JSON report");
+    assert_eq!(report["schema_revision"], 1);
+    let application = system_viewer(&report, "fedora-before");
+    assert_eq!(application["class"], "applications");
+    assert_eq!(application["source"], "flatpak");
+    assert_eq!(application["scope"]["value"], "system");
+    assert_eq!(application["ownership"]["state"], "unknown");
+
+    let human = taxonomy_command(root.path())
+        .args(["taxonomy", "demo"])
+        .output()
+        .expect("run default taxonomy demo");
+    assert!(human.status.success());
+    assert!(human.stderr.is_empty());
+    let human = String::from_utf8(human.stdout).expect("UTF-8 text");
+    assert!(human.lines().any(|line| {
+        line.contains("batch=fedora-before")
+            && line.contains("applications")
+            && line.contains("org.example.Viewer")
+            && line.contains("scope=system")
+            && line.contains("source=flatpak")
+            && line.contains("ownership=unknown")
+    }));
+
+    let invalid = taxonomy_command(root.path())
+        .args(["taxonomy", "demo", "--format", "xml"])
+        .output()
+        .expect("run taxonomy demo with unsupported format");
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(invalid.stdout.is_empty());
+    assert!(!invalid.stderr.is_empty());
+    assert!(fs::read_dir(root.path()).unwrap().next().is_none());
+}
+
+#[test]
+fn test_taxonomy_classes_preserve_unknowns() {
+    let root = tempdir().expect("create empty demo working directory");
+    let json = taxonomy_command(root.path())
+        .args(["taxonomy", "demo", "--format", "json"])
+        .output()
+        .expect("run JSON taxonomy demo");
+    assert!(json.status.success());
+    assert!(json.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON report");
+    let rows = report["rows"].as_array().expect("report rows");
+    let classes = [
+        "system-foundation",
+        "hardware-capabilities",
+        "packages",
+        "language-runtimes",
+        "development-tools",
+        "applications",
+        "configuration",
+        "shell-environment",
+        "identity-references",
+        "agent-infrastructure",
+        "services",
+        "projects",
+        "developer-data",
+        "preferences",
+        "ephemeral-state",
+        "unclassified",
+    ];
+    assert!(
+        classes
+            .iter()
+            .all(|class| rows.iter().any(|row| row["class"] == *class)),
+        "demo must cover all taxonomy classes"
+    );
+
+    let fedora = |name: &str| {
+        rows.iter()
+            .find(|row| row["batch"] == "fedora-before" && row["name"] == name)
+            .unwrap_or_else(|| panic!("missing synthetic Fedora row {name}"))
+    };
+    let application = system_viewer(&report, "fedora-before");
+    let hardware = fedora("virtualization");
+    let preference = fedora("theme");
+    let recovery = fedora("recovery-tool");
+    let cache = fedora("preview-cache");
+    let package = fedora("example-overlay");
+    assert_eq!(application["utilization"]["state"], "unknown");
+    assert_eq!(hardware["utilization"]["state"], "known-absent");
+    assert_eq!(preference["utilization"]["state"], "observed");
+    assert_eq!(preference["utilization"]["value"], 0);
+    assert_eq!(recovery["importance"]["value"], "high");
+    assert_eq!(recovery["utilization"]["value"], 1);
+    assert_eq!(cache["importance"]["value"], "low");
+    assert_eq!(cache["utilization"]["value"], 100);
+    assert_eq!(cache["removal_authority"]["state"], "unknown");
+    assert_eq!(package["requested_package"]["value"], true);
+    assert_eq!(package["dependency_status"]["state"], "unknown");
+    assert_eq!(package["ownership"]["state"], "unknown");
+    assert_eq!(package["source"], "rpm-ostree");
+    assert_eq!(package["outcome"], "captured");
+
+    let human = taxonomy_command(root.path())
+        .args(["taxonomy", "demo", "--format", "text"])
+        .output()
+        .expect("run text taxonomy demo");
+    assert!(human.status.success());
+    assert!(human.stderr.is_empty());
+    let human = String::from_utf8(human.stdout).expect("UTF-8 text");
+    for class in classes {
+        assert!(
+            human
+                .lines()
+                .any(|line| line.contains(&format!(" | {class} | ")))
+        );
+    }
+    for (name, usage) in [
+        ("org.example.Viewer", "unknown"),
+        ("virtualization", "known-absent"),
+        ("theme", "0"),
+    ] {
+        assert!(human.lines().any(|line| {
+            line.contains(&format!(" | {name} | "))
+                && line.contains("batch=fedora-before")
+                && (name != "org.example.Viewer" || line.contains("scope=system"))
+                && line.contains(&format!("utilization={usage}"))
+        }));
+    }
+    assert!(fs::read_dir(root.path()).unwrap().next().is_none());
+}
+
+#[test]
+fn test_taxonomy_upgrade_keeps_key() {
+    let root = tempdir().expect("create empty demo working directory");
+    let json = taxonomy_command(root.path())
+        .args(["taxonomy", "demo", "--format", "json"])
+        .output()
+        .expect("run JSON taxonomy demo");
+    assert!(json.status.success());
+    assert!(json.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON report");
+    let before = system_viewer(&report, "fedora-before");
+    let after = system_viewer(&report, "fedora-after");
+    assert_eq!(before["version"]["value"], "1.0.0");
+    assert_eq!(after["version"]["value"], "1.1.0");
+    let component = serde_json::json!({"class": "applications", "name": "org.example.Viewer"});
+    let key = serde_json::json!({
+        "component": component,
+        "target": "fedora-workstation",
+        "scope": {"kind": "system"},
+        "provider": "flatpak",
+        "slot": "viewer-primary",
+    });
+    assert_eq!(before["component_id"], component);
+    assert_eq!(after["component_id"], component);
+    assert_eq!(before["installation_key"], key);
+    assert_eq!(after["installation_key"], key);
+
+    let human = taxonomy_command(root.path())
+        .args(["taxonomy", "demo"])
+        .output()
+        .expect("run text taxonomy demo");
+    assert!(human.status.success());
+    assert!(human.stderr.is_empty());
+    let human = String::from_utf8(human.stdout).expect("UTF-8 text");
+    for (batch, version) in [("fedora-before", "1.0.0"), ("fedora-after", "1.1.0")] {
+        assert!(human.lines().any(|line| {
+            line.contains(" | org.example.Viewer | ")
+                && line.contains(&format!("batch={batch}"))
+                && line.contains(&format!("version={version}"))
+                && line.contains(
+                    "installation=applications/org.example.Viewer@fedora-workstation/system/flatpak/viewer-primary",
+                )
+        }));
+    }
+    assert!(fs::read_dir(root.path()).unwrap().next().is_none());
+}
+
+#[test]
+fn test_taxonomy_parallel_installs() {
+    let root = tempdir().expect("create empty demo working directory");
+    let json = taxonomy_command(root.path())
+        .args(["taxonomy", "demo", "--format", "json"])
+        .output()
+        .expect("run JSON taxonomy demo");
+    assert!(json.status.success());
+    assert!(json.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON report");
+    let rows = report["rows"].as_array().expect("report rows");
+    let installs: Vec<_> = rows
+        .iter()
+        .filter(|row| row["batch"] == "fedora-before" && row["name"] == "org.example.Viewer")
+        .collect();
+    assert_eq!(
+        installs.len(),
+        4,
+        "demo must retain all parallel and unresolved Fedora observations"
+    );
+    let component = serde_json::json!({"class": "applications", "name": "org.example.Viewer"});
+    let resolved = [
+        ("system", None, "viewer-primary"),
+        ("user", Some("demo-user"), "viewer-primary"),
+        ("user", Some("demo-user"), "viewer-parallel"),
+    ];
+    for (kind, principal, slot) in resolved {
+        let scope = match principal {
+            Some(principal) => serde_json::json!({"kind": kind, "principal": principal}),
+            None => serde_json::json!({"kind": kind}),
+        };
+        let key = serde_json::json!({
+            "component": component,
+            "target": "fedora-workstation",
+            "scope": scope,
+            "provider": "flatpak",
+            "slot": slot,
+        });
+        assert_eq!(
+            installs
+                .iter()
+                .filter(|row| row["installation_key"] == key && row["scope"]["value"] == kind)
+                .count(),
+            1,
+            "missing or repeated installation key {key}",
+        );
+    }
+    let unresolved = installs
+        .iter()
+        .find(|row| row["installation_key"].is_null())
+        .expect("unresolved observation");
+    assert_eq!(unresolved["identity_status"], "unresolved");
+    assert_eq!(unresolved["component_id"], component);
+    assert_eq!(unresolved["scope"]["value"], "user");
+    assert_eq!(unresolved["scope_principal"]["value"], "demo-user");
+    assert_eq!(unresolved["installation_slot"]["state"], "unknown");
+
+    let human = taxonomy_command(root.path())
+        .args(["taxonomy", "demo"])
+        .output()
+        .expect("run default taxonomy demo");
+    assert!(human.status.success());
+    assert!(human.stderr.is_empty());
+    let human = String::from_utf8(human.stdout).expect("UTF-8 text");
+    let rows: Vec<_> = human
+        .lines()
+        .filter(|line| {
+            line.contains(" | org.example.Viewer | ") && line.contains("batch=fedora-before")
+        })
+        .collect();
+    assert_eq!(rows.len(), 4);
+    for (kind, principal, slot) in resolved {
+        let scope = principal.map_or_else(
+            || kind.to_owned(),
+            |principal| format!("{kind}/{principal}"),
+        );
+        let key = format!(
+            "installation=applications/org.example.Viewer@fedora-workstation/{scope}/flatpak/{slot}"
+        );
+        assert!(rows.iter().any(|row| row.ends_with(&key)), "missing {key}");
+    }
+    assert!(
+        rows.iter()
+            .any(|row| row.ends_with("installation=unresolved"))
+    );
+    assert!(fs::read_dir(root.path()).unwrap().next().is_none());
+}
+
+#[test]
+fn test_taxonomy_relationships_show_gaps() {
+    let root = tempdir().expect("create empty demo working directory");
+    let json = taxonomy_command(root.path())
+        .args(["taxonomy", "demo", "--format", "json"])
+        .output()
+        .expect("run JSON taxonomy demo");
+    assert!(json.status.success());
+    assert!(json.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON report");
+    let graph = report["relationships"]
+        .as_array()
+        .and_then(|graphs| {
+            graphs
+                .iter()
+                .find(|graph| graph["batch"] == "fedora-before")
+        })
+        .expect("demo must include the Fedora installation relationships");
+    let rows = report["rows"].as_array().expect("report rows");
+    let key = |name| {
+        &rows
+            .iter()
+            .find(|row| {
+                row["batch"] == "fedora-before"
+                    && row["name"] == name
+                    && row["scope"]["value"] == "system"
+            })
+            .expect("relationship endpoint")["installation_key"]
+    };
+    let viewer = key("org.example.Viewer");
+    let overlay = key("example-overlay");
+    assert!(viewer.is_object());
+    assert!(overlay.is_object());
+    assert_eq!(
+        graph["edges"],
+        serde_json::json!([
+            {"kind": "depends-on", "installation": viewer, "dependency": overlay},
+            {"kind": "requires", "installation": viewer, "capability": "document-preview"},
+            {"kind": "requires", "installation": viewer, "capability": "offline-index"},
+            {"kind": "provides", "installation": overlay, "capability": "document-preview"}
+        ])
+    );
+    assert_eq!(
+        graph["capabilities"],
+        serde_json::json!([
+            {
+                "id": "document-preview",
+                "acceptance_check": {"status": "named", "name": "preview-roundtrip"},
+                "provider_status": "unverified",
+                "providers": [{"installation": overlay, "status": "unverified"}]
+            },
+            {
+                "id": "offline-index",
+                "acceptance_check": {"status": "missing-check"},
+                "provider_status": "missing-provider",
+                "providers": []
+            }
+        ])
+    );
+
+    let human = taxonomy_command(root.path())
+        .args(["taxonomy", "demo"])
+        .output()
+        .expect("run text taxonomy demo");
+    assert!(human.status.success());
+    assert!(human.stderr.is_empty());
+    let human = String::from_utf8(human.stdout).expect("UTF-8 text");
+    let viewer = "applications/org.example.Viewer@fedora-workstation/system/flatpak/viewer-primary";
+    let overlay = "packages/example-overlay@fedora-workstation/system/rpm-ostree/overlay";
+    for expected in [
+        format!("edge | fedora-before | depends-on | {viewer} | {overlay}"),
+        format!("edge | fedora-before | requires | {viewer} | document-preview"),
+        format!("edge | fedora-before | requires | {viewer} | offline-index"),
+        format!("edge | fedora-before | provides | {overlay} | document-preview"),
+        "capability | fedora-before | document-preview | check=preview-roundtrip | providers=unverified".to_owned(),
+        format!("provider | fedora-before | document-preview | {overlay} | unverified"),
+        "capability | fedora-before | offline-index | check=missing-check | providers=missing-provider".to_owned(),
+    ] {
+        assert!(human.lines().any(|line| line == expected), "missing {expected}");
+    }
+    assert!(fs::read_dir(root.path()).unwrap().next().is_none());
+}
+
+#[test]
+fn test_taxonomy_cross_platform_is_read_only() {
+    use serde_json::Value;
+
+    let run = |format, marker| {
+        let root = tempdir().expect("create isolated demo root");
+        fs::create_dir(root.path().join("home")).unwrap();
+        fs::write(root.path().join("home/control.txt"), "demo fixture control").unwrap();
+        let before = snapshot_tree(root.path());
+        let output = taxonomy_command(root.path())
+            .args(["taxonomy", "demo", "--format", format])
+            .env("EIDETIC_TAXONOMY_FIXTURE_MARKER", marker)
+            .output()
+            .expect("run isolated taxonomy demo");
+        assert_eq!(output.status.code(), Some(0));
+        assert!(output.stderr.is_empty());
+        assert_eq!(snapshot_tree(root.path()), before);
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let json = run("json", "inert-marker-one");
+    assert_eq!(json, run("json", "inert-marker-two"));
+    let text = run("text", "inert-marker-one");
+    assert_eq!(text, run("text", "inert-marker-two"));
+    for report in [&json, &text] {
+        assert!(!report.contains("inert-marker-"));
+        assert!(!report.contains("demo fixture control"));
+    }
+    let report: Value = serde_json::from_str(&json).unwrap();
+    let rows = report["rows"].as_array().unwrap();
+    let version_rows: Vec<_> = rows
+        .iter()
+        .filter(|row| row["comparison"]["field"] == "version")
+        .collect();
+    assert!(
+        !version_rows.is_empty(),
+        "demo must compare observed versions"
+    );
+    for row in version_rows {
+        assert_eq!(
+            row["comparison"]["value"], row["version"],
+            "version evidence about {} must agree",
+            row["name"]
+        );
+    }
+    let mac: Vec<_> = rows
+        .iter()
+        .filter(|row| row["platform"] == "macos")
+        .collect();
+    assert_eq!(
+        mac.len(),
+        4,
+        "demo must include the synthetic macOS observations"
+    );
+    assert_eq!(rows.len(), 24);
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row["platform"] == "fedora")
+            .count(),
+        20
+    );
+    let mac_row = |name| *mac.iter().find(|row| row["name"] == name).unwrap();
+    let viewer = system_viewer(&report, "macos-current");
+    let brew = mac_row("brew-preview");
+    let native = mac_row("native-preview");
+    let release = mac_row("macos");
+    let component = serde_json::json!({"class":"applications", "name":"org.example.Viewer"});
+    assert_eq!(viewer["component_id"], component);
+    assert_eq!(viewer["portability"]["value"], "cross-target");
+    assert_eq!(viewer["ownership"]["state"], "unknown");
+    assert_eq!(
+        viewer["installation_key"],
+        serde_json::json!({
+            "component": component, "target": "macos-workstation", "scope": {"kind": "system"},
+            "provider": "native-app", "slot": "viewer-primary"
+        })
+    );
+    let fedora = system_viewer(&report, "fedora-after");
+    assert_eq!(fedora["component_id"], viewer["component_id"]);
+    assert_ne!(fedora["installation_key"], viewer["installation_key"]);
+    assert_eq!(brew["class"], "development-tools");
+    assert_eq!(brew["source"], "homebrew");
+    assert_eq!(native["class"], "development-tools");
+    assert_eq!(native["source"], "native-tool");
+    assert_eq!(release["class"], "system-foundation");
+    assert_eq!(release["identity_status"], "unresolved");
+    assert!(release["installation_key"].is_null());
+
+    let graphs = report["relationships"].as_array().unwrap();
+    assert_eq!(graphs.len(), 3);
+    assert_eq!(
+        graphs[0],
+        serde_json::json!({"batch":"fedora-after","coverage":"uncollected","edges":[],"capabilities":[]})
+    );
+    for graph in &graphs[1..] {
+        assert_eq!(graph["coverage"], "observed");
+    }
+    let graph = graphs
+        .iter()
+        .find(|graph| graph["batch"] == "macos-current")
+        .unwrap();
+    let viewer = &viewer["installation_key"];
+    let brew = &brew["installation_key"];
+    let native = &native["installation_key"];
+    assert_eq!(
+        graph["edges"],
+        serde_json::json!([
+            {"kind":"depends-on", "installation":viewer, "dependency":native},
+            {"kind":"requires", "installation":viewer, "capability":"document-preview"},
+            {"kind":"requires", "installation":viewer, "capability":"workspace-search"},
+            {"kind":"provides", "installation":brew, "capability":"document-preview"},
+            {"kind":"provides", "installation":native, "capability":"document-preview"},
+            {"kind":"provides", "installation":native, "capability":"workspace-search"},
+        ])
+    );
+    assert_eq!(
+        graph["capabilities"],
+        serde_json::json!([
+            {
+                "id":"document-preview", "acceptance_check":{"status":"named","name":"preview-roundtrip"},
+                "provider_status":"unverified",
+                "providers":[{"installation":brew,"status":"unverified"},{"installation":native,"status":"unverified"}]
+            },
+            {
+                "id":"workspace-search", "acceptance_check":{"status":"missing-check"},
+                "provider_status":"unverified", "providers":[{"installation":native,"status":"unverified"}]
+            }
+        ])
+    );
+    assert_taxonomy_text_matches_json(&text, &report);
+
+    // Exercise reserved observed labels without changing the embedded fixtures.
+    let mut reserved = report.clone();
+    for (field, value) in [("ownership", "unknown"), ("mutability", "known-absent")] {
+        reserved["rows"][0][field] = serde_json::json!({"state":"observed","value":value});
+    }
+    reserved["relationships"][1]["capabilities"][1]["acceptance_check"] =
+        serde_json::json!({"status":"named","name":"missing-check"});
+    let quoted = text
+        .replacen("ownership=unknown", r#"ownership="unknown""#, 1)
+        .replacen("mutability=unknown", r#"mutability="known-absent""#, 1)
+        .replacen("check=missing-check", r#"check="missing-check""#, 1);
+    assert_taxonomy_text_matches_json(&quoted, &reserved);
+}
+
+fn assert_taxonomy_text_matches_json(text: &str, report: &serde_json::Value) {
+    use serde_json::Value;
+
+    fn label(value: &Value) -> String {
+        value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_owned)
+    }
+
+    fn evidence(value: &Value) -> String {
+        match value["state"].as_str().expect("evidence state") {
+            "observed" => match value["value"].as_str() {
+                Some("unknown" | "known-absent") => value["value"].to_string(),
+                _ => label(&value["value"]),
+            },
+            "known-absent" => "known-absent".to_owned(),
+            "unknown" => "unknown".to_owned(),
+            state => panic!("unexpected evidence state {state}"),
+        }
+    }
+
+    fn installation(key: &Value) -> String {
+        if key.is_null() {
+            return "unresolved".to_owned();
+        }
+        let scope = &key["scope"];
+        let kind = label(&scope["kind"]);
+        let scope = match scope["principal"].as_str() {
+            Some(principal) => format!("{kind}/{principal}"),
+            None => kind,
+        };
+        format!(
+            "{}/{}@{}/{scope}/{}/{}",
+            label(&key["component"]["class"]),
+            label(&key["component"]["name"]),
+            label(&key["target"]),
+            label(&key["provider"]),
+            label(&key["slot"])
+        )
+    }
+
+    let mut lines = text.lines();
+    assert_eq!(
+        lines.next().unwrap(),
+        format!("Taxonomy demo (schema {})", report["schema_revision"])
+    );
+    for row in report["rows"].as_array().unwrap() {
+        let line = lines.next().expect("matching observation line");
+        let mut columns = line.split(" | ");
+        for field in ["platform", "class", "name"] {
+            assert_eq!(columns.next().unwrap(), label(&row[field]));
+        }
+        for (key, value) in [
+            ("scope", evidence(&row["scope"])),
+            ("source", label(&row["source"])),
+            ("ownership", evidence(&row["ownership"])),
+            ("outcome", label(&row["outcome"])),
+        ]
+        .into_iter()
+        .chain(
+            [
+                "portability",
+                "mutability",
+                "sensitivity",
+                "reproduction_strategy",
+                "importance",
+                "utilization",
+                "lifecycle",
+                "requested_package",
+                "dependency_status",
+                "removal_authority",
+            ]
+            .map(|key| (key, evidence(&row[key]))),
+        ) {
+            assert_eq!(columns.next().unwrap(), format!("{key}={value}"));
+        }
+        assert_eq!(
+            columns.next().unwrap(),
+            format!(
+                "compare.{}={}",
+                label(&row["comparison"]["field"]),
+                evidence(&row["comparison"]["value"])
+            )
+        );
+        assert_eq!(
+            columns.next().unwrap(),
+            format!("batch={}", label(&row["batch"]))
+        );
+        assert_eq!(
+            columns.next().unwrap(),
+            format!(
+                "component={}/{}",
+                label(&row["component_id"]["class"]),
+                label(&row["component_id"]["name"])
+            )
+        );
+        for key in [
+            "target",
+            "scope_principal",
+            "installation_slot",
+            "version",
+            "content_hash",
+            "captured_at",
+        ] {
+            assert_eq!(
+                columns.next().unwrap(),
+                format!("{key}={}", evidence(&row[key]))
+            );
+        }
+        let key = &row["installation_key"];
+        assert_eq!(
+            row["identity_status"],
+            if key.is_null() {
+                "unresolved"
+            } else {
+                "resolved"
+            }
+        );
+        assert_eq!(
+            columns.next().unwrap(),
+            format!("installation={}", installation(key))
+        );
+        assert_eq!(columns.next(), None);
+    }
+    for graph in report["relationships"].as_array().unwrap() {
+        let batch = label(&graph["batch"]);
+        assert_eq!(
+            lines.next().unwrap(),
+            format!(
+                "relationships | {batch} | coverage={}",
+                label(&graph["coverage"])
+            )
+        );
+        for edge in graph["edges"].as_array().unwrap() {
+            let kind = label(&edge["kind"]);
+            let from = installation(&edge["installation"]);
+            let to = match kind.as_str() {
+                "depends-on" => installation(&edge["dependency"]),
+                "requires" | "provides" => label(&edge["capability"]),
+                _ => panic!("unexpected relationship {kind}"),
+            };
+            assert_eq!(
+                lines.next().unwrap(),
+                format!("edge | {batch} | {kind} | {from} | {to}")
+            );
+        }
+        for capability in graph["capabilities"].as_array().unwrap() {
+            let id = label(&capability["id"]);
+            let check = &capability["acceptance_check"];
+            let check = match check["status"].as_str() {
+                Some("named") if check["name"] == "missing-check" => check["name"].to_string(),
+                Some("named") => label(&check["name"]),
+                Some("missing-check") => "missing-check".to_owned(),
+                status => panic!("unexpected acceptance check {status:?}"),
+            };
+            let providers = label(&capability["provider_status"]);
+            assert_eq!(
+                lines.next().unwrap(),
+                format!("capability | {batch} | {id} | check={check} | providers={providers}")
+            );
+            for candidate in capability["providers"].as_array().unwrap() {
+                let key = installation(&candidate["installation"]);
+                assert_eq!(candidate["status"], "unverified");
+                assert_eq!(
+                    lines.next().unwrap(),
+                    format!("provider | {batch} | {id} | {key} | unverified")
+                );
+            }
+        }
+    }
+    assert_eq!(lines.next(), None, "text contained extra rows");
+}
+
 /// The only git Command constructor in this file: ignores inherited repo-local
 /// variables, reads `global_config` as its only global config, never prompts.
 fn scrubbed_git(dir: &Path, global_config: &Path) -> Command {

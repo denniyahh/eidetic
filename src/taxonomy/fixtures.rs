@@ -1,5 +1,6 @@
 use super::Evidence::{KnownAbsent, Observed, Unknown};
 use super::classification::{Dimensions, InputToken, Observation, Outcome, SafeReference};
+use super::{Batch, Sample, Scope};
 
 fn sample(
     kind: &'static str,
@@ -46,11 +47,11 @@ fn reference(kind: &'static str, source: &'static str, reference: SafeReference)
     }
 }
 
-pub(super) fn batches() -> [Observation; 16] {
+fn fedora_classifications() -> [Observation; 16] {
     [
         Observation {
             dimensions: Dimensions {
-                scope: Observed("system"),
+                scope: Observed(Scope::System),
                 portability: Observed("cross-target"),
                 lifecycle: Observed("installed"),
                 ..Dimensions::default()
@@ -77,7 +78,7 @@ pub(super) fn batches() -> [Observation; 16] {
         },
         Observation {
             dimensions: Dimensions {
-                scope: Observed("system"),
+                scope: Observed(Scope::System),
                 mutability: Observed("layered"),
                 ..Dimensions::default()
             },
@@ -143,6 +144,38 @@ pub(super) fn batches() -> [Observation; 16] {
                 InputToken::Synthetic("unknown-observation"),
                 Unknown,
             )
+        },
+    ]
+}
+
+pub(super) fn batches() -> [Batch; 2] {
+    let [viewer, rest @ ..] = fedora_classifications();
+    let viewer = Sample {
+        slot: Observed("viewer-primary"),
+        version: Observed("1.0.0"),
+        content_hash: Observed("fixture-viewer-v1"),
+        captured_at: Observed(1),
+        ..viewer.into()
+    };
+    let upgraded = Sample {
+        version: Observed("1.1.0"),
+        content_hash: Observed("fixture-viewer-v2"),
+        captured_at: Observed(2),
+        ..viewer
+    };
+    let target = Observed("fedora-workstation");
+    [
+        Batch {
+            id: "fedora-before",
+            target,
+            samples: std::iter::once(viewer)
+                .chain(rest.into_iter().map(Sample::from))
+                .collect(),
+        },
+        Batch {
+            id: "fedora-after",
+            target,
+            samples: vec![upgraded],
         },
     ]
 }

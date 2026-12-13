@@ -2,10 +2,12 @@
 
 mod classification;
 mod fixtures;
+mod identity;
 
 use crate::cli::TaxonomyFormat;
-use classification::{Observation, Row, classify};
-use serde::Serialize;
+use classification::Observation;
+use identity::ReportRow;
+use serde::{Serialize, Serializer};
 use std::fmt::{self, Display};
 use std::io::{self, Write as _};
 
@@ -18,6 +20,37 @@ enum Evidence<T> {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Scope {
+    System,
+}
+
+impl Scope {
+    fn kind(self) -> &'static str {
+        match self {
+            Self::System => "system",
+        }
+    }
+}
+
+impl Display for Scope {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.write_str(self.kind())
+    }
+}
+
+fn serialize_scope<S: Serializer>(
+    scope: &Evidence<Scope>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let label = match scope {
+        Evidence::Observed(scope) => Evidence::Observed(scope.kind()),
+        Evidence::KnownAbsent => Evidence::KnownAbsent,
+        Evidence::Unknown => Evidence::Unknown,
+    };
+    label.serialize(serializer)
+}
+
 impl<T: Display> Display for Evidence<T> {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -28,20 +61,47 @@ impl<T: Display> Display for Evidence<T> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Sample {
+    observation: Observation,
+    slot: Evidence<&'static str>,
+    version: Evidence<&'static str>,
+    content_hash: Evidence<&'static str>,
+    captured_at: Evidence<u64>,
+}
+
+impl From<Observation> for Sample {
+    fn from(observation: Observation) -> Self {
+        Self {
+            observation,
+            slot: Evidence::Unknown,
+            version: Evidence::Unknown,
+            content_hash: Evidence::Unknown,
+            captured_at: Evidence::Unknown,
+        }
+    }
+}
+
+struct Batch {
+    id: &'static str,
+    target: Evidence<&'static str>,
+    samples: Vec<Sample>,
+}
+
 #[derive(Serialize)]
 struct Report {
     schema_revision: u8,
-    rows: Vec<Row>,
+    rows: Vec<ReportRow>,
 }
 
 fn render(
-    observations: impl IntoIterator<Item = Observation>,
+    batches: impl IntoIterator<Item = Batch>,
     format: TaxonomyFormat,
 ) -> Result<String, &'static str> {
-    let mut rows = observations
-        .into_iter()
-        .map(classify)
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut rows = Vec::new();
+    for batch in batches {
+        rows.extend(identity::index_batch(batch)?);
+    }
     rows.sort();
     let report = Report {
         schema_revision: 1,

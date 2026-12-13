@@ -1,10 +1,11 @@
-use super::Evidence;
+use super::{Evidence, Scope, serialize_scope};
 use serde::Serialize;
 use std::fmt::{self, Write as _};
 
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub(super) struct Dimensions {
-    pub(super) scope: Evidence<&'static str>,
+    #[serde(serialize_with = "serialize_scope")]
+    pub(super) scope: Evidence<Scope>,
     pub(super) ownership: Evidence<&'static str>,
     pub(super) portability: Evidence<&'static str>,
     pub(super) mutability: Evidence<&'static str>,
@@ -192,7 +193,7 @@ const RULES: [(&str, Rule); 15] = [
 ];
 const UNCLASSIFIED: Rule = Rule::new("unclassified", "observation-ref", Exact);
 
-fn safe_token(value: &str) -> bool {
+pub(super) fn safe_token(value: &str) -> bool {
     !value.is_empty()
         && value.bytes().any(|byte| byte.is_ascii_alphanumeric())
         && value
@@ -238,7 +239,6 @@ pub(super) fn classify(observation: Observation) -> Result<Row, &'static str> {
         Evidence::Unknown => Evidence::Unknown,
     };
     let labels = [
-        dimensions.scope,
         dimensions.ownership,
         dimensions.portability,
         dimensions.mutability,
@@ -391,7 +391,7 @@ mod tests {
         let dims = base.dimensions;
         let baseline = serde_json::to_value(classify(base).unwrap()).unwrap();
         let changes: [(&str, ChangeDimension); 10] = [
-            ("scope", |dims| dims.scope = Observed("user")),
+            ("scope", |dims| dims.scope = Observed(Scope::System)),
             ("ownership", |dims| dims.ownership = Observed("user")),
             ("portability", |dims| dims.portability = Observed("target")),
             ("mutability", |dims| dims.mutability = Observed("editable")),
@@ -462,12 +462,17 @@ mod tests {
                     name: invalid_name,
                     ..original
                 };
-                let diagnostic = super::super::render([valid, input], format)
+                let batch = |input| super::super::Batch {
+                    id: "invalid-evidence-control",
+                    target: Unknown,
+                    samples: vec![valid.into(), input],
+                };
+                let diagnostic = super::super::render([batch(input.into())], format)
                     .expect_err("invalid evidence must withhold the report");
                 assert_eq!(diagnostic, error);
                 assert!(!diagnostic.contains(MARKER));
                 input.name = original.name;
-                let repaired = super::super::render([valid, input], format).unwrap();
+                let repaired = super::super::render([batch(input.into())], format).unwrap();
                 assert!(repaired.contains(&classify(original).unwrap().name));
                 assert!(!repaired.contains(MARKER));
             }

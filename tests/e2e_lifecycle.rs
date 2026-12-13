@@ -223,6 +223,59 @@ fn test_taxonomy_classes_preserve_unknowns() {
     assert!(fs::read_dir(root.path()).unwrap().next().is_none());
 }
 
+#[test]
+fn test_taxonomy_upgrade_keeps_key() {
+    let root = tempdir().expect("create empty demo working directory");
+    let json = taxonomy_command(root.path())
+        .args(["taxonomy", "demo", "--format", "json"])
+        .output()
+        .expect("run JSON taxonomy demo");
+    assert!(json.status.success());
+    assert!(json.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).expect("JSON report");
+    let rows = report["rows"].as_array().expect("report rows");
+    let viewer = |batch| {
+        rows.iter()
+            .find(|row| row["batch"] == batch && row["name"] == "org.example.Viewer")
+            .unwrap_or_else(|| panic!("demo must retain the Fedora {batch} upgrade observation"))
+    };
+    let before = viewer("fedora-before");
+    let after = viewer("fedora-after");
+    assert_eq!(before["version"]["value"], "1.0.0");
+    assert_eq!(after["version"]["value"], "1.1.0");
+    let component = serde_json::json!({"class": "applications", "name": "org.example.Viewer"});
+    let key = serde_json::json!({
+        "component": component,
+        "target": "fedora-workstation",
+        "scope": {"kind": "system"},
+        "provider": "flatpak",
+        "slot": "viewer-primary",
+    });
+    assert_eq!(before["component_id"], component);
+    assert_eq!(after["component_id"], component);
+    assert_eq!(before["installation_key"], key);
+    assert_eq!(after["installation_key"], key);
+
+    let human = taxonomy_command(root.path())
+        .args(["taxonomy", "demo"])
+        .output()
+        .expect("run text taxonomy demo");
+    assert!(human.status.success());
+    assert!(human.stderr.is_empty());
+    let human = String::from_utf8(human.stdout).expect("UTF-8 text");
+    for (batch, version) in [("fedora-before", "1.0.0"), ("fedora-after", "1.1.0")] {
+        assert!(human.lines().any(|line| {
+            line.contains(" | org.example.Viewer | ")
+                && line.contains(&format!("batch={batch}"))
+                && line.contains(&format!("version={version}"))
+                && line.contains(
+                    "installation=applications/org.example.Viewer@fedora-workstation/system/flatpak/viewer-primary",
+                )
+        }));
+    }
+    assert!(fs::read_dir(root.path()).unwrap().next().is_none());
+}
+
 /// The only git Command constructor in this file: ignores inherited repo-local
 /// variables, reads `global_config` as its only global config, never prompts.
 fn scrubbed_git(dir: &Path, global_config: &Path) -> Command {

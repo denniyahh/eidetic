@@ -1,2 +1,2 @@
-# Local integration branch with the imported UDE planning history.
-base_branch = "migration/ude"
+# Base for new DevFlow runs launched from this workspace.
+base_branch = "workspace/denniyahh"

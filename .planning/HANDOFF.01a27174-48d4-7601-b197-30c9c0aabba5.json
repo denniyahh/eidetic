@@ -73,6 +73,6 @@
     }
   ],
   "uncommitted_files": [],
-  "next_action": "devflow resume --phase 6 /var/home/denniyahh/Github/eidetic/.worktrees/personal-workspace",
-  "context_notes": "DevFlow phase 6 is stopped after Plan with no open gates. feature/phase-06 contains local planning commit b0a0fd4 and was clean before the pause. The next stage is Code, starting plan 06-01 task 1. Runtime tests are pending implementation. The main migration/ude checkout has unrelated planning changes. Resume through DevFlow so its saved worktree and stage remain authoritative."
+  "next_action": "devflow resume --phase 6 /var/home/denniyahh/Github/eidetic",
+  "context_notes": "DevFlow phase 6 is stopped after Plan with no open gates. feature/phase-06 contains local planning commit b0a0fd4 and was clean before the pause. The next stage is Code, starting plan 06-01 task 1. Runtime tests are pending implementation. The main migration/ude checkout has unrelated planning changes. Resume through DevFlow so its saved worktree and stage remain authoritative. New runs from workspace/denniyahh use that branch. The saved Phase 06 run still references the local personal/workspace base."
 }

@@ -46,3 +46,7 @@ When an agent is tasked with answering questions about the system state:
   ```
 * If querying Markdown reports: Inspect `./ledger/` or `./manifests/` using bounded line ranges or `rg`.
 * Avoid parsing raw unbounded system logs (`journalctl` / `audit.log`) in the primary conversation context.
+
+## 4. Workspace Ownership
+
+Keep `workspace/denniyahh` checked out at the repository root. Commit `.planning/` and machine-specific environment and agent configuration only on `workspace/denniyahh`. Use linked worktrees for isolated implementation, and keep work intended for `develop` free of workspace files. Before starting a workflow that commits planning artifacts, check which branch will receive those commits.

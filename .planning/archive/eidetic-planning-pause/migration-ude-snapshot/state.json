@@ -1,0 +1,33 @@
+{
+  "contract": "1.0.0",
+  "flavor": "core",
+  "milestone": null,
+  "phases": [
+    {
+      "number": "1",
+      "name": "Sync Engine & State Hermeticity",
+      "status": "complete"
+    },
+    {
+      "number": "2",
+      "name": "Sanitizer, Boundaries & Security Hardening",
+      "status": "complete"
+    },
+    {
+      "number": "3",
+      "name": "Doctor & CLI Hardening",
+      "status": "complete"
+    },
+    {
+      "number": "4",
+      "name": "Templates, Archetypes & Manifest Decoupling",
+      "status": "complete"
+    }
+  ],
+  "next": {
+    "command": "/gsd-new-milestone",
+    "label": "Start a new milestone",
+    "reason": "All phases complete — start a new milestone"
+  },
+  "updated_at": "2026-12-12T18:25:25.576Z"
+}

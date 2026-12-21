@@ -70,6 +70,161 @@ fn taxonomy_command(root: &Path) -> Command {
     command
 }
 
+fn profiles_resolve(root: &Path, input: &Path, profile: &str, revision: &str) -> Command {
+    let mut command = taxonomy_command(root);
+    command.args(["profiles", "resolve", "--input"]).arg(input);
+    command.args(["--profile", profile, "--revision", revision]);
+    command
+}
+
+fn assert_profiles_error(output: Output, code: &str) {
+    assert_eq!(output.status.code(), Some(2), "{}", outputs(&output));
+    assert!(output.stdout.is_empty(), "{}", outputs(&output));
+    let diagnostic = String::from_utf8(output.stderr).unwrap();
+    assert!(diagnostic.starts_with(code), "{diagnostic}");
+    assert!(diagnostic.len() <= 128 && !diagnostic.contains("private-marker"));
+}
+
+#[test]
+fn test_profiles_resolve_standalone() {
+    use serde_json::{Value, json};
+
+    let root = tempdir().unwrap();
+    let input = root.path().join("intent.json");
+    let declaration = json!({"profiles": [{"profile_id": "team-base", "revision_id": "r1", "parent": null,
+        "entries": [{"key": "compiler", "op": "set", "value": "clang-17"}]}]});
+    fs::write(&input, declaration.to_string()).unwrap();
+    let run = || {
+        profiles_resolve(root.path(), &input, "team-base", "r1")
+            .args(["--format", "json"])
+            .output()
+            .unwrap()
+    };
+    let output = run();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "standalone profile must resolve: {}",
+        outputs(&output)
+    );
+    let revision = json!({"profile_id": "team-base", "revision_id": "r1"});
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        json!({
+            "revision": revision,
+            "entries": [{"key": "compiler", "state": "set", "value": "clang-17", "origin": revision}]
+        })
+    );
+    assert_eq!(output.stdout, run().stdout);
+    let text = profiles_resolve(root.path(), &input, "team-base", "r1")
+        .output()
+        .unwrap();
+    assert!(text.status.success(), "{}", outputs(&text));
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.lines().any(|line| {
+        ["compiler", "clang-17", "team-base/r1"]
+            .iter()
+            .all(|token| line.contains(token))
+    }));
+
+    let valid = declaration.to_string();
+    for broken in [
+        format!("{valid}private-marker"),
+        valid.replace("\"key\":", "\"private-marker\":123,\"key\":"),
+        valid.replace("\"set\"", "\"private-marker\""),
+        valid.replace(",\"value\":\"clang-17\"", ""),
+        valid.replace("\"clang-17\"", "null"),
+        valid.replace("\"clang-17\"", "{\"private-marker\":true}"),
+        valid.replace("\"set\"", "\"omit\""),
+        valid.replace("\"set\",\"value\":\"clang-17\"", "\"omit\",\"value\":null"),
+        valid.replace("\"clang-17\"", "\"private-marker invalid\""),
+        valid.replace("\"clang-17\"", "\"private-marker/invalid\""),
+        valid.replace("\"clang-17\"", "\"\""),
+    ] {
+        fs::write(&input, broken).unwrap();
+        assert_profiles_error(run(), "profiles.invalid-input");
+        fs::write(&input, &valid).unwrap();
+        assert_eq!(run().stdout, output.stdout);
+    }
+    fs::write(
+        &input,
+        valid.replace("\"set\",\"value\":\"clang-17\"", "\"omit\""),
+    )
+    .unwrap();
+    assert!(run().status.success());
+    fs::write(&input, &valid).unwrap();
+
+    let token64 = "a".repeat(64);
+    let token65 = "a".repeat(65);
+    for token in ["team-base", "r1", "compiler", "clang-17"] {
+        let run_boundary = |width: &str| {
+            fs::write(
+                &input,
+                valid.replace(&format!("\"{token}\""), &format!("\"{width}\"")),
+            )
+            .unwrap();
+            profiles_resolve(
+                root.path(),
+                &input,
+                if token == "team-base" {
+                    width
+                } else {
+                    "team-base"
+                },
+                if token == "r1" { width } else { "r1" },
+            )
+            .args(["--format", "json"])
+            .output()
+            .unwrap()
+        };
+        assert!(run_boundary(&token64).status.success());
+        assert_profiles_error(run_boundary(&token65), "profiles.invalid-input");
+        assert!(run_boundary(&token64).status.success());
+    }
+
+    let mut padded = valid;
+    padded.extend(std::iter::repeat_n(' ', 1024 * 1024 - padded.len()));
+    fs::write(&input, &padded).unwrap();
+    assert_eq!(run().stdout, output.stdout);
+    padded.push(' ');
+    fs::write(&input, &padded).unwrap();
+    assert_profiles_error(run(), "profiles.input-too-large");
+    padded.pop();
+    fs::write(&input, &padded).unwrap();
+    assert_eq!(run().stdout, output.stdout);
+
+    #[cfg(unix)]
+    {
+        let fifo = root.path().join("fifo");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        for path in [root.path(), fifo.as_path()] {
+            assert_profiles_error(
+                bounded_fixture_output(profiles_resolve(root.path(), path, "team-base", "r1")),
+                "profiles.invalid-input",
+            );
+            let mut valid_input = profiles_resolve(root.path(), &input, "team-base", "r1");
+            valid_input.args(["--format", "json"]);
+            assert_eq!(bounded_fixture_output(valid_input).stdout, output.stdout);
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        assert_profiles_error(
+            profiles_resolve(root.path(), root.path(), "team-base", "r1")
+                .output()
+                .unwrap(),
+            "profiles.invalid-input",
+        );
+        assert_eq!(run().stdout, output.stdout);
+    }
+}
+
 fn system_viewer<'a>(report: &'a serde_json::Value, batch: &str) -> &'a serde_json::Value {
     report["rows"]
         .as_array()

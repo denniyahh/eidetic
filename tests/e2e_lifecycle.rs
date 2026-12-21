@@ -77,12 +77,159 @@ fn profiles_resolve(root: &Path, input: &Path, profile: &str, revision: &str) ->
     command
 }
 
+fn profiles_target(root: &Path, input: &Path, target: &str, format: &str) -> Command {
+    let mut command = taxonomy_command(root);
+    command.args(["profiles", "target", "--input"]).arg(input);
+    command.args(["--target", target, "--format", format]);
+    command
+}
+
 fn assert_profiles_error(output: Output, code: &str) {
     assert_eq!(output.status.code(), Some(2), "{}", outputs(&output));
     assert!(output.stdout.is_empty(), "{}", outputs(&output));
     let diagnostic = String::from_utf8(output.stderr).unwrap();
     assert!(diagnostic.starts_with(code), "{diagnostic}");
     assert!(diagnostic.len() <= 128 && !diagnostic.contains("private-marker"));
+}
+
+#[test]
+fn test_profiles_target_history() {
+    use serde_json::{Value, json};
+
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("targets.json");
+    let r1 = json!({"profile_id": "team", "revision_id": "r1"});
+    let r2 = json!({"profile_id": "team", "revision_id": "r2"});
+    let missing = json!({"profile_id": "team", "revision_id": "missing"});
+    let history_a = json!([
+        {"record_id": "last-id", "revision": r1},
+        {"record_id": "first-id", "revision": r1}
+    ]);
+    let history_b = json!([{"record_id": "last-id", "revision": r2}]);
+    let declaration = json!({
+        "profiles": [
+            {"profile_id": "team", "revision_id": "r1", "entries": []},
+            {"profile_id": "team", "revision_id": "r2", "entries": []}
+        ],
+        "targets": [
+            {"target_id": "laptop", "kind": "workstation", "label": "shared", "assignment": r2, "history": history_a},
+            {"target_id": "vm", "kind": "vm", "label": "shared", "assignment": r2, "history": history_b},
+            {"target_id": "sandbox", "kind": "container", "assignment": r1}
+        ]
+    });
+    let run = |declaration: &Value, id, format| {
+        fs::write(&input, serde_json::to_vec(declaration).unwrap()).unwrap();
+        profiles_target(root.path(), &input, id, format)
+            .output()
+            .unwrap()
+    };
+    let report = |declaration: &Value, id| {
+        let output = run(declaration, id, "json");
+        assert!(output.status.success(), "{}", outputs(&output));
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let laptop = report(&declaration, "laptop");
+    let vm = report(&declaration, "vm");
+    assert_eq!(
+        laptop["target"],
+        json!({"target_id": "laptop", "kind": "workstation", "label": "shared"})
+    );
+    assert_eq!(
+        vm["target"],
+        json!({"target_id": "vm", "kind": "vm", "label": "shared"})
+    );
+    assert_eq!(laptop["assignment"], r2);
+    assert_eq!(vm["assignment"], r2);
+    assert_eq!(laptop["history"], history_a);
+    assert_eq!(vm["history"], history_b);
+    let sandbox = report(&declaration, "sandbox");
+    assert_eq!(
+        sandbox["target"],
+        json!({"target_id":"sandbox","kind":"container"})
+    );
+    assert_eq!(sandbox["history"], json!([]));
+
+    let mut changed = declaration.clone();
+    changed["targets"][0]["assignment"] = r1.clone();
+    let reassigned = report(&changed, "laptop");
+    assert_eq!(reassigned["assignment"], r1);
+    assert_eq!(reassigned["history"], history_a);
+    assert_eq!(report(&changed, "vm"), vm);
+
+    let text = run(&declaration, "laptop", "text");
+    assert!(text.status.success(), "{}", outputs(&text));
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("laptop") && text.contains("workstation") && text.contains("shared"));
+    assert!(text.contains("team/r2") && text.contains("team/r1"));
+    assert!(text.find("last-id").unwrap() < text.find("first-id").unwrap());
+
+    assert_profiles_error(
+        run(&declaration, "private-marker", "json"),
+        "profiles.unknown-target",
+    );
+    assert_eq!(report(&declaration, "laptop"), laptop);
+    for (path, invalid, diagnostic) in [
+        (
+            "/targets/0/assignment",
+            missing.clone(),
+            "profiles.unknown-revision",
+        ),
+        (
+            "/targets/0/history/0/revision",
+            missing,
+            "profiles.unknown-revision",
+        ),
+        (
+            "/targets/1/target_id",
+            json!("laptop"),
+            "profiles.duplicate-target",
+        ),
+        (
+            "/targets/0/history/1/record_id",
+            json!("last-id"),
+            "profiles.duplicate-history-record",
+        ),
+        (
+            "/targets/0/kind",
+            json!("private-marker"),
+            "profiles.invalid-input",
+        ),
+        (
+            "/targets/0/label",
+            json!("private-marker bad"),
+            "profiles.invalid-input",
+        ),
+        (
+            "/targets/0/label",
+            json!(format!("private-marker{}", "x".repeat(51))),
+            "profiles.invalid-input",
+        ),
+        (
+            "/targets/0/history/0/record_id",
+            json!("private-marker/bad"),
+            "profiles.invalid-input",
+        ),
+        (
+            "/targets/0/history/0/record_id",
+            json!(format!("private-marker{}", "x".repeat(51))),
+            "profiles.invalid-input",
+        ),
+    ] {
+        let mut broken = declaration.clone();
+        let original = std::mem::replace(broken.pointer_mut(path).unwrap(), invalid);
+        assert_profiles_error(run(&broken, "laptop", "json"), diagnostic);
+        if path == "/targets/0/history/0/revision" {
+            assert_profiles_error(
+                profiles_resolve(root.path(), &input, "team", "r1")
+                    .args(["--format", "json"])
+                    .output()
+                    .unwrap(),
+                diagnostic,
+            );
+        }
+        *broken.pointer_mut(path).unwrap() = original;
+        assert_eq!(report(&broken, "laptop"), laptop);
+    }
 }
 
 #[test]

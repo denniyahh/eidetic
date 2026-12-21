@@ -225,6 +225,100 @@ fn test_profiles_resolve_standalone() {
     }
 }
 
+#[test]
+fn test_profiles_resolve_linked() {
+    use serde_json::{Value, json};
+
+    let root = tempdir().unwrap();
+    let input = root.path().join("intent.json");
+    let reference = |profile_id: &str, revision_id: &str| json!({"profile_id": profile_id, "revision_id": revision_id});
+    let grand = reference("grandparent", "r1");
+    let older = reference("team-base", "r1");
+    let child = reference("vm-dev", "r1");
+    let declaration = json!({"profiles": [
+        {"profile_id": "grandparent", "revision_id": "r1", "entries": [
+            {"key": "compiler", "op": "set", "value": "clang-17"},
+            {"key": "shared", "op": "set", "value": "same"},
+            {"key": "inherited-omit", "op": "omit"},
+            {"key": "restored", "op": "omit"}
+        ]},
+        {"profile_id": "team-base", "revision_id": "r1", "parent": grand, "entries": []},
+        {"profile_id": "team-base", "revision_id": "r2", "entries": [
+            {"key": "compiler", "op": "set", "value": "clang-18"}
+        ]},
+        {"profile_id": "vm-dev", "revision_id": "r1", "parent": older, "entries": [
+            {"key": "shared", "op": "set", "value": "same"},
+            {"key": "local-omit", "op": "omit"},
+            {"key": "restored", "op": "set", "value": "restored"}
+        ]},
+        {"profile_id": "team-base", "revision_id": "r3", "parent": older, "entries": []}
+    ]});
+    let run = |fixture: &Value, profile: &str, revision: &str| {
+        fs::write(&input, fixture.to_string()).unwrap();
+        profiles_resolve(root.path(), &input, profile, revision)
+            .args(["--format", "json"])
+            .output()
+            .unwrap()
+    };
+    let output = run(&declaration, "vm-dev", "r1");
+    assert!(output.status.success(), "{}", outputs(&output));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let compiler = json!({"key": "compiler", "state": "set", "value": "clang-17", "origin": grand});
+    assert_eq!(
+        report["entries"][0], compiler,
+        "linked child inherits the compiler from the exact grandparent"
+    );
+    assert_eq!(
+        report,
+        json!({
+            "revision": child,
+            "entries": [
+                compiler,
+                {"key": "inherited-omit", "state": "omitted", "origin": grand},
+                {"key": "local-omit", "state": "omitted", "origin": child},
+                {"key": "restored", "state": "set", "value": "restored", "origin": child},
+                {"key": "shared", "state": "set", "value": "same", "origin": child}
+            ]
+        })
+    );
+    let sibling = run(&declaration, "team-base", "r3");
+    assert!(sibling.status.success(), "{}", outputs(&sibling));
+    let sibling: Value = serde_json::from_slice(&sibling.stdout).unwrap();
+    assert_eq!(sibling["entries"][0], compiler);
+    assert_profiles_error(
+        run(&declaration, "vm-dev", "private-marker"),
+        "profiles.unknown-revision",
+    );
+    assert_eq!(run(&declaration, "vm-dev", "r1").stdout, output.stdout);
+
+    let mut self_loop = declaration.clone();
+    self_loop["profiles"][3]["parent"] = child.clone();
+    let mut two_node_loop = declaration.clone();
+    two_node_loop["profiles"][1]["parent"] = child;
+    let mut missing = declaration.clone();
+    missing["profiles"][2]["parent"] = reference("private-marker", "r1");
+    let mut duplicate_revision = declaration.clone();
+    duplicate_revision["profiles"]
+        .as_array_mut()
+        .unwrap()
+        .push(declaration["profiles"][0].clone());
+    let mut duplicate_key = declaration.clone();
+    duplicate_key["profiles"][3]["entries"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"key": "shared", "op": "omit"}));
+    for (broken, code) in [
+        (self_loop, "profiles.cycle"),
+        (two_node_loop, "profiles.cycle"),
+        (missing, "profiles.unknown-revision"),
+        (duplicate_revision, "profiles.duplicate-revision"),
+        (duplicate_key, "profiles.duplicate-key"),
+    ] {
+        assert_profiles_error(run(&broken, "vm-dev", "r1"), code);
+        assert_eq!(run(&declaration, "vm-dev", "r1").stdout, output.stdout);
+    }
+}
+
 fn system_viewer<'a>(report: &'a serde_json::Value, batch: &str) -> &'a serde_json::Value {
     report["rows"]
         .as_array()

@@ -92,6 +92,277 @@ fn assert_profiles_error(output: Output, code: &str) {
     assert!(diagnostic.len() <= 128 && !diagnostic.contains("private-marker"));
 }
 
+fn preview_ref(profile: &str, revision: &str) -> serde_json::Value {
+    serde_json::json!({"profile_id": profile, "revision_id": revision})
+}
+
+fn preview_revision(
+    profile: &str,
+    revision: &str,
+    parent: serde_json::Value,
+    entries: serde_json::Value,
+) -> serde_json::Value {
+    let mut value = preview_ref(profile, revision);
+    value["parent"] = parent;
+    value["entries"] = entries;
+    value
+}
+
+fn preview_run(root: &Path, profile: &str, base: &str, proposed: &str, format: &str) -> Output {
+    taxonomy_command(root)
+        .args([
+            "profiles",
+            "preview",
+            "--input",
+            "intent.json",
+            "--profile",
+            profile,
+            "--base-revision",
+            base,
+            "--proposed-revision",
+            proposed,
+            "--format",
+            format,
+        ])
+        .output()
+        .unwrap()
+}
+
+fn preview_json(output: Output) -> serde_json::Value {
+    assert!(output.status.success(), "{}", outputs(&output));
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn write_preview_fixture(root: &Path, declaration: &serde_json::Value) {
+    fs::write(
+        root.join("intent.json"),
+        serde_json::to_vec(declaration).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn test_profiles_preview_three_way() {
+    use serde_json::{Value, json};
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    let set = |key: &str, value: &str| json!({"key":key,"op":"set","value":value});
+    let omit = |key: &str| json!({"key":key,"op":"omit"});
+    let pinned = preview_ref("development", "r1");
+    let proposed = preview_ref("development", "r2");
+    let child = preview_ref("vm-dev", "r1");
+    let mut declaration = json!({"profiles":[
+        preview_revision("development","r1",Value::Null,json!([
+            set("compiler","clang-17"),set("remove","old"),set("local-remove","old"),
+            set("local-omit-remove","old"),set("local-omit-keep","old"),set("local-omit-change","old"),
+            set("origin","same"),set("divergent","old")
+        ])),
+        preview_revision("development","r2",Value::Null,json!([
+            set("compiler","clang-18"),set("add","new"),set("local-omit-keep","old"),
+            set("local-omit-change","new"),set("local-omit-add","new"),set("origin","same"),
+            omit("new-omission"),set("divergent","new")
+        ])),
+        preview_revision("vm-dev","r1",pinned.clone(),json!([
+            set("compiler","clang-17"),set("local-remove","old"),omit("local-omit-remove"),
+            omit("local-omit-keep"),omit("local-omit-change"),omit("local-omit-add"),
+            set("divergent","override")
+        ])),
+    ]});
+    let run = |format| preview_run(root, "development", "r1", "r2", format);
+    write_preview_fixture(root, &declaration);
+    let report = preview_json(run("json"));
+    assert_eq!(report["pinned_parent"], pinned);
+    assert_eq!(report["proposed_parent"], proposed);
+    assert_eq!(report["children"][0]["child"], child);
+    let row = |key: &str| {
+        report["children"][0]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["key"] == key)
+            .unwrap()
+    };
+    let state = |value: &str, origin: &Value| json!({"state":"set","value":value,"origin":origin});
+    let omitted = |origin: &Value| json!({"state":"omitted","origin":origin});
+    let absent = json!({"state":"absent"});
+    assert_eq!(
+        *row("compiler"),
+        json!({
+            "key":"compiler","base":state("clang-17",&pinned),"proposed":state("clang-18",&proposed),
+            "local":state("clang-17",&child),"candidate":null,"disposition":"conflict","reason":"incompatible_intent"
+        })
+    );
+    for (key, disposition, reason, candidate) in [
+        (
+            "add",
+            "inherit_proposed",
+            "parent_value_changed",
+            state("new", &proposed),
+        ),
+        (
+            "remove",
+            "inherit_proposed",
+            "parent_value_changed",
+            absent.clone(),
+        ),
+        (
+            "origin",
+            "inherited_unchanged",
+            "parent_value_unchanged",
+            state("same", &proposed),
+        ),
+        (
+            "new-omission",
+            "inherited_unchanged",
+            "parent_value_unchanged",
+            omitted(&proposed),
+        ),
+        (
+            "local-omit-remove",
+            "agreement",
+            "same_intent",
+            omitted(&child),
+        ),
+        (
+            "local-omit-keep",
+            "retain_local",
+            "local_preserved",
+            omitted(&child),
+        ),
+        (
+            "local-remove",
+            "conflict",
+            "incompatible_intent",
+            Value::Null,
+        ),
+        (
+            "local-omit-add",
+            "conflict",
+            "incompatible_intent",
+            Value::Null,
+        ),
+        (
+            "local-omit-change",
+            "conflict",
+            "incompatible_intent",
+            Value::Null,
+        ),
+        ("divergent", "conflict", "incompatible_intent", Value::Null),
+    ] {
+        assert_eq!(row(key)["disposition"], disposition);
+        assert_eq!(row(key)["reason"], reason);
+        assert_eq!(row(key)["candidate"], candidate);
+    }
+    assert_eq!(row("new-omission")["base"], absent);
+    assert_eq!(row("local-omit-add")["local"], omitted(&child));
+    let output = run("text");
+    assert!(output.status.success(), "{}", outputs(&output));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.lines().any(|line| [
+            "compiler",
+            "conflict",
+            "incompatible_intent",
+            "clang-17",
+            "clang-18",
+            "development/r1",
+            "development/r2",
+            "vm-dev/r1"
+        ]
+        .iter()
+        .all(|value| line.contains(value))),
+        "{text}"
+    );
+
+    let changed = |fixture: &Value| {
+        write_preview_fixture(root, fixture);
+        preview_json(run("json"))["children"][0]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["key"] == "compiler")
+            .unwrap()
+            .clone()
+    };
+    declaration["profiles"][1]["entries"][0]["value"] = json!("clang-17");
+    let retained = changed(&declaration);
+    assert_eq!(retained["disposition"], "retain_local");
+    assert_eq!(retained["candidate"], state("clang-17", &child));
+    declaration["profiles"][1]["entries"][0]["value"] = json!("clang-18");
+    declaration["profiles"][2]["entries"][0]["value"] = json!("clang-18");
+    let agreed = changed(&declaration);
+    assert_eq!(agreed["disposition"], "agreement");
+    assert_eq!(agreed["candidate"], state("clang-18", &child));
+
+    for (base, proposal) in [("missing", "r2"), ("r1", "missing")] {
+        assert_profiles_error(
+            preview_run(root, "development", base, proposal, "json"),
+            "profiles.unknown-revision",
+        );
+        assert!(run("json").status.success());
+    }
+    for (base, proposal) in [("r1", "r1"), ("r2", "r1")] {
+        assert_eq!(
+            preview_json(preview_run(root, "development", base, proposal, "json"))["children"],
+            json!([])
+        );
+    }
+
+    write_preview_fixture(
+        root,
+        &json!({"profiles":[
+            preview_revision("parent","r1",Value::Null,json!([])),
+            preview_revision("child","r1",preview_ref("parent","r1"),json!([])),
+            preview_revision("parent","r2",preview_ref("child","r1"),json!([])),
+            preview_revision("parent","r3",preview_ref("parent","r1"),json!([])),
+            preview_revision("parent","r4",Value::Null,json!([])),
+        ]}),
+    );
+    for revision in ["r2", "r3"] {
+        assert_profiles_error(
+            preview_run(root, "parent", "r1", revision, "json"),
+            "profiles.preview-cycle",
+        );
+        assert!(
+            preview_run(root, "parent", "r1", "r4", "json")
+                .status
+                .success()
+        );
+    }
+
+    let rows = (0..100)
+        .map(|n| set(&format!("key-{n}"), "value"))
+        .collect::<Vec<_>>();
+    let mut profiles = vec![
+        preview_revision("development", "r1", Value::Null, json!(rows)),
+        preview_revision("development", "r2", Value::Null, json!([])),
+    ];
+    profiles.extend(
+        (0..100)
+            .map(|n| preview_revision(&format!("child-{n:03}"), "r1", pinned.clone(), json!([]))),
+    );
+    let mut boundary = json!({"profiles": profiles});
+    let check_boundary = |fixture: &Value| {
+        write_preview_fixture(root, fixture);
+        let report = preview_json(run("json"));
+        let children = report["children"].as_array().unwrap();
+        assert_eq!(children.len(), 100);
+        assert!(
+            children
+                .iter()
+                .all(|child| child["entries"].as_array().unwrap().len() == 100)
+        );
+    };
+    check_boundary(&boundary);
+    boundary["profiles"][2]["entries"] = json!([set("extra", "value")]);
+    write_preview_fixture(root, &boundary);
+    for format in ["json", "text"] {
+        assert_profiles_error(run(format), "profiles.preview-too-large");
+    }
+    boundary["profiles"][2]["entries"] = json!([]);
+    check_boundary(&boundary);
+}
+
 #[test]
 fn test_profiles_target_history() {
     use serde_json::{Value, json};

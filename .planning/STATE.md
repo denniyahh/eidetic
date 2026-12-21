@@ -6,10 +6,10 @@ current_phase: 6
 current_phase_name: Profiles and targets
 status: executing
 stopped_at: Paused after verified Phase 06 planning. Resume DevFlow at Code, starting 06-01 task 1.
-last_updated: "2026-12-21T21:25:35.741Z"
+last_updated: "2026-12-21T21:30:48.464Z"
 last_activity: 2026-12-13
 last_activity_desc: Phase 06 planning verified
-state_head: 3a370b8c8287fe4c51d86341030a1f68ea4a8b34
+state_head: b0a9a9f25b6e4a98d67761cfd4e838c9634a1874
 progress:
   total_phases: 9
   completed_phases: 1
@@ -42,6 +42,7 @@ Progress: [██████████░░░░░░░░░░] 3/6 pla
 - End v0.1 at cloning previews. Target changes require a later reviewed plan.
 - [Phase 06]: [auto] Use the fixture directory for the non-regular input control. — A directory exercises non-regular input on supported platforms without extra setup.
 - [Phase 06]: [auto] Return an empty preview for an identical pair and reject a cycle-introducing proposal before rendering. — This preserves the read-only contract and prevents partial output for an invalid proposal.
+- [Phase 06]: [auto] Cap each preview at 10,000 child entries and target path steps combined. — A small input can expand into millions of rows. The provisional cap bounds both sources of expansion before rendering.
 
 ### Quick Tasks Completed
 

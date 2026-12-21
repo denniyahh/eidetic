@@ -95,6 +95,7 @@ pub(super) struct TargetReport<'a> {
     pub target: TargetMetadata<'a>,
     pub assignment: &'a RevisionRef,
     pub history: &'a [HistoryRecord],
+    pub intent: ResolveReport,
 }
 
 pub(super) fn resolve_target<'a>(
@@ -113,6 +114,7 @@ pub(super) fn resolve_target<'a>(
         },
         assignment: &target.assignment,
         history: &target.history,
+        intent: resolve_revision(catalog, &target.assignment)?,
     })
 }
 

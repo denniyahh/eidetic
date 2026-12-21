@@ -65,6 +65,7 @@ fn render_target_text(report: &TargetReport<'_>) -> String {
     for record in report.history {
         let _ = writeln!(text, "  {}: {}", record.record_id, record.revision);
     }
+    text.push_str(&render_text(&report.intent));
     text
 }
 

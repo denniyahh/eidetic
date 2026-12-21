@@ -13,6 +13,41 @@ Eidetic incorporates the Universal Development Environment (UDE) project. The CL
 - [Original Eidetic design brief](docs/EIDETIC_ORIGINAL.md)
 - [Original architecture options](SPECIFICATION.md) and [decision log](DECISIONS.md)
 
+### Declared profiles and targets
+
+Use a local JSON declaration to inspect exact profile revisions and target assignments:
+
+```sh
+ude profiles resolve --input intent.json --profile development --revision r2
+ude profiles target --input intent.json --target laptop --format json
+```
+
+```json
+{
+  "profiles": [
+    {
+      "profile_id": "development",
+      "revision_id": "r2",
+      "entries": [{"key": "compiler", "op": "set", "value": "clang-18"}]
+    }
+  ],
+  "targets": [
+    {
+      "target_id": "laptop",
+      "kind": "workstation",
+      "assignment": {"profile_id": "development", "revision_id": "r2"},
+      "history": [
+        {"record_id": "initial", "revision": {"profile_id": "development", "revision_id": "r2"}}
+      ]
+    }
+  ]
+}
+```
+
+A linked revision uses a `parent` reference with the same `profile_id` and `revision_id` fields. A local `set` overrides inherited intent. An `omit` entry carries only a `key` and `op`. Reports include the exact origin of each effective entry. Target kinds are `workstation`, `vm`, `container`, and `other`. A target may have a `label`. History defaults to an empty array and preserves declared order.
+
+The provisional format accepts caller-managed, non-secret identifiers and values with 1 to 64 ASCII letters, digits, periods, dashes, or underscores. The regular input file is limited to 1 MiB. Both commands default to text and accept `--format json`. They read the supplied declaration without collecting observations or recording changes in UDE state.
+
 An auditable, iterable, and bidirectionally synchronizable AI development environment system. Configures host-wide developer baselines and bootstraps zero-drift, high-assurance repositories across Linux, macOS, and Windows.
 
 ---

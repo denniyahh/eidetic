@@ -1,8 +1,10 @@
+use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::Read;
+use std::marker::PhantomData;
 use std::path::Path;
 
 pub(super) const INVALID_INPUT: &str = "profiles.invalid-input";
@@ -11,8 +13,9 @@ const INPUT_LIMIT: u64 = 1024 * 1024;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Declaration {
+    #[serde(deserialize_with = "named_objects")]
     pub profiles: Vec<ProfileRevision>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "named_objects")]
     pub targets: Vec<TargetRecord>,
 }
 
@@ -23,8 +26,9 @@ pub(super) struct TargetRecord {
     #[serde(default, deserialize_with = "present_string")]
     pub label: Option<String>,
     pub kind: TargetKind,
+    #[serde(deserialize_with = "named_object")]
     pub assignment: RevisionRef,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "named_objects")]
     pub history: Vec<HistoryRecord>,
 }
 
@@ -52,6 +56,7 @@ impl fmt::Display for TargetKind {
 #[serde(deny_unknown_fields)]
 pub(super) struct HistoryRecord {
     pub record_id: String,
+    #[serde(deserialize_with = "named_object")]
     pub revision: RevisionRef,
 }
 
@@ -80,7 +85,9 @@ impl fmt::Display for RevisionRef {
 pub(super) struct ProfileRevision {
     pub profile_id: String,
     pub revision_id: String,
+    #[serde(default, deserialize_with = "optional_named_object")]
     pub parent: Option<RevisionRef>,
+    #[serde(deserialize_with = "named_objects")]
     pub entries: Vec<LocalEntry>,
 }
 
@@ -119,6 +126,47 @@ struct LocalEntryInput {
 
 fn present_string<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
     String::deserialize(input).map(Some)
+}
+
+// Derived struct deserializers also accept sequences. Restrict the container
+// before handing the map to the derived field checks, including duplicate keys.
+struct NamedObject<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for NamedObject<T> {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        struct ObjectVisitor<T>(PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
+            type Value = NamedObject<T>;
+
+            fn expecting(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+                output.write_str("an object with named members")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(NamedObject)
+            }
+        }
+
+        input.deserialize_map(ObjectVisitor(PhantomData))
+    }
+}
+
+fn named_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(input: D) -> Result<T, D::Error> {
+    NamedObject::deserialize(input).map(|NamedObject(value)| value)
+}
+
+fn optional_named_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    input: D,
+) -> Result<Option<T>, D::Error> {
+    Option::<NamedObject<T>>::deserialize(input).map(|value| value.map(|NamedObject(inner)| inner))
+}
+
+fn named_objects<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    input: D,
+) -> Result<Vec<T>, D::Error> {
+    Vec::<NamedObject<T>>::deserialize(input)
+        .map(|items| items.into_iter().map(|NamedObject(value)| value).collect())
 }
 
 #[derive(Deserialize)]
@@ -175,7 +223,8 @@ pub(super) fn read_declaration(path: &Path) -> Result<Declaration, &'static str>
     if bytes.len() as u64 > INPUT_LIMIT {
         return Err("profiles.input-too-large");
     }
-    let declaration: Declaration = serde_json::from_slice(&bytes).map_err(|_| INVALID_INPUT)?;
+    let NamedObject(declaration): NamedObject<Declaration> =
+        serde_json::from_slice(&bytes).map_err(|_| INVALID_INPUT)?;
     for profile in &declaration.profiles {
         validate_token(&profile.profile_id)?;
         validate_token(&profile.revision_id)?;

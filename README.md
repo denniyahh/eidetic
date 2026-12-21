@@ -65,6 +65,8 @@ A linked revision uses a `parent` reference with the same `profile_id` and `revi
 
 The provisional format accepts caller-managed, non-secret identifiers and values with 1 to 64 ASCII letters, digits, periods, dashes, or underscores. The regular input file is limited to 1 MiB. All three commands default to text and accept `--format json`. They read the supplied declaration without collecting observations or recording changes in UDE state.
 
+Use the equals form for command-line identifiers that start with a dash, such as `--profile=-team`, `--revision=-r1`, or `--target=-vm`. The same syntax applies to `--base-revision=-r1` and `--proposed-revision=-r2`.
+
 The example preview shows a compiler conflict for `vm-dev/r1` and lists `dev-vm` with its exact assignment path. A valid report exits 0, including when it contains conflicts that require review. A transitive target gets path evidence and a downstream review flag. Preview has no apply action. Equal valid parent pins return an empty child list. Proposals that would introduce a cycle fail with `profiles.preview-cycle`. The combined report limit is 10,000 child entries and target path steps. An oversized report fails with `profiles.preview-too-large` and empty stdout.
 
 An auditable, iterable, and bidirectionally synchronizable AI development environment system. Configures host-wide developer baselines and bootstraps zero-drift, high-assurance repositories across Linux, macOS, and Windows.

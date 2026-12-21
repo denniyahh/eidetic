@@ -39,6 +39,9 @@ pub struct ProfilesCommands {
 #[derive(Subcommand, Debug)]
 pub enum ProfilesAction {
     /// Resolve the effective intent of an exact profile revision
+    #[command(
+        after_help = "For identifiers starting with a dash, use the equals form, such as --profile=-team and --revision=-r1."
+    )]
     Resolve {
         /// Path to the JSON declaration
         #[arg(long)]
@@ -54,6 +57,9 @@ pub enum ProfilesAction {
         format: ProfilesFormat,
     },
     /// Inspect a target's current assignment and ordered history
+    #[command(
+        after_help = "For an identifier starting with a dash, use the equals form, such as --target=-vm."
+    )]
     Target {
         /// Path to the JSON declaration
         #[arg(long)]
@@ -66,6 +72,9 @@ pub enum ProfilesAction {
         format: ProfilesFormat,
     },
     /// Preview a proposed parent revision for linked profiles
+    #[command(
+        after_help = "For identifiers starting with a dash, use the equals form, such as --profile=-team, --base-revision=-r1, and --proposed-revision=-r2."
+    )]
     Preview {
         /// Path to the JSON declaration
         #[arg(long)]

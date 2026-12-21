@@ -12,6 +12,47 @@ const INPUT_LIMIT: u64 = 1024 * 1024;
 #[serde(deny_unknown_fields)]
 pub(super) struct Declaration {
     pub profiles: Vec<ProfileRevision>,
+    #[serde(default)]
+    pub targets: Vec<TargetRecord>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TargetRecord {
+    pub target_id: String,
+    #[serde(default, deserialize_with = "present_string")]
+    pub label: Option<String>,
+    pub kind: TargetKind,
+    pub assignment: RevisionRef,
+    #[serde(default)]
+    pub history: Vec<HistoryRecord>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum TargetKind {
+    Workstation,
+    Vm,
+    Container,
+    Other,
+}
+
+impl fmt::Display for TargetKind {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.write_str(match self {
+            Self::Workstation => "workstation",
+            Self::Vm => "vm",
+            Self::Container => "container",
+            Self::Other => "other",
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct HistoryRecord {
+    pub record_id: String,
+    pub revision: RevisionRef,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -145,6 +186,21 @@ pub(super) fn read_declaration(path: &Path) -> Result<Declaration, &'static str>
         for entry in &profile.entries {
             if !keys.insert(&entry.key) {
                 return Err("profiles.duplicate-key");
+            }
+        }
+    }
+    for target in &declaration.targets {
+        validate_token(&target.target_id)?;
+        if let Some(label) = &target.label {
+            validate_token(label)?;
+        }
+        target.assignment.validate()?;
+        let mut records = BTreeSet::new();
+        for record in &target.history {
+            validate_token(&record.record_id)?;
+            record.revision.validate()?;
+            if !records.insert(&record.record_id) {
+                return Err("profiles.duplicate-history-record");
             }
         }
     }

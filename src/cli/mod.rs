@@ -53,6 +53,18 @@ pub enum ProfilesAction {
         #[arg(long, value_enum, default_value = "text")]
         format: ProfilesFormat,
     },
+    /// Inspect a target's current assignment and ordered history
+    Target {
+        /// Path to the JSON declaration
+        #[arg(long)]
+        input: PathBuf,
+        /// Target identifier
+        #[arg(long)]
+        target: String,
+        /// Output format
+        #[arg(long, value_enum, default_value = "text")]
+        format: ProfilesFormat,
+    },
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]

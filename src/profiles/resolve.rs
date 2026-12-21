@@ -1,4 +1,7 @@
-use super::input::{Declaration, LocalOperation, ProfileRevision, RevisionRef};
+use super::input::{
+    Declaration, HistoryRecord, LocalOperation, ProfileRevision, RevisionRef, TargetKind,
+    TargetRecord,
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -6,6 +9,7 @@ const UNKNOWN_REVISION: &str = "profiles.unknown-revision";
 
 pub(super) struct Catalog {
     pub revisions: BTreeMap<RevisionRef, ProfileRevision>,
+    pub targets: BTreeMap<String, TargetRecord>,
 }
 
 impl Catalog {
@@ -16,8 +20,23 @@ impl Catalog {
                 return Err("profiles.duplicate-revision");
             }
         }
-        let catalog = Self { revisions };
+        let mut targets = BTreeMap::new();
+        for target in declaration.targets {
+            if targets.insert(target.target_id.clone(), target).is_some() {
+                return Err("profiles.duplicate-target");
+            }
+        }
+        let catalog = Self { revisions, targets };
         catalog.validate_ancestry()?;
+        for target in catalog.targets.values() {
+            let pins = std::iter::once(&target.assignment)
+                .chain(target.history.iter().map(|record| &record.revision));
+            for pin in pins {
+                if !catalog.revisions.contains_key(pin) {
+                    return Err(UNKNOWN_REVISION);
+                }
+            }
+        }
         Ok(catalog)
     }
 
@@ -61,6 +80,40 @@ impl Catalog {
         }
         Ok(path)
     }
+}
+
+#[derive(Serialize)]
+pub(super) struct TargetMetadata<'a> {
+    pub target_id: &'a str,
+    pub kind: TargetKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+pub(super) struct TargetReport<'a> {
+    pub target: TargetMetadata<'a>,
+    pub assignment: &'a RevisionRef,
+    pub history: &'a [HistoryRecord],
+}
+
+pub(super) fn resolve_target<'a>(
+    catalog: &'a Catalog,
+    target_id: &str,
+) -> Result<TargetReport<'a>, &'static str> {
+    let target = catalog
+        .targets
+        .get(target_id)
+        .ok_or("profiles.unknown-target")?;
+    Ok(TargetReport {
+        target: TargetMetadata {
+            target_id: &target.target_id,
+            kind: target.kind,
+            label: target.label.as_deref(),
+        },
+        assignment: &target.assignment,
+        history: &target.history,
+    })
 }
 
 #[derive(Clone, Serialize)]

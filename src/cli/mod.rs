@@ -26,6 +26,39 @@ pub enum Commands {
     Sync(SyncArgs),
     /// Inspect synthetic component classifications
     Taxonomy(TaxonomyCommands),
+    /// Inspect declared profile intent
+    Profiles(ProfilesCommands),
+}
+
+#[derive(Args, Debug)]
+pub struct ProfilesCommands {
+    #[command(subcommand)]
+    pub action: ProfilesAction,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ProfilesAction {
+    /// Resolve the effective intent of an exact profile revision
+    Resolve {
+        /// Path to the JSON declaration
+        #[arg(long)]
+        input: PathBuf,
+        /// Profile identifier
+        #[arg(long)]
+        profile: String,
+        /// Exact revision identifier
+        #[arg(long)]
+        revision: String,
+        /// Output format
+        #[arg(long, value_enum, default_value = "text")]
+        format: ProfilesFormat,
+    },
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum ProfilesFormat {
+    Text,
+    Json,
 }
 
 #[derive(Args, Debug)]

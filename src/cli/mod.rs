@@ -65,6 +65,24 @@ pub enum ProfilesAction {
         #[arg(long, value_enum, default_value = "text")]
         format: ProfilesFormat,
     },
+    /// Preview a proposed parent revision for linked profiles
+    Preview {
+        /// Path to the JSON declaration
+        #[arg(long)]
+        input: PathBuf,
+        /// Parent profile identifier
+        #[arg(long)]
+        profile: String,
+        /// Currently pinned parent revision
+        #[arg(long)]
+        base_revision: String,
+        /// Proposed parent revision
+        #[arg(long)]
+        proposed_revision: String,
+        /// Output format
+        #[arg(long, value_enum, default_value = "text")]
+        format: ProfilesFormat,
+    },
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]

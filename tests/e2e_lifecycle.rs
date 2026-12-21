@@ -558,6 +558,181 @@ fn test_profiles_preview_target_impact() {
 }
 
 #[test]
+fn test_profiles_require_named_objects() {
+    use serde_json::{Value, json};
+
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    let declaration = json!({
+        "profiles": [
+            preview_revision("team", "r1", Value::Null, json!([{"key":"compiler","op":"set","value":"clang"}])),
+            preview_revision("team", "r2", preview_ref("team","r1"), json!([])),
+        ],
+        "targets": [
+            {"target_id":"vm","label":"dev","kind":"vm","assignment":preview_ref("team","r2"),
+             "history":[{"record_id":"entry","revision":preview_ref("team","r1")}]}
+        ],
+    });
+    let run = || {
+        profiles_target(root, &root.join("intent.json"), "vm", "json")
+            .output()
+            .unwrap()
+    };
+    write_preview_fixture(root, &declaration);
+    let valid = preview_json(run());
+    assert_eq!(valid["intent"]["entries"][0]["value"], "clang");
+    assert_eq!(valid["history"][0]["record_id"], "entry");
+
+    let arrays = [
+        (
+            "declaration",
+            "",
+            json!([declaration["profiles"], declaration["targets"]]),
+        ),
+        (
+            "profile",
+            "/profiles/0",
+            json!(["team", "r1", null, declaration["profiles"][0]["entries"]]),
+        ),
+        (
+            "entry",
+            "/profiles/0/entries/0",
+            json!(["compiler", "set", "clang"]),
+        ),
+        ("reference", "/profiles/1/parent", json!(["team", "r1"])),
+        (
+            "target",
+            "/targets/0",
+            json!([
+                "vm",
+                "dev",
+                "vm",
+                declaration["targets"][0]["assignment"],
+                declaration["targets"][0]["history"]
+            ]),
+        ),
+        (
+            "history",
+            "/targets/0/history/0",
+            json!(["entry", preview_ref("team", "r1")]),
+        ),
+    ];
+    let mut accepted_arrays = Vec::new();
+    for (boundary, pointer, positional) in arrays {
+        let mut invalid = declaration.clone();
+        *invalid.pointer_mut(pointer).unwrap() = positional;
+        write_preview_fixture(root, &invalid);
+        let output = run();
+        if output.status.success() {
+            assert_eq!(preview_json(output), valid, "{boundary}");
+            accepted_arrays.push(boundary);
+        } else {
+            assert_profiles_error(output, "profiles.invalid-input");
+        }
+        write_preview_fixture(root, &declaration);
+        assert_eq!(preview_json(run()), valid, "repaired {boundary}");
+    }
+    assert!(
+        accepted_arrays.is_empty(),
+        "positional arrays accepted as named records: {accepted_arrays:?}"
+    );
+
+    let baseline = serde_json::to_string(&declaration).unwrap();
+    for (needle, replacement) in [
+        (
+            r#""record_id":"entry""#,
+            r#""record_id":"entry","record_id":"duplicate""#,
+        ),
+        (
+            r#""record_id":"entry""#,
+            r#""record_id":"entry","unexpected":"private-marker""#,
+        ),
+        (r#""label":"dev""#, r#""label":null"#),
+    ] {
+        let invalid = baseline.replacen(needle, replacement, 1);
+        assert_ne!(invalid, baseline);
+        fs::write(root.join("intent.json"), invalid).unwrap();
+        assert_profiles_error(run(), "profiles.invalid-input");
+        fs::write(root.join("intent.json"), &baseline).unwrap();
+        assert_eq!(preview_json(run()), valid);
+    }
+}
+
+#[test]
+fn test_profiles_dash_prefixed_arguments() {
+    use serde_json::{Value, json};
+
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    let dash_ref = preview_ref("-team", "-r1");
+    write_preview_fixture(
+        root,
+        &json!({
+            "profiles":[
+                preview_revision("-team","-r1",Value::Null,json!([])),
+                preview_revision("-team","-r2",Value::Null,json!([]))
+            ],
+            "targets":[{"target_id":"-vm","kind":"vm","assignment":dash_ref}],
+        }),
+    );
+    let run = |args: &[&str]| taxonomy_command(root).args(args).output().unwrap();
+    let resolved = preview_json(run(&[
+        "profiles",
+        "resolve",
+        "--input",
+        "intent.json",
+        "--profile=-team",
+        "--revision=-r1",
+        "--format",
+        "json",
+    ]));
+    assert_eq!(resolved["revision"], dash_ref);
+    let target = preview_json(run(&[
+        "profiles",
+        "target",
+        "--input",
+        "intent.json",
+        "--target=-vm",
+        "--format",
+        "json",
+    ]));
+    assert_eq!(target["target"]["target_id"], "-vm");
+    let preview = preview_json(run(&[
+        "profiles",
+        "preview",
+        "--input",
+        "intent.json",
+        "--profile=-team",
+        "--base-revision=-r1",
+        "--proposed-revision=-r2",
+        "--format",
+        "json",
+    ]));
+    assert_eq!(preview["pinned_parent"], dash_ref);
+    assert_eq!(preview["proposed_parent"], preview_ref("-team", "-r2"));
+
+    for (command, examples) in [
+        ("resolve", &["--profile=-team", "--revision=-r1"][..]),
+        ("target", &["--target=-vm"][..]),
+        (
+            "preview",
+            &[
+                "--profile=-team",
+                "--base-revision=-r1",
+                "--proposed-revision=-r2",
+            ][..],
+        ),
+    ] {
+        let help = run(&["profiles", command, "--help"]);
+        assert!(help.status.success(), "{}", outputs(&help));
+        let help = String::from_utf8(help.stdout).unwrap();
+        for example in examples {
+            assert!(help.contains(example), "{command} help lacks {example}");
+        }
+    }
+}
+
+#[test]
 fn test_profiles_target_history() {
     use serde_json::{Value, json};
 

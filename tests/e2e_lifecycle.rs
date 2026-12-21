@@ -233,6 +233,83 @@ fn test_profiles_target_history() {
 }
 
 #[test]
+fn test_profiles_target_intent_origins() {
+    use serde_json::{Value, json};
+
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("intent.json");
+    let development = json!({"profile_id": "development", "revision_id": "r2"});
+    let vm = json!({"profile_id": "vm-dev", "revision_id": "r1"});
+    let mut declaration = json!({
+        "profiles": [
+            {
+                "profile_id": "development", "revision_id": "r2",
+                "entries": [{"key": "compiler", "op": "set", "value": "clang-18"}]
+            },
+            {
+                "profile_id": "vm-dev", "revision_id": "r1", "parent": development,
+                "entries": [{"key": "compiler", "op": "set", "value": "clang-17"}]
+            }
+        ],
+        "targets": [
+            {"target_id": "laptop", "kind": "workstation", "assignment": development},
+            {"target_id": "vm", "kind": "vm", "label": "dev-vm", "assignment": vm,
+                "history": [{"record_id": "initial", "revision": development}]}
+        ]
+    });
+    let run = |declaration: &Value, id, format| {
+        fs::write(&input, serde_json::to_vec(declaration).unwrap()).unwrap();
+        let output = profiles_target(root.path(), &input, id, format)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", outputs(&output));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let report = |declaration: &Value, id| {
+        serde_json::from_str::<Value>(&run(declaration, id, "json")).unwrap()
+    };
+    let laptop = report(&declaration, "laptop");
+    let pinned = report(&declaration, "vm");
+    let entry = |value, origin| json!({"key": "compiler", "state": "set", "value": value, "origin": origin});
+    assert_eq!(
+        laptop["intent"],
+        json!({"revision": development, "entries": [entry("clang-18", development.clone())]}),
+        "laptop target report must contain effective intent"
+    );
+    assert_eq!(
+        pinned["intent"],
+        json!({"revision": vm, "entries": [entry("clang-17", vm.clone())]})
+    );
+    let observation = "clang-17";
+    assert_ne!(laptop["intent"]["entries"][0]["value"], observation);
+    assert_eq!(pinned["intent"]["entries"][0]["value"], observation);
+    assert!(
+        run(&declaration, "laptop", "text").contains("compiler = clang-18 (origin development/r2)")
+    );
+    assert!(run(&declaration, "vm", "text").contains("compiler = clang-17 (origin vm-dev/r1)"));
+
+    assert_eq!(
+        pinned["target"],
+        json!({"target_id": "vm", "kind": "vm", "label": "dev-vm"})
+    );
+    assert_eq!(pinned["assignment"], vm);
+    assert_eq!(
+        pinned["history"],
+        json!([{"record_id": "initial", "revision": development}])
+    );
+    declaration["profiles"][1]["entries"] = json!([]);
+    let inherited = report(&declaration, "vm");
+    assert_eq!(
+        inherited["intent"],
+        json!({"revision": vm, "entries": [entry("clang-18", development.clone())]})
+    );
+    for field in ["target", "assignment", "history"] {
+        assert_eq!(inherited[field], pinned[field]);
+    }
+    assert_eq!(report(&declaration, "laptop"), laptop);
+}
+
+#[test]
 fn test_profiles_resolve_standalone() {
     use serde_json::{Value, json};
 

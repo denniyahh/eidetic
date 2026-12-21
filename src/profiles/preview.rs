@@ -236,5 +236,58 @@ pub(super) fn preview_updates<'a>(
             affected_targets: Vec::new(),
         });
     }
+    add_target_impact(catalog, &mut report.children, &mut remaining)?;
     Ok(report)
+}
+
+fn add_target_impact<'a>(
+    catalog: &'a Catalog,
+    children: &mut [ChildPreview<'a>],
+    remaining: &mut usize,
+) -> Result<(), &'static str> {
+    if catalog.targets.is_empty() {
+        return Ok(());
+    }
+    let mut descendants = BTreeMap::<_, Vec<_>>::new();
+    for (revision, profile) in &catalog.revisions {
+        if let Some(parent) = &profile.parent {
+            descendants.entry(parent).or_default().push(revision);
+        }
+    }
+
+    // Each selected child has the same immediate parent, so the ancestry
+    // validation guarantees their descendant trees are disjoint.
+    let mut impact = BTreeMap::new();
+    let mut pending: Vec<_> = children
+        .iter()
+        .enumerate()
+        .map(|(index, child)| (child.child, index, 1_usize))
+        .collect();
+    while let Some((revision, index, length)) = pending.pop() {
+        impact.insert(revision, (index, length));
+        if let Some(next) = descendants.get(revision) {
+            let next_length = length.checked_add(1).ok_or("profiles.preview-too-large")?;
+            pending.extend(next.iter().map(|&child| (child, index, next_length)));
+        }
+    }
+
+    for target in catalog.targets.values() {
+        let Some(&(index, length)) = impact.get(&target.assignment) else {
+            continue;
+        };
+        charge(remaining, length)?;
+        let child = &mut children[index];
+        let path = std::iter::successors(Some(&target.assignment), |revision| {
+            catalog.revisions[*revision].parent.as_ref()
+        })
+        .take(length)
+        .collect();
+        child.affected_targets.push(TargetImpact {
+            target_id: &target.target_id,
+            assignment: &target.assignment,
+            path,
+            requires_downstream_review: length > 1,
+        });
+    }
+    Ok(())
 }

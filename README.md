@@ -20,6 +20,7 @@ Use a local JSON declaration to inspect exact profile revisions and target assig
 ```sh
 ude profiles resolve --input intent.json --profile development --revision r2
 ude profiles target --input intent.json --target laptop --format json
+ude profiles preview --input intent.json --profile development --base-revision r1 --proposed-revision r2
 ```
 
 ```json
@@ -27,8 +28,19 @@ ude profiles target --input intent.json --target laptop --format json
   "profiles": [
     {
       "profile_id": "development",
+      "revision_id": "r1",
+      "entries": [{"key": "compiler", "op": "set", "value": "clang-17"}]
+    },
+    {
+      "profile_id": "development",
       "revision_id": "r2",
       "entries": [{"key": "compiler", "op": "set", "value": "clang-18"}]
+    },
+    {
+      "profile_id": "vm-dev",
+      "revision_id": "r1",
+      "parent": {"profile_id": "development", "revision_id": "r1"},
+      "entries": [{"key": "compiler", "op": "set", "value": "clang-17"}]
     }
   ],
   "targets": [
@@ -39,6 +51,11 @@ ude profiles target --input intent.json --target laptop --format json
       "history": [
         {"record_id": "initial", "revision": {"profile_id": "development", "revision_id": "r2"}}
       ]
+    },
+    {
+      "target_id": "dev-vm",
+      "kind": "vm",
+      "assignment": {"profile_id": "vm-dev", "revision_id": "r1"}
     }
   ]
 }
@@ -46,7 +63,9 @@ ude profiles target --input intent.json --target laptop --format json
 
 A linked revision uses a `parent` reference with the same `profile_id` and `revision_id` fields. A local `set` overrides inherited intent. An `omit` entry carries only a `key` and `op`. Reports include the exact origin of each effective entry. Target kinds are `workstation`, `vm`, `container`, and `other`. A target may have a `label`. History defaults to an empty array and preserves declared order.
 
-The provisional format accepts caller-managed, non-secret identifiers and values with 1 to 64 ASCII letters, digits, periods, dashes, or underscores. The regular input file is limited to 1 MiB. Both commands default to text and accept `--format json`. They read the supplied declaration without collecting observations or recording changes in UDE state.
+The provisional format accepts caller-managed, non-secret identifiers and values with 1 to 64 ASCII letters, digits, periods, dashes, or underscores. The regular input file is limited to 1 MiB. All three commands default to text and accept `--format json`. They read the supplied declaration without collecting observations or recording changes in UDE state.
+
+The example preview shows a compiler conflict for `vm-dev/r1` and lists `dev-vm` with its exact assignment path. A valid report exits 0, including when it contains conflicts that require review. A transitive target gets path evidence and a downstream review flag. Preview has no apply action. Equal valid parent pins return an empty child list. Proposals that would introduce a cycle fail with `profiles.preview-cycle`. The combined report limit is 10,000 child entries and target path steps. An oversized report fails with `profiles.preview-too-large` and empty stdout.
 
 An auditable, iterable, and bidirectionally synchronizable AI development environment system. Configures host-wide developer baselines and bootstraps zero-drift, high-assurance repositories across Linux, macOS, and Windows.
 

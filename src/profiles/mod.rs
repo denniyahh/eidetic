@@ -105,6 +105,24 @@ fn render_preview_text(report: &PreviewReport<'_>) -> String {
                 None => text.push_str("(unresolved conflict)\n"),
             }
         }
+        for target in &child.affected_targets {
+            let _ = write!(
+                text,
+                "  Target {}: assignment {} | path ",
+                target.target_id, target.assignment
+            );
+            for (index, revision) in target.path.iter().enumerate() {
+                if index > 0 {
+                    text.push_str(" -> ");
+                }
+                let _ = write!(text, "{revision}");
+            }
+            let _ = writeln!(
+                text,
+                " | requires downstream review: {}",
+                target.requires_downstream_review
+            );
+        }
     }
     text
 }

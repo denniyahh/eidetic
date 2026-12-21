@@ -364,6 +364,200 @@ fn test_profiles_preview_three_way() {
 }
 
 #[test]
+fn test_profiles_preview_target_impact() {
+    use serde_json::{Value, json};
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    let set = |key: &str, value: &str| json!({"key":key,"op":"set","value":value});
+    let base = preview_ref("development", "r1");
+    let proposed = preview_ref("development", "r2");
+    let direct = preview_ref("vm-dev", "r1");
+    let unrelated = preview_ref("vm-dev", "r2");
+    let leaf = preview_ref("leaf", "r7");
+    let container = preview_ref("container", "r1");
+    let target = |id: &str, kind: &str, assignment: &Value, history: Value| json!({"target_id":id,"kind":kind,"assignment":assignment,"history":history});
+    let history = json!([
+        {"record_id":"z-before","revision":unrelated},
+        {"record_id":"a-after","revision":leaf}
+    ]);
+    let mut declaration = json!({"profiles":[
+        preview_revision("development","r1",Value::Null,json!([set("compiler","clang-17"),set("format","old")])),
+        preview_revision("development","r2",Value::Null,json!([set("compiler","clang-18"),set("format","new")])),
+        preview_revision("vm-dev","r1",base.clone(),json!([set("compiler","clang-17")])),
+        preview_revision("vm-dev","r2",proposed.clone(),json!([])),
+        preview_revision("leaf","r7",direct.clone(),json!([])),
+        preview_revision("container","r1",Value::Null,json!([set("compiler","clang-17")])),
+    ],"targets":[
+        target("outside","vm",&unrelated,json!([])),
+        target("leaf-target","vm",&leaf,history.clone()),
+        target("direct-z","vm",&direct,json!([])),
+        target("inside-container","container",&container,json!([])),
+        target("direct-a","vm",&direct,json!([])),
+    ]});
+
+    let run = |format| preview_run(root, "development", "r1", "r2", format);
+    let report_target = |id, format| {
+        profiles_target(root, &root.join("intent.json"), id, format)
+            .output()
+            .unwrap()
+    };
+    let target_reports = || {
+        [
+            "outside",
+            "leaf-target",
+            "direct-z",
+            "inside-container",
+            "direct-a",
+        ]
+        .map(|target| {
+            let text = report_target(target, "text");
+            assert!(text.status.success(), "{}", outputs(&text));
+            (preview_json(report_target(target, "json")), text.stdout)
+        })
+    };
+    write_preview_fixture(root, &declaration);
+    for path in [
+        ".ude", "home", "profile", "config", "cache", "state", "data",
+    ] {
+        fs::create_dir(root.join(path)).unwrap();
+        fs::write(root.join(path).join("sentinel"), "original").unwrap();
+    }
+    let before = snapshot_tree(root);
+    let before_targets = target_reports();
+    let json_output = run("json");
+    let preview_bytes = json_output.stdout.clone();
+    let report = preview_json(json_output);
+    let child = &report["children"][0];
+    assert_eq!(child["child"], direct);
+    assert_eq!(
+        child["affected_targets"],
+        json!([
+            {"target_id":"direct-a","assignment":direct,"path":[direct],"requires_downstream_review":false},
+            {"target_id":"direct-z","assignment":direct,"path":[direct],"requires_downstream_review":false},
+            {"target_id":"leaf-target","assignment":leaf,"path":[leaf,direct],"requires_downstream_review":true}
+        ])
+    );
+    assert!(
+        child["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["key"] == "compiler" && row["disposition"] == "conflict")
+    );
+    let text_output = run("text");
+    assert!(text_output.status.success(), "{}", outputs(&text_output));
+    let text = String::from_utf8(text_output.stdout).unwrap();
+    for id in ["direct-a", "direct-z"] {
+        assert!(
+            text.lines().any(|line| line.contains(id)
+                && line.contains("assignment vm-dev/r1")
+                && line.contains("path vm-dev/r1")
+                && line.contains("requires downstream review: false")),
+            "{text}"
+        );
+    }
+    assert!(
+        text.lines().any(|line| line.contains("leaf-target")
+            && line.contains("assignment leaf/r7")
+            && line.contains("path leaf/r7 -> vm-dev/r1")
+            && line.contains("requires downstream review: true")),
+        "{text}"
+    );
+    assert!(!text.contains("inside-container") && !text.contains("outside"));
+    assert_eq!(target_reports(), before_targets);
+    assert_eq!(before_targets[1].0["history"], history);
+    assert_eq!(
+        before_targets[3].0["intent"]["entries"][0]["value"],
+        "clang-17"
+    );
+    assert_eq!(
+        before_targets[2].0["intent"]["entries"][0]["value"],
+        "clang-17"
+    );
+    assert_eq!(snapshot_tree(root), before);
+
+    let sentinel = root.join("home/sentinel");
+    fs::write(&sentinel, "modified").unwrap();
+    assert_ne!(snapshot_tree(root), before);
+    fs::write(sentinel, "original").unwrap();
+    assert_eq!(snapshot_tree(root), before);
+
+    declaration["targets"][1]["assignment"] = unrelated.clone();
+    write_preview_fixture(root, &declaration);
+    let report = preview_json(run("json"));
+    assert_eq!(
+        report["children"][0]["affected_targets"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(
+        !report["children"][0]["affected_targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["target_id"] == "leaf-target")
+    );
+    assert_eq!(
+        preview_json(report_target("leaf-target", "json"))["history"],
+        history
+    );
+    declaration["targets"][1]["assignment"] = leaf.clone();
+    declaration["targets"].as_array_mut().unwrap().reverse();
+    let profiles = declaration["profiles"].as_array_mut().unwrap();
+    profiles.reverse();
+    for revision in profiles {
+        revision["entries"].as_array_mut().unwrap().reverse();
+    }
+    write_preview_fixture(root, &declaration);
+    assert_eq!(run("json").stdout, preview_bytes);
+    assert_eq!(
+        preview_json(report_target("leaf-target", "json"))["history"],
+        history
+    );
+
+    let keys = (0..99)
+        .map(|n| set(&format!("key-{n}"), "value"))
+        .collect::<Vec<_>>();
+    let bounded_child = preview_ref("child-0", "r1");
+    let bounded_leaf = preview_ref("leaf", "r1");
+    let mut profiles = vec![
+        preview_revision("development", "r1", Value::Null, json!(keys)),
+        preview_revision("development", "r2", Value::Null, json!([])),
+        preview_revision("leaf", "r1", bounded_child.clone(), json!([])),
+    ];
+    profiles.extend(
+        (0..101).map(|n| preview_revision(&format!("child-{n}"), "r1", base.clone(), json!([]))),
+    );
+    let mut boundary =
+        json!({"profiles":profiles,"targets":[target("vm","vm",&bounded_child,json!([]))]});
+    let check = |fixture: &Value| {
+        write_preview_fixture(root, fixture);
+        let report = preview_json(run("json"));
+        let children = report["children"].as_array().unwrap();
+        assert_eq!(children.len(), 101);
+        assert!(
+            children
+                .iter()
+                .all(|child| child["entries"].as_array().unwrap().len() == 99)
+        );
+        assert_eq!(
+            children[0]["affected_targets"][0]["path"],
+            json!([bounded_child])
+        );
+    };
+    check(&boundary);
+    boundary["targets"][0]["assignment"] = bounded_leaf;
+    write_preview_fixture(root, &boundary);
+    for format in ["json", "text"] {
+        assert_profiles_error(run(format), "profiles.preview-too-large");
+    }
+    boundary["targets"][0]["assignment"] = bounded_child.clone();
+    check(&boundary);
+}
+
+#[test]
 fn test_profiles_target_history() {
     use serde_json::{Value, json};
 

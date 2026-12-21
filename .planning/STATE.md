@@ -6,10 +6,10 @@ current_phase: 6
 current_phase_name: Profiles and targets
 status: executing
 stopped_at: Paused after verified Phase 06 planning. Resume DevFlow at Code, starting 06-01 task 1.
-last_updated: "2026-12-13T22:50:22.312Z"
+last_updated: "2026-12-21T21:05:08.226Z"
 last_activity: 2026-12-13
 last_activity_desc: Phase 06 planning verified
-state_head: b0a0fd4faced7464f41245f497e33b2e1a7e6145
+state_head: 8d1388ccf4a65f4708b9806d15036f45e5afd115
 progress:
   total_phases: 9
   completed_phases: 1
@@ -40,6 +40,7 @@ Progress: [██████████░░░░░░░░░░] 3/6 pla
 
 - Use the repository planning root for Eidetic. Preserve inherited UDE history in the [archive](archive/ude/ROADMAP.md).
 - End v0.1 at cloning previews. Target changes require a later reviewed plan.
+- [Phase 06]: [auto] Use the fixture directory for the non-regular input control. — A directory exercises non-regular input on supported platforms without extra setup.
 
 ### Quick Tasks Completed
 

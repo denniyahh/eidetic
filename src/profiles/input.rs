@@ -135,15 +135,11 @@ pub(super) fn read_declaration(path: &Path) -> Result<Declaration, &'static str>
         return Err("profiles.input-too-large");
     }
     let declaration: Declaration = serde_json::from_slice(&bytes).map_err(|_| INVALID_INPUT)?;
-    let mut revision_pairs = BTreeSet::new();
     for profile in &declaration.profiles {
         validate_token(&profile.profile_id)?;
         validate_token(&profile.revision_id)?;
         if let Some(parent) = &profile.parent {
             parent.validate()?;
-        }
-        if !revision_pairs.insert((&profile.profile_id, &profile.revision_id)) {
-            return Err("profiles.duplicate-revision");
         }
         let mut keys = BTreeSet::new();
         for entry in &profile.entries {

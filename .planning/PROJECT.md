@@ -15,10 +15,12 @@ Developers can understand what changed and decide what to reproduce before modif
 - The existing UDE CLI and state format provide the compatibility baseline. Prior verification belongs to the [UDE archive](archive/ude/ROADMAP.md).
 - Phase 05 verified a read-only taxonomy demo with stable component and installation keys, validated relationships, and explicit evidence gaps using synthetic Fedora and macOS fixtures. [Phase verification](phases/05-taxonomy-and-component-identity/05-VERIFICATION.md)
 
+- Phase 06 verified exact profile revisions, inheritance and omissions with provenance, independent target histories, and read-only parent update previews. [Phase verification](phases/06-profiles-and-targets/06-VERIFICATION.md)
+
 ### Active
 
 - Discover, compare and record local environments with explicit coverage and platform limits.
-- Edit versioned profiles and preview selective cloning. See the [active milestone requirements](REQUIREMENTS.md).
+- Extend profile editing and preview selective cloning. See the [active milestone requirements](REQUIREMENTS.md).
 
 ### Out of Scope
 
@@ -37,7 +39,9 @@ Developers can understand what changed and decide what to reproduce before modif
 | Plan against the full candidate PRD with research scoped to each phase | Preserve the agreed product direction while validating each phase against current evidence |
 | End v0.1 at cloning previews | Users review what would change before later milestones apply changes |
 | Use the root planning directory for Eidetic | DevFlow resolves phase files and plans relative to the repository planning root |
+| Pin exact revisions and preserve histories during preview | A proposal shows conflicts and affected target paths before any assignment changes |
+| Use caller-supplied non-secret profile intent | The CLI controls token shape and diagnostics. The operator accepted the declaration boundary in Phase 06. |
 
 See the [candidate PRD](../docs/PRD-v0.1.md) and [roadmap](ROADMAP.md).
 
-Last updated 2026-12-13 after Phase 05 verification.
+Last updated 2026-12-22 after Phase 06 verification.

@@ -10,8 +10,8 @@
 
 ### Profiles and targets
 
-- [ ] **PROF-01**: Standalone and linked profiles pin a revision. Resolve inheritance and omissions with per-value provenance and reject cycles.
-- [ ] **PROF-02**: Targets retain independent identities, profile assignments and history. Preview conflicting parent updates without advancing children.
+- [x] **PROF-01**: Standalone and linked profiles pin a revision. Resolve inheritance and omissions with per-value provenance and reject cycles.
+- [x] **PROF-02**: Targets retain independent identities, profile assignments and history. Preview conflicting parent updates without advancing children.
 
 ### Canonical representation and privacy
 
@@ -63,8 +63,8 @@ No installation or remediation of target software, unattended publication, raw c
 | TAX-01 | Phase 5 | Complete |
 | TAX-02 | Phase 5 | Complete |
 | TAX-03 | Phase 5 | Complete |
-| PROF-01 | Phase 6 | Pending |
-| PROF-02 | Phase 6 | Pending |
+| PROF-01 | Phase 6 | Complete |
+| PROF-02 | Phase 6 | Complete |
 | DATA-01 | Phase 7 | Pending |
 | DATA-02 | Phase 7 | Pending |
 | SCAN-01 | Phase 8 | Pending |

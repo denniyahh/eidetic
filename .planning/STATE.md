@@ -79,7 +79,7 @@ Last session: 2026-12-23T20:50:49.381Z
 Stopped at: Phase 07 complete, ready to discuss Phase 08
 Resume file: None
 
-The [Phase 07 verification](phases/07-canonical-representation-and-privacy/07-VERIFICATION.md) records the completed synthetic capture phase. The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) retains the earlier DevFlow history.
+The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEOUT.md) records the merged implementation and verification. The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) retains the earlier DevFlow history.
 
 ## Performance Metrics
 

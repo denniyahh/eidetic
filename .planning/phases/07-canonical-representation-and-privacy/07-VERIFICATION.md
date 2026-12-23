@@ -3,9 +3,9 @@ phase: 07-canonical-representation-and-privacy
 verified: 2026-12-23T20:56:51Z
 status: passed
 score: 14/14
-source_commit: 4825482af3c38fb7fefd251530311fd62bdf06bc
+source_commit: 68eaaa4e013f4108db154cb8804ba8944ee97e2a
 covered_files: [".github/workflows/property-tests.yml", ".planning/phases/07-canonical-representation-and-privacy/07-01-PLAN.md", ".planning/phases/07-canonical-representation-and-privacy/07-01-SUMMARY.md", ".planning/phases/07-canonical-representation-and-privacy/07-02-PLAN.md", ".planning/phases/07-canonical-representation-and-privacy/07-02-SUMMARY.md", ".planning/phases/07-canonical-representation-and-privacy/07-03-PLAN.md", ".planning/phases/07-canonical-representation-and-privacy/07-03-SUMMARY.md", ".planning/phases/07-canonical-representation-and-privacy/07-CONTEXT.md", ".planning/phases/07-canonical-representation-and-privacy/07-REVIEW-DISPOSITION.md", ".planning/phases/07-canonical-representation-and-privacy/07-REVIEW-FIX.md", ".planning/phases/07-canonical-representation-and-privacy/07-REVIEW.md", ".planning/phases/07-canonical-representation-and-privacy/07-SECURITY.md", "Cargo.lock", "Cargo.toml", "src/main.rs", "src/records/fixtures.rs", "src/records/mod.rs", "src/records/model.rs", "src/records/report.rs", "src/records/tests/comparison.rs", "src/records/tests/export.rs", "src/records/tests/privacy.rs", "src/records/tests/tracer.rs", "src/sanitizer/entropy.rs", "src/sanitizer/gitleaks.rs", "src/sanitizer/mod.rs", "src/sanitizer/rules/gitleaks.toml", "tests/phase07_properties.rs"]
-covered_digest: "v4:sha256:612af158e15a074741c5d6754bb49202bd1f5117ef61782a0b3ab09479e767f8"
+covered_digest: "v4:sha256:e457f5983b03f7fbcf8022e8ac3554697d99dc2efeb339210dab1ee5709a63b5"
 behavior_unverified: 0
 overrides_applied: 0
 decision_coverage:
@@ -109,3 +109,7 @@ The local suite passed 840 tests with one existing skip. The TypeSafe loopback t
 `phase07_changes_only_reports_unresolved_observations` failed against the original exporter with four zero keyed counts and no unresolved indicator. The corrected JSON and text report presence for each capture without exposing the identity. `phase07_prop_changes_only_unresolved_observations` checks both sides, the keyed counts, and removal of the signal when Changes is redacted.
 
 The locked Linux suite passed 842 tests with one existing test ignored. Two host-network runs had failures in distinct TypeSafe loopback fixtures. The passing full run used a private loopback namespace under the normal non-root UID. Formatting, Clippy, cargo-machete, cargo-deny and the publication boundary check passed. All six GitHub checks on the draft head passed, with five properties and 11 binary fixtures confirmed in the job log. Scheduled execution remains unverified. [Hosted property and fixture job](https://github.com/denniyahh/eidetic/actions/runs/51454327171/job/159003424758)
+
+## Shipped verification
+
+[PR #9](https://github.com/denniyahh/eidetic/pull/9) merged at `c8091da8153a05b1f895561694ed99825c5e50ff`. The merge tree matches the independently reviewed PR head. The workspace sync at `68eaaa4e013f4108db154cb8804ba8944ee97e2a` matches the merged workflow, Cargo files, sources and tests. All 11 Phase 07 binary fixtures and five properties passed again in the synced workspace. GSD recomputed the fingerprint over all 28 covered files. All three post-merge workflows passed. [Develop property and fixture job](https://github.com/denniyahh/eidetic/actions/runs/51458090914)

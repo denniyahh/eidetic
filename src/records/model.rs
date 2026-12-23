@@ -262,9 +262,17 @@ fn project_capture(input: &RawCapture) -> Result<ProjectedCapture, RecordError> 
 
     for installation in &input.installations {
         let key = match &installation.identity {
-            IdentityEvidence::Approved(key) => Some(*key),
+            IdentityEvidence::Approved(key) => {
+                coverage
+                    .entry((*key).into())
+                    .or_insert(CoverageStatus::Unavailable);
+                Some(*key)
+            }
             IdentityEvidence::Unresolved { scope, .. } => {
-                if let Some(status @ CoverageStatus::Complete) = coverage.get_mut(scope) {
+                let status = coverage
+                    .entry(*scope)
+                    .or_insert(CoverageStatus::Unavailable);
+                if *status == CoverageStatus::Complete {
                     *status = CoverageStatus::Partial;
                 }
                 diagnostics.push(DiagnosticCode::UnresolvedIdentity(*scope));

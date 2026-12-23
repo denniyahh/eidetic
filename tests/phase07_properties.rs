@@ -228,6 +228,24 @@ proptest! {
                 "incomplete coverage cannot confirm removal");
         }
 
+        let mut undeclared = before.clone();
+        undeclared.coverage.clear();
+        let missing = capture(&[]);
+        let comparison = compare_captures(&undeclared, &missing).unwrap();
+        let preview = select_export(&comparison, &[], &ExportRequest {
+            intent: true,
+            selected: BTreeSet::from([ExportField::Coverage]),
+            redacted: BTreeSet::new(),
+        }).unwrap();
+        let json = serde_json::to_value(preview).unwrap();
+        let expected = serde_json::json!([{"key": CoverageKey::from(key), "status": "unavailable"}]);
+        for side in ["before", "after"] {
+            prop_assert_eq!(&json["coverage"][side], &expected,
+                "an observed scope without a declaration is explicitly unavailable");
+        }
+        prop_assert_eq!(comparison.changes, ChangeSummary { uncertain: 1, ..ChangeSummary::default() },
+            "an observed scope without a declaration cannot confirm removal");
+
         let mut unverified = before.clone();
         unverified.installations[0].revision = RevisionEvidence::Unknown;
         prop_assert_eq!(compare_captures(&before, &unverified).unwrap().changes,

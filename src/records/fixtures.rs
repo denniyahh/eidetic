@@ -19,8 +19,8 @@ fn editor_capture() -> RawCapture {
     RawCapture {
         contract: CURRENT_CONTRACT,
         installations: vec![RawInstallation {
-            key: editor_key(),
-            revision: Revision::R1,
+            identity: IdentityEvidence::Approved(editor_key()),
+            revision: RevisionEvidence::Observed(Revision::R1),
             steps: vec![Step::Install],
             sensitive_setting: None,
         }],
@@ -32,15 +32,9 @@ fn editor_capture() -> RawCapture {
         captured_at: 1,
         usage: Some(4),
         diagnostics: vec![DiagnosticCode::CollectorNotice],
-        coverage: BTreeMap::from([(
-            CoverageKey {
-                target: Target::Laptop,
-                scope: Scope::User,
-                provider: Provider::Brew,
-            },
-            CoverageStatus::Complete,
-        )]),
+        coverage: BTreeMap::from([(editor_key().into(), CoverageStatus::Complete)]),
     }
 }
 
 include!("tests/tracer.rs");
+include!("tests/comparison.rs");

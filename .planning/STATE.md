@@ -5,11 +5,11 @@ milestone_name: Discovery and Version Control
 current_phase: 7
 current_phase_name: Canonical representation and privacy
 status: planning
-stopped_at: "Phase 06 merged in PR #7 and GSD verification passed against the synced workspace. Phase 07 is ready for discussion."
-last_updated: "2026-12-23T17:42:19.042Z"
+stopped_at: Phase 7 context gathered
+last_updated: "2026-12-23T18:31:26.096Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 06 complete, transitioned to Phase 7
-state_head: 394c797c32daa66cc5e41e5deb15388f95e8096e
+state_head: efa76cbc9f29b9f0443caadfa887b30fc78579f5
 progress:
   total_phases: 9
   completed_phases: 2
@@ -49,6 +49,9 @@ Progress: [████████████████████] 6/6 pla
 - [Phase 06]: [auto] Keep Phase 07 discussion outside the current DevFlow Code stage because this invocation is scoped to Phase 06.
 - [Phase 06]: [auto] Reconcile Phase 06 evidence on workspace/denniyahh — Workspace owns planning records and feature/phase-06 retains the tested implementation and original evidence.
 - [Phase 06]: [auto] Sync the merged Phase 06 code into the personal workspace — GSD verified the existing report after the workspace held both its covered code and planning records.
+- [Phase 07]: [auto] Use a versioned, privacy-safe projection of reproducible content — Stable keys and explicit version compatibility keep order and capture metadata from producing false drift.
+- [Phase 07]: [auto] Default to safe metadata and require separate retention and export choices — Retention and sharing have different consent boundaries.
+- [Phase 07]: [auto] Verify Phase 07 with synthetic fixtures and property tests — Live collection begins in Phase 08.
 
 ### Quick Tasks Completed
 
@@ -58,9 +61,9 @@ Progress: [████████████████████] 6/6 pla
 
 ## Session Continuity
 
-Last session: 2026-12-23T17:42:18.420Z
-Stopped at: Phase 06 merged in PR #7 and GSD verification passed against the synced workspace. Phase 07 is ready for discussion.
-Resume file: None
+Last session: 2026-12-23T18:31:25.956Z
+Stopped at: Phase 7 context gathered
+Resume file: .planning/phases/07-canonical-representation-and-privacy/07-CONTEXT.md
 
 The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) records the merged code, hosted checks, and GSD verification. DevFlow remains stopped at its original Validate checkpoint.
 

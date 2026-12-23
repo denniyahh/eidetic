@@ -4,6 +4,8 @@ pub mod init;
 pub mod manifest;
 pub mod process;
 mod profiles;
+#[cfg(test)]
+mod records;
 pub mod sanitizer;
 pub mod semantic;
 pub mod sync;

@@ -1,0 +1,48 @@
+name: property-tests
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  property-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PROPTEST_CASES: ${{ github.event_name == 'schedule' && 1024 || 128 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'refs/heads/develop' || github.ref }}
+          persist-credentials: false
+      - name: Report Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
+      - name: Run property tests
+        shell: bash
+        run: |
+          set -o pipefail
+          results="$RUNNER_TEMP/property-tests.log"
+          cargo test --locked --test '*_properties' | tee "$results"
+          if ! grep -Eq '^test result: ok[.] [1-9][0-9]* passed;' "$results"; then
+            echo "::error::No property tests passed"
+            exit 1
+          fi
+      - name: Run Phase 7 binary fixtures
+        shell: bash
+        run: |
+          set -o pipefail
+          results="$RUNNER_TEMP/phase07-fixtures.log"
+          cargo test --locked --bin ude -- records::fixtures:: | tee "$results"
+          if ! grep -Eq '^test result: ok[.] [1-9][0-9]* passed;' "$results"; then
+            echo "::error::No Phase 7 binary fixtures passed"
+            exit 1
+          fi

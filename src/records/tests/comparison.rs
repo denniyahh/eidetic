@@ -49,6 +49,47 @@ fn phase07_canonical_permutation() {
 }
 
 #[test]
+fn phase07_v1_canonical_record_order_is_pinned() {
+    let mut capture = editor_capture();
+    let key = editor_key();
+    let template = capture.installations[0].clone();
+    for key in [
+        InstallationKey {
+            provider: Provider::Flatpak,
+            ..key
+        },
+        InstallationKey {
+            slot: Slot::Secondary,
+            ..key
+        },
+        InstallationKey {
+            scope: Scope::System,
+            provider: Provider::Flatpak,
+            slot: Slot::Secondary,
+            ..key
+        },
+    ] {
+        let mut installation = template.clone();
+        installation.identity = IdentityEvidence::Approved(key);
+        capture.installations.push(installation);
+    }
+
+    let comparison = compare_captures(&capture, &capture).unwrap();
+    let expected = concat!(
+        r#"{"representation_version":1,"normalization_version":1,"records":["#,
+        r#"{"key":{"component":"editor","target":"laptop","scope":"system","provider":"flatpak","slot":"secondary"},"revision":"r1","steps":["install"]},"#,
+        r#"{"key":{"component":"editor","target":"laptop","scope":"user","provider":"brew","slot":"primary"},"revision":"r1","steps":["install"]},"#,
+        r#"{"key":{"component":"editor","target":"laptop","scope":"user","provider":"brew","slot":"secondary"},"revision":"r1","steps":["install"]},"#,
+        r#"{"key":{"component":"editor","target":"laptop","scope":"user","provider":"flatpak","slot":"primary"},"revision":"r1","steps":["install"]}]}"#,
+    );
+    let actual = std::str::from_utf8(&comparison.before.bytes).unwrap();
+    assert_eq!(
+        actual, expected,
+        "version 1 canonical order for distinct records"
+    );
+}
+
+#[test]
 fn phase07_significant_change() {
     let baseline = editor_capture();
     let same = compare_captures(&baseline, &baseline).unwrap();

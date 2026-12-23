@@ -204,7 +204,10 @@ fn phase07_significant_change() {
     );
 
     let mut unresolved = baseline.clone();
-    unresolved.installations[0].identity = IdentityEvidence::Unresolved(coverage);
+    unresolved.installations[0].identity = IdentityEvidence::Unresolved {
+        scope: coverage,
+        _label: None,
+    };
     let comparison = compare_captures(&baseline, &unresolved).unwrap();
     assert_eq!(
         comparison.changes, uncertainty,

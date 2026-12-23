@@ -86,13 +86,19 @@ pub(super) fn render_text(preview: &ExportPreview) -> String {
                     Target::Laptop => "laptop",
                 };
                 let scope = match row.key.scope {
+                    Scope::System => "system",
                     Scope::User => "user",
                 };
                 let provider = match row.key.provider {
                     Provider::Brew => "brew",
+                    Provider::Flatpak => "flatpak",
                 };
                 let status = match row.status {
                     CoverageStatus::Complete => "complete",
+                    CoverageStatus::Excluded => "excluded",
+                    CoverageStatus::Failed => "failed",
+                    CoverageStatus::Partial => "partial",
+                    CoverageStatus::Unsupported => "unsupported",
                 };
                 writeln!(output, "{label}: {target} {scope} {provider} {status}")
                     .expect("writing to String is infallible");

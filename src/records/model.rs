@@ -29,6 +29,7 @@ pub(super) enum Target {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Scope {
+    System,
     User,
 }
 
@@ -36,23 +37,27 @@ pub(super) enum Scope {
 #[serde(rename_all = "snake_case")]
 pub(super) enum Provider {
     Brew,
+    Flatpak,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Slot {
     Primary,
+    Secondary,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Revision {
     R1,
+    R2,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Step {
+    Configure,
     Install,
 }
 
@@ -67,10 +72,23 @@ pub(super) struct InstallationKey {
 
 #[derive(Clone)]
 pub(super) struct RawInstallation {
-    pub(super) key: InstallationKey,
-    pub(super) revision: Revision,
+    pub(super) identity: IdentityEvidence,
+    pub(super) revision: RevisionEvidence,
     pub(super) steps: Vec<Step>,
     pub(super) sensitive_setting: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum IdentityEvidence {
+    Approved(InstallationKey),
+    Unresolved(CoverageKey),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum RevisionEvidence {
+    Observed(Revision),
+    KnownAbsent,
+    Unknown,
 }
 
 #[derive(Clone)]
@@ -91,16 +109,32 @@ pub(super) struct CoverageKey {
     pub(super) provider: Provider,
 }
 
+impl From<InstallationKey> for CoverageKey {
+    fn from(key: InstallationKey) -> Self {
+        Self {
+            target: key.target,
+            scope: key.scope,
+            provider: key.provider,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum CoverageStatus {
     Complete,
+    Excluded,
+    Failed,
+    Partial,
+    Unsupported,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum DiagnosticCode {
     CollectorNotice,
+    UnknownRevision(InstallationKey),
+    UnresolvedIdentity(CoverageKey),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -142,6 +176,7 @@ pub(super) struct CaptureComparison {
 
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum RecordError {
+    DuplicateInstallation,
     IncompatibleContract {
         before: Contract,
         after: Contract,
@@ -169,7 +204,7 @@ impl Contract {
 #[derive(Eq, PartialEq, Serialize)]
 struct CheckedRecord {
     key: InstallationKey,
-    revision: Revision,
+    revision: Option<Revision>,
     steps: Vec<Step>,
 }
 
@@ -190,17 +225,29 @@ fn project_capture(input: &RawCapture) -> ProjectedCapture {
     let records = input
         .installations
         .iter()
-        .map(|installation| CheckedRecord {
-            key: installation.key,
-            revision: installation.revision,
-            steps: installation.steps.clone(),
+        .filter_map(|installation| {
+            let IdentityEvidence::Approved(key) = installation.identity else {
+                return None;
+            };
+            Some(CheckedRecord {
+                key,
+                revision: match installation.revision {
+                    RevisionEvidence::Observed(revision) => Some(revision),
+                    RevisionEvidence::KnownAbsent | RevisionEvidence::Unknown => None,
+                },
+                steps: installation.steps.clone(),
+            })
         })
         .collect();
     let references = input
         .installations
         .iter()
-        .filter(|installation| installation.sensitive_setting.is_some())
-        .map(|installation| SafeReference::CredentialSetting(installation.key))
+        .filter_map(|installation| match installation.identity {
+            IdentityEvidence::Approved(key) if installation.sensitive_setting.is_some() => {
+                Some(SafeReference::CredentialSetting(key))
+            }
+            _ => None,
+        })
         .collect();
     ProjectedCapture {
         contract: input.contract,

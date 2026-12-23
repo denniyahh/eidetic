@@ -26,6 +26,78 @@ pub enum Commands {
     Sync(SyncArgs),
     /// Inspect synthetic component classifications
     Taxonomy(TaxonomyCommands),
+    /// Inspect declared profile intent
+    Profiles(ProfilesCommands),
+}
+
+#[derive(Args, Debug)]
+pub struct ProfilesCommands {
+    #[command(subcommand)]
+    pub action: ProfilesAction,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ProfilesAction {
+    /// Resolve the effective intent of an exact profile revision
+    #[command(
+        after_help = "For identifiers starting with a dash, use the equals form, such as --profile=-team and --revision=-r1."
+    )]
+    Resolve {
+        /// Path to the JSON declaration
+        #[arg(long)]
+        input: PathBuf,
+        /// Profile identifier
+        #[arg(long)]
+        profile: String,
+        /// Exact revision identifier
+        #[arg(long)]
+        revision: String,
+        /// Output format
+        #[arg(long, value_enum, default_value = "text")]
+        format: ProfilesFormat,
+    },
+    /// Inspect a target's current assignment and ordered history
+    #[command(
+        after_help = "For an identifier starting with a dash, use the equals form, such as --target=-vm."
+    )]
+    Target {
+        /// Path to the JSON declaration
+        #[arg(long)]
+        input: PathBuf,
+        /// Target identifier
+        #[arg(long)]
+        target: String,
+        /// Output format
+        #[arg(long, value_enum, default_value = "text")]
+        format: ProfilesFormat,
+    },
+    /// Preview a proposed parent revision for linked profiles
+    #[command(
+        after_help = "For identifiers starting with a dash, use the equals form, such as --profile=-team, --base-revision=-r1, and --proposed-revision=-r2."
+    )]
+    Preview {
+        /// Path to the JSON declaration
+        #[arg(long)]
+        input: PathBuf,
+        /// Parent profile identifier
+        #[arg(long)]
+        profile: String,
+        /// Currently pinned parent revision
+        #[arg(long)]
+        base_revision: String,
+        /// Proposed parent revision
+        #[arg(long)]
+        proposed_revision: String,
+        /// Output format
+        #[arg(long, value_enum, default_value = "text")]
+        format: ProfilesFormat,
+    },
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum ProfilesFormat {
+    Text,
+    Json,
 }
 
 #[derive(Args, Debug)]

@@ -153,6 +153,14 @@ proptest! {
             "permuted captures have identical preimages");
         prop_assert_eq!(permuted.before.digest, permuted.after.digest);
         prop_assert_eq!(permuted.changes, ChangeSummary::default());
+        let payload: serde_json::Value = serde_json::from_slice(&permuted.before.bytes).unwrap();
+        let keys: Vec<_> = payload["records"].as_array().unwrap().iter().map(|record| {
+            ["component", "target", "scope", "provider", "slot"]
+                .map(|field| record["key"][field].as_str().unwrap())
+        }).collect();
+        prop_assert_eq!(keys.len(), 2);
+        prop_assert!(keys[0] < keys[1],
+            "version 1 records follow normalized key identifiers");
 
         let different_time = RawCapture { captured_at: timestamp, ..before.clone() };
         let different_usage = RawCapture { usage: Some(usage), ..before.clone() };

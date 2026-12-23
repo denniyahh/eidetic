@@ -14,37 +14,38 @@ pub(super) const CURRENT_CONTRACT: Contract = Contract {
     normalization_version: 1,
 };
 
+// The discriminants on the key enums below fix their order for canonical v1.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Component {
-    Editor,
+    Editor = 0,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Target {
-    Laptop,
+    Laptop = 0,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Scope {
-    System,
-    User,
+    System = 0,
+    User = 1,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Provider {
-    Brew,
-    Flatpak,
+    Brew = 0,
+    Flatpak = 1,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Slot {
-    Primary,
-    Secondary,
+    Primary = 0,
+    Secondary = 1,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]

@@ -1,0 +1,30 @@
+name: property-tests
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  property-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PROPTEST_CASES: ${{ github.event_name == 'schedule' && 1024 || 128 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'refs/heads/develop' || github.ref }}
+          persist-credentials: false
+      - name: Report Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
+      - name: Run property tests
+        run: cargo test --locked --test '*_properties'

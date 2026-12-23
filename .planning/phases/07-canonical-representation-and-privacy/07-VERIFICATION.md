@@ -93,3 +93,11 @@ No human acceptance item was identified for this foundation phase. Its scoped be
 ## Gaps Summary
 
 No phase-goal gaps found.
+
+## PR #9 follow-up
+
+Issue [#10](https://github.com/denniyahh/eidetic/issues/10) covers the follow-up verified against PR commit `3f7dd2fd81682b397ea7198dcc9206ffebf5b3ac`. The property failed at the intended assertion before the model change. It now checks unknown revisions against empty captures in both directions and checks that a key with two unknown revisions is counted once. The canonical bytes remain equal in the empty-capture cases.
+
+[auto] Run the binary fixtures in the existing property workflow so the same Linux job covers the generated invariants and the actual sanitizer and rendering fixtures. Isolated controls verified that the step rejects zero tests and propagates a test command failure.
+
+The local suite passed 840 tests with one existing skip. The TypeSafe loopback test passed on retry. The ten binary fixtures and all four properties passed locally, with 1,024 cases for the property run. Clippy, cargo-machete and cargo-deny passed. All six reported PR checks passed, including the new fixture step. [Hosted property and fixture job](https://github.com/denniyahh/eidetic/actions/runs/51443907115/job/158968057473)

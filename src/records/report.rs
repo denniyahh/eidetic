@@ -42,11 +42,25 @@ pub(super) struct ObservationPair<T> {
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize)]
+pub(super) struct ExportedChanges {
+    #[serde(flatten)]
+    pub(super) keyed: ChangeSummary,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unresolved_observations: Option<UnresolvedObservations>,
+}
+
+#[derive(Debug, Eq, PartialEq, Serialize)]
+struct UnresolvedObservations {
+    before: bool,
+    after: bool,
+}
+
+#[derive(Debug, Eq, PartialEq, Serialize)]
 pub(super) struct ExportPreview {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) coverage: Option<ObservationPair<CoverageRow>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) changes: Option<ChangeSummary>,
+    pub(super) changes: Option<ExportedChanges>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) references: Option<ObservationPair<SafeReference>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -71,7 +85,23 @@ pub(super) fn select_export(
     let after = &comparison.after_evidence;
     Ok(ExportPreview {
         coverage: allowed(ExportField::Coverage).then(|| coverage_rows(before, after)),
-        changes: allowed(ExportField::Changes).then_some(comparison.changes),
+        changes: allowed(ExportField::Changes).then(|| {
+            let has_unresolved = |envelope: &ObservationEnvelope| {
+                envelope
+                    .diagnostics
+                    .iter()
+                    .any(|code| matches!(code, DiagnosticCode::UnresolvedIdentity(_)))
+            };
+            let observations = UnresolvedObservations {
+                before: has_unresolved(before),
+                after: has_unresolved(after),
+            };
+            ExportedChanges {
+                keyed: comparison.changes,
+                unresolved_observations: (observations.before || observations.after)
+                    .then_some(observations),
+            }
+        }),
         references: allowed(ExportField::References).then(|| ObservationPair {
             before: before.references.clone(),
             after: after.references.clone(),
@@ -144,13 +174,24 @@ pub(super) fn render_text(preview: &ExportPreview) -> String {
             }
         }
     }
-    if let Some(changes) = preview.changes {
+    if let Some(changes) = &preview.changes {
+        let keyed = changes.keyed;
         writeln!(
             output,
             "Added: {}, modified: {}, removed: {}, uncertain: {}",
-            changes.added, changes.modified, changes.removed, changes.uncertain
+            keyed.added, keyed.modified, keyed.removed, keyed.uncertain
         )
         .expect("writing to String is infallible");
+        if let Some(observations) = &changes.unresolved_observations {
+            let present = |observed| if observed { "yes" } else { "no" };
+            writeln!(
+                output,
+                "Unresolved observations: before {}, after {}",
+                present(observations.before),
+                present(observations.after),
+            )
+            .expect("writing to String is infallible");
+        }
     }
     if let Some(references) = &preview.references {
         render_observations(&mut output, "reference", references, |reference| {

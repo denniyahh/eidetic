@@ -30,7 +30,10 @@ fn phase07_fixture_round_trip() {
 
     let preview = run.export.expect("explicit cover and change selection");
     assert!(preview.coverage.is_some());
-    assert_eq!(preview.changes, Some(ChangeSummary::default()));
+    assert_eq!(
+        preview.changes.as_ref().map(|changes| changes.keyed),
+        Some(ChangeSummary::default()),
+    );
     let json: serde_json::Value =
         serde_json::from_str(&render_json(&preview).expect("render JSON")).expect("parse JSON");
     assert_eq!(json["coverage"]["before"][0]["status"], "complete");

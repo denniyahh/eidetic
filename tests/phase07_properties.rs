@@ -259,6 +259,20 @@ proptest! {
         prop_assert_eq!(compare_captures(&before, &unverified).unwrap().changes,
             ChangeSummary { uncertain: 1, ..ChangeSummary::default() },
             "keyed unknown evidence cannot confirm removal");
+
+        // The key must contribute to uncertainty even when neither side can
+        // put it in the canonical payload.
+        for empty in [removed, capture(&[])] {
+            for (left, right) in [(&unverified, &empty), (&empty, &unverified)] {
+                let compared = compare_captures(left, right).unwrap();
+                prop_assert_eq!(&compared.before, &compared.after);
+                prop_assert_eq!(compared.changes, ChangeSummary { uncertain: 1, ..ChangeSummary::default() },
+                    "a keyed unknown remains visible when the other capture has no row");
+            }
+        }
+        let both_unknown = compare_captures(&unverified, &unverified).unwrap();
+        prop_assert_eq!(both_unknown.changes, ChangeSummary { uncertain: 1, ..ChangeSummary::default() },
+            "a key with unknown revisions on both sides is counted once");
     }
 
     #[test]
@@ -318,6 +332,53 @@ proptest! {
                 | RetentionDisposition::Omitted(RetentionOmission::ScreeningRejected));
             prop_assert_eq!(screen_calls.get(), usize::from(expects_screen));
         }
+    }
+
+    #[test]
+    fn phase07_prop_changes_only_unresolved_observations(
+        key_index in 0u8..8,
+        before_count in 0usize..4,
+        after_count in 0usize..4,
+        marker in any::<u16>(),
+    ) {
+        let key = installation_key(key_index);
+        let with_unresolved = |count, label: u16| {
+            let mut observed = capture(&[key]);
+            observed.installations.extend((0..count).map(|_| RawInstallation {
+                identity: IdentityEvidence::Unresolved {
+                    scope: key.into(),
+                    _label: Some(format!("fixture-label-{label:04x}")),
+                },
+                ..installation(key)
+            }));
+            observed
+        };
+        let mut request = ExportRequest {
+            intent: true,
+            selected: BTreeSet::from([ExportField::Changes]),
+            ..ExportRequest::default()
+        };
+        let comparison = compare_captures(
+            &with_unresolved(before_count, marker),
+            &with_unresolved(after_count, marker ^ 1),
+        ).unwrap();
+        prop_assert_eq!(comparison.changes, ChangeSummary::default());
+        let preview = select_export(&comparison, &[], &request).unwrap();
+        let mut expected = serde_json::json!({"changes": {
+            "added": 0, "modified": 0, "removed": 0, "uncertain": 0
+        }});
+        if before_count != 0 || after_count != 0 {
+            expected["changes"]["unresolved_observations"] = serde_json::json!({
+                "before": before_count != 0, "after": after_count != 0,
+            });
+        }
+        let decoded = serde_json::from_str::<serde_json::Value>(&render_json(&preview).unwrap()).unwrap();
+        prop_assert_eq!(decoded, expected);
+
+        request.redacted.insert(ExportField::Changes);
+        let redacted = select_export(&comparison, &[], &request).unwrap();
+        prop_assert_eq!(render_json(&redacted).unwrap(), "{}");
+        prop_assert!(render_text(&redacted).is_empty());
     }
 
     #[test]

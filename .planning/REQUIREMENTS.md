@@ -15,8 +15,8 @@
 
 ### Canonical representation and privacy
 
-- [ ] **DATA-01**: Stable versioned digests ignore enumeration order and volatile metadata. Explain incompatible schema versions.
-- [ ] **DATA-02**: Keep records local, redact before retention, use references for sensitive inputs, and require explicit content retention and export choices.
+- [x] **DATA-01**: Stable versioned digests ignore enumeration order and volatile metadata. Explain incompatible schema versions.
+- [x] **DATA-02**: Keep records local, redact before retention, use references for sensitive inputs, and require explicit content retention and export choices.
 
 ### System discovery
 
@@ -65,8 +65,8 @@ No installation or remediation of target software, unattended publication, raw c
 | TAX-03 | Phase 5 | Complete |
 | PROF-01 | Phase 6 | Complete |
 | PROF-02 | Phase 6 | Complete |
-| DATA-01 | Phase 7 | Pending |
-| DATA-02 | Phase 7 | Pending |
+| DATA-01 | Phase 7 | Complete |
+| DATA-02 | Phase 7 | Complete |
 | SCAN-01 | Phase 8 | Pending |
 | SCAN-02 | Phase 8 | Pending |
 | HIST-01 | Phase 9 | Pending |

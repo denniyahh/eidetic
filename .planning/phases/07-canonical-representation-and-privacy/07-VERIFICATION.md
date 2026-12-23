@@ -1,0 +1,95 @@
+---
+phase: 07-canonical-representation-and-privacy
+verified: 2026-12-23T20:56:51Z
+status: passed
+score: 14/14
+source_commit: 4825482af3c38fb7fefd251530311fd62bdf06bc
+covered_files: [".github/workflows/property-tests.yml", ".planning/phases/07-canonical-representation-and-privacy/07-01-PLAN.md", ".planning/phases/07-canonical-representation-and-privacy/07-01-SUMMARY.md", ".planning/phases/07-canonical-representation-and-privacy/07-02-PLAN.md", ".planning/phases/07-canonical-representation-and-privacy/07-02-SUMMARY.md", ".planning/phases/07-canonical-representation-and-privacy/07-03-PLAN.md", ".planning/phases/07-canonical-representation-and-privacy/07-03-SUMMARY.md", ".planning/phases/07-canonical-representation-and-privacy/07-CONTEXT.md", ".planning/phases/07-canonical-representation-and-privacy/07-REVIEW-DISPOSITION.md", ".planning/phases/07-canonical-representation-and-privacy/07-REVIEW-FIX.md", ".planning/phases/07-canonical-representation-and-privacy/07-REVIEW.md", ".planning/phases/07-canonical-representation-and-privacy/07-SECURITY.md", "Cargo.lock", "Cargo.toml", "src/main.rs", "src/records/fixtures.rs", "src/records/mod.rs", "src/records/model.rs", "src/records/report.rs", "src/records/tests/comparison.rs", "src/records/tests/export.rs", "src/records/tests/privacy.rs", "src/records/tests/tracer.rs", "src/sanitizer/entropy.rs", "src/sanitizer/gitleaks.rs", "src/sanitizer/mod.rs", "src/sanitizer/rules/gitleaks.toml", "tests/phase07_properties.rs"]
+covered_digest: "v4:sha256:612af158e15a074741c5d6754bb49202bd1f5117ef61782a0b3ab09479e767f8"
+behavior_unverified: 0
+overrides_applied: 0
+decision_coverage:
+  honored: 6
+  total: 6
+  not_honored: []
+human_verification: []
+---
+
+# Phase 07 Verification
+
+The phase goal is achieved for the private synthetic records path. Both roadmap criteria and all three plans' must-haves passed at `4825482af3c38fb7fefd251530311fd62bdf06bc`.
+
+## Goal Achievement
+
+| Source | Observable truth | Status | Evidence |
+|---|---|---|---|
+| Roadmap 1 | Stable versioned digests ignore enumeration order and volatile metadata and explain incompatible schema versions. | Verified | The binary comparison tests and standalone canonical and contract properties exercise exact bytes, metadata changes and both version axes. |
+| Roadmap 2 | Keep records local, redact before retention, use references for sensitive inputs and require explicit content retention and export choices. | Verified | The admission, retention, export and A9 fixtures exercise an in-memory sink and both report formats through the real adapter. |
+| 07-01 | A compiled fixture pair reaches comparison, the real sanitizer, the sink, preview, text and JSON through one private entry point. | Verified | `phase07_fixture_round_trip` asserts the accepted bytes, a fixed expected digest, coverage and changes, and an empty sink with only selection removed. |
+| 07-01 | Enumeration and volatile evidence changes leave equivalent canonical encodings and digests byte-identical. | Verified | `phase07_canonical_permutation` and `phase07_prop_canonical_equivalence` vary order, time, usage and typed diagnostics. The multi-record known answer fixes version 1 ordering. |
+| 07-01 | Revision and step order modify one installation, and parallel installations keep separate keys. | Verified | `phase07_significant_change` tests revision, steps and distinct scope, provider and slot keys. The canonical property proves one verified modification for revision and step mutations. |
+| 07-01 | Report incompatible versions of both captures before comparing content. | Verified | `compare_captures` checks both version axes before projection. `phase07_incompatible_contract` and the contract property check exact received versions and incompatible axes. |
+| 07-01 | Incomplete scope and unknown keyed evidence prevent a verified removal. | Verified | `confirms_absence` requires complete coverage and the absence of keyed unknown evidence. The significant-change and contract cases exercise complete, missing, incomplete and unknown inputs. |
+| 07-02 | An approved identity and a sensitive setting yield an approved-metadata reference. | Verified | `phase07_sensitive_projection` checks the typed reference and bounded omission reasons. The projection consumes the setting variant without retaining its value. |
+| 07-02 | The local sink receives exact bytes and a digest only after artifact selection, policy, eligibility and screening. | Verified | `phase07_artifact_consent` exercises the actual sanitizer, the successful sink and denied cases. The retention property independently varies each gate and asserts the callback path and bytes. |
+| 07-02 | Export requires intent and selected fields and applies redaction before the preview and both renderers. | Verified | `phase07_export_selection` and `phase07_prop_export_authorization` independently exercise intent, selection and extra redaction. Both renderers consume the same reduced preview. |
+| 07-02 | Changing only a synthetic sensitive value leaves comparison bytes, digest, diagnostics, retained output and export unchanged. | Verified | `phase07_a9_safe_outputs` compares the complete witness across two marker values, including a clean retained artifact, a screened candidate, and nonempty JSON and text. |
+| 07-03 | The standalone property target exercises the fixture implementation. | Verified | Cargo compiles the actual model and report via explicit `#[path]` modules. The four tests call `compare_captures`, `retain_artifacts` and `select_export`. |
+| 07-03 | Generated assertions detect order, version compatibility, retention, export and redaction faults. | Verified | Four properties passed at both configured case counts. The plan and review control records show isolated assertion failures and repaired passes, including an enum declaration reorder and missing scope coverage. |
+| 07-03 | The property workflow binds the locked target to PR and integration-push events and the configured develop schedule. | Verified locally | The plan's YAML contract parser agreed with the checked-in workflow. The exact locked wildcard ran four tests at each configured case count. Hosted execution has separate evidence. |
+
+## Artifact, Wiring and Data Flow
+
+| Artifact | Verified implementation and connection |
+|---|---|
+| `src/main.rs`, `src/records/mod.rs` | The binary registers `records` under `#[cfg(test)]`. `inspect_fixture` calls comparison, binds `Sanitizer::scan_bytes` to retention, appends admitted artifacts to the caller's sink and supplies the safe comparison and decisions to export. |
+| `src/records/model.rs` | Closed key and record vocabulary feeds the canonical encoder. Evidence and coverage remain in the observation envelope. Approval and the screening callback precede construction of each retained artifact. |
+| `src/records/report.rs` | Independent export authorization filters evidence and retention metadata. The preview supplies both renderers and carries no retained payload. |
+| `src/records/fixtures.rs`, `src/records/tests/` | The compiled fixtures include the tracer, comparison, privacy and export tests. The tracer and A9 assertions observe the actual adapter's sink and report values. |
+| `tests/phase07_properties.rs`, `.github/workflows/property-tests.yml` | The property target imports the shared implementation. The workflow invokes the locked integration target wildcard with read-only permissions, a pinned checkout, credential persistence disabled and a bounded job. |
+
+GSD verified all eight plan artifact declarations. The literal link query matched the two explicit path imports. Source inspection and executable checks confirmed the seven other declared links through Rust modules, the sanitizer callback, fixture includes and Cargo wildcard expansion.
+
+## Requirements Coverage
+
+| Requirement | Plans | Status |
+|---|---|---|
+| DATA-01 | 07-01, 07-03 | Satisfied for stable canonical bytes and digest, version diagnostics, stable installation identity and scope-aware comparison. |
+| DATA-02 | 07-01, 07-02, 07-03 | Satisfied for local fixture retention, typed sensitive admission, screening, and separately selected and redacted export. |
+
+No orphan requirement is assigned to this phase. PRD A1 and A9 are covered at the fixture scope. All six trackable CONTEXT.md decisions are honored by shipped artifacts.
+
+## Test and Review Evidence
+
+| Check | Result |
+|---|---|
+| Locked nextest for binary `ude` with `test(phase07)` and `--no-tests=fail` | Independently passed 10/10 at the verified commit. |
+| Plan 07-03 workflow parser and exact locked property command at `PROPTEST_CASES=128` | Independently passed the configuration assertions and 4/4 properties. |
+| Exact locked property command at `PROPTEST_CASES=1024` | Independently passed 4/4 properties. |
+| Final Linux host regression evidence | `final-regression-clean.log` records 629 unit checks, 207 lifecycle checks and four properties passed, with one existing ignored unit test. `final-properties.log` records a separate 4/4 pass at this source. |
+| Review issue #8 | Both warnings resolved. I confirmed source and retained failing and repaired logs for each issue. The new coverage witness checks unavailable observations and the new ordering witness pins multiple distinct canonical records. |
+| Security review | The phase register records nine closed threats and zero open threats. The source trace and fixture runs confirmed projection, screening and export wiring. |
+
+The first final regression run reused a build target whose fixture path referenced a removed worktree. The isolated fixture-loading check and the full run passed after rebuilding with a fresh target at the same commit. An earlier Wave 3 loopback count failure passed in isolation and on full retry at its original source. The cause of that observation remains unverified.
+
+### Test Quality Audit
+
+| Tests | Requirements | Active | Skipped | Evidence strength |
+|---|---|---:|---:|---|
+| Binary tracer and comparison | DATA-01, DATA-02 | 5 | 0 | Exact byte and digest expectations, expected change counts and direct sink assertions |
+| Binary privacy and export | DATA-02 | 5 | 0 | Required gate outcomes, accepted and denied sink cases, and independently expected safe output |
+| Standalone properties | DATA-01, DATA-02 | 4 | 0 | Generated inputs and value-level assertions with deterministic negative witnesses |
+
+No disabled requirement checks, circular fixture writers, or debt-marker blockers were found in the phase implementation. The plan's SPEC-less classification remains unresolved. The named fixture cases, generated properties and local workflow parser provide the runnable evidence for this phase.
+
+## Verification Scope
+
+The adapter is private and compiled for tests. Live inventory collection is Phase 8. Durable snapshots and interruption handling are Phase 9. The property job's hosted PR result, integration required-status enforcement and scheduled execution are separate rollout evidence. The scheduled job depends on the workflow reaching the repository's default branch.
+
+## Human Verification
+
+No human acceptance item was identified for this foundation phase. Its scoped behaviors have automated evidence.
+
+## Gaps Summary
+
+No phase-goal gaps found.

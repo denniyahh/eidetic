@@ -17,6 +17,8 @@ Developers can understand what changed and decide what to reproduce before modif
 
 - Phase 06 verified exact profile revisions, inheritance and omissions with provenance, independent target histories, and read-only parent update previews. [Phase verification](phases/06-profiles-and-targets/06-VERIFICATION.md)
 
+- Phase 07 verified versioned canonical capture bytes, coverage-aware comparisons, and separate screened retention and selected export using synthetic records. [Phase verification](phases/07-canonical-representation-and-privacy/07-VERIFICATION.md)
+
 ### Active
 
 - Discover, compare and record local environments with explicit coverage and platform limits.
@@ -41,7 +43,10 @@ Developers can understand what changed and decide what to reproduce before modif
 | Use the root planning directory for Eidetic | DevFlow resolves phase files and plans relative to the repository planning root |
 | Pin exact revisions and preserve histories during preview | A proposal shows conflicts and affected target paths before any assignment changes |
 | Use caller-supplied non-secret profile intent | The CLI controls token shape and diagnostics. The operator accepted the declaration boundary in Phase 06. |
+| Preserve the v1 canonical key order across code declaration changes | Reproducible bytes carry a version contract and need a multi-record known answer |
+| Require independent retention and export choices | A user can keep screened material locally while sharing a redacted view |
 
 See the [candidate PRD](../docs/PRD-v0.1.md) and [roadmap](ROADMAP.md).
 
-Last updated 2026-12-22 after Phase 06 verification.
+---
+*Last updated: 2026-12-23 after Phase 07*

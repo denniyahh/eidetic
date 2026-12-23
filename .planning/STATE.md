@@ -2,39 +2,39 @@
 gsd_state_version: "1.0"
 milestone: v0.1
 milestone_name: Discovery and Version Control
-current_phase: 7
-current_phase_name: Canonical representation and privacy
-status: executing
-stopped_at: Phase 7 checked plans ready for isolated DevFlow execution
-last_updated: "2026-12-23T19:02:26.547Z"
-last_activity: 2026-12-22
-last_activity_desc: Phase 06 complete, transitioned to Phase 7
-state_head: b66a0f63fc0bf22146b5e312c87401b1e8c4a315
+current_phase: 8
+current_phase_name: System discovery
+status: planning
+stopped_at: Phase 07 complete, ready to discuss Phase 08
+last_updated: "2026-12-23T20:51:02.372Z"
+last_activity: 2026-12-23
+last_activity_desc: Phase 07 complete, transitioned to Phase 8
+state_head: 4825482af3c38fb7fefd251530311fd62bdf06bc
 progress:
   total_phases: 9
-  completed_phases: 2
+  completed_phases: 3
   total_plans: 9
-  completed_plans: 6
-  percent: 22
+  completed_plans: 9
+  percent: 33
 ---
 
 # Project State
 
 ## Project Reference
 
-See [PROJECT.md](PROJECT.md), updated 2026-12-22, and the [milestone strategy](MILESTONE-STRATEGY.md).
+See [PROJECT.md](PROJECT.md), updated 2026-12-23, and the [milestone strategy](MILESTONE-STRATEGY.md).
 
 **Core value** Developers can understand what changed and decide what to reproduce before modifying a target.
 
-**Current focus** Canonical representation and privacy.
+**Current focus** System discovery.
 
 ## Current Position
 
-Phase: 7 (Canonical representation and privacy) — READY TO EXECUTE
+Phase: 8 — System discovery
 Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-22 — Phase 06 complete, transitioned to Phase 7
-Progress: [████████████████████] 6/6 plans ([██░░░░░░░░] 22%)
+Status: Ready to plan
+Last activity: 2026-12-23 — Phase 07 complete, transitioned to Phase 8
+Progress: [████████████████████] 9/9 plans ([███░░░░░░░] 33% of phases)
 
 ## Decisions
 
@@ -54,6 +54,16 @@ Progress: [████████████████████] 6/6 pla
 - [Phase 07]: [auto] Verify Phase 07 with synthetic fixtures and property tests — Live collection begins in Phase 08.
 - [Phase 07]: [auto] Keep the canonical fixture entry private and run properties in a dedicated CI job — The phase exercises the actual pipeline and its invariants while preserving the existing CLI.
 - [Phase 07]: Operator denniyahh approved isolated DevFlow execution using its configured workspace/denniyahh base — The workspace contains the checked planning inputs. Publish code separately from origin/develop through a code-only feature branch.
+- [Phase 07]: [auto] Execute sequential waves in the prepared DevFlow worktree — The fork base lacks the checked phase plans and the operator approved this workspace-based run.
+- [Phase 07]: [auto] Keep the named Rust tests in a nested tests module — GSD detects actual test changes there for RED commits and the fixture selectors stay stable.
+- [Phase 07]: [auto] Show unavailable coverage in both preview sides — Both renderers can report the same comparison when only one side observed a scope.
+- [Phase 07]: [auto] Keep artifact decisions separate from retained payloads — The export can select bounded decisions without carrying bytes or content identifiers.
+- [Phase 07]: [auto] Include deterministic witnesses in the generated privacy tests — Every prerequisite gets a negative case even with small generated case counts.
+- [Phase 07]: [auto] Keep generated property failures out of the repository — Disable regression-file persistence while letting CI select the number of generated cases.
+- [Phase 07]: [auto] Preserve observed scope coverage and pin the v1 key order — The two verified review repairs retain explicit unavailable rows and keep the established canonical bytes stable across declaration reorderings.
+- [Phase 07]: [auto] Replay the twelve scoped implementation commits onto develop for the draft — The prepared DevFlow checkout contains workspace history. The signed code-only branch matches its runtime, tests, Cargo graph and CI files.
+- [Phase 07]: [auto] Hand off to Phase 08 discussion after completing Phase 07 — The DevFlow Code invocation was scoped to Phase 07.
+- [Phase 07]: [auto] Reconcile verified source and planning in the workspace before handing back to DevFlow — A matching clean handoff preserves the verification fingerprint and keeps planning commits on workspace/denniyahh.
 
 ### Quick Tasks Completed
 
@@ -63,11 +73,11 @@ Progress: [████████████████████] 6/6 pla
 
 ## Session Continuity
 
-Last session: 2026-12-23T19:02:25.100Z
-Stopped at: Phase 7 checked plans ready for isolated DevFlow execution
-Resume file: .planning/phases/07-canonical-representation-and-privacy/07-01-PLAN.md
+Last session: 2026-12-23T20:50:49.381Z
+Stopped at: Phase 07 complete, ready to discuss Phase 08
+Resume file: None
 
-The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) records the merged code, hosted checks, and GSD verification. DevFlow remains stopped at its original Validate checkpoint.
+The [Phase 07 verification](phases/07-canonical-representation-and-privacy/07-VERIFICATION.md) records the completed synthetic capture phase. The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) retains the earlier DevFlow history.
 
 ## Performance Metrics
 

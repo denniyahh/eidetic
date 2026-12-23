@@ -16,7 +16,7 @@
     {
       "number": "7",
       "name": "Canonical representation and privacy",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "8",
@@ -51,8 +51,8 @@
   ],
   "next": {
     "command": "/gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 3 of 9 · 22% · executing"
+    "label": "Advance to the next step (plan phase 8)",
+    "reason": "Phase 4 of 9 — needs a plan"
   },
-  "updated_at": "2026-12-23T19:01:00.028Z"
+  "updated_at": "2026-12-23T20:49:18.178Z"
 }

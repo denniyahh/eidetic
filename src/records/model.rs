@@ -137,7 +137,7 @@ pub(super) enum DiagnosticCode {
     UnresolvedIdentity(CoverageKey),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum SafeReference {
     CredentialSetting(InstallationKey),
@@ -212,61 +212,86 @@ struct ProjectedCapture {
     contract: Contract,
     records: Vec<CheckedRecord>,
     envelope: ObservationEnvelope,
+    unknown_revisions: BTreeSet<InstallationKey>,
+}
+
+impl ProjectedCapture {
+    fn confirms_absence(&self, key: InstallationKey) -> bool {
+        self.envelope.coverage.get(&key.into()) == Some(&CoverageStatus::Complete)
+            && !self.unknown_revisions.contains(&key)
+    }
 }
 
 #[derive(Serialize)]
 struct CanonicalPayload<'a> {
     representation_version: u16,
     normalization_version: u16,
-    records: &'a [CheckedRecord],
+    records: Vec<&'a CheckedRecord>,
 }
 
-fn project_capture(input: &RawCapture) -> ProjectedCapture {
-    let records = input
-        .installations
-        .iter()
-        .filter_map(|installation| {
-            let IdentityEvidence::Approved(key) = installation.identity else {
-                return None;
-            };
-            Some(CheckedRecord {
-                key,
-                revision: match installation.revision {
-                    RevisionEvidence::Observed(revision) => Some(revision),
-                    RevisionEvidence::KnownAbsent | RevisionEvidence::Unknown => None,
-                },
-                steps: installation.steps.clone(),
-            })
-        })
-        .collect();
-    let references = input
-        .installations
-        .iter()
-        .filter_map(|installation| match installation.identity {
-            IdentityEvidence::Approved(key) if installation.sensitive_setting.is_some() => {
-                Some(SafeReference::CredentialSetting(key))
+fn project_capture(input: &RawCapture) -> Result<ProjectedCapture, RecordError> {
+    let mut records = Vec::with_capacity(input.installations.len());
+    let mut approved_keys = BTreeSet::new();
+    let mut unknown_revisions = BTreeSet::new();
+    let mut references = Vec::new();
+    let mut diagnostics = input.diagnostics.clone();
+    let mut coverage = input.coverage.clone();
+
+    for installation in &input.installations {
+        let key = match installation.identity {
+            IdentityEvidence::Approved(key) => key,
+            IdentityEvidence::Unresolved(scope) => {
+                if let Some(status @ CoverageStatus::Complete) = coverage.get_mut(&scope) {
+                    *status = CoverageStatus::Partial;
+                }
+                diagnostics.push(DiagnosticCode::UnresolvedIdentity(scope));
+                continue;
             }
-            _ => None,
-        })
-        .collect();
-    ProjectedCapture {
+        };
+        if !approved_keys.insert(key) {
+            return Err(RecordError::DuplicateInstallation);
+        }
+        if installation.sensitive_setting.is_some() {
+            references.push(SafeReference::CredentialSetting(key));
+        }
+        let revision = match installation.revision {
+            RevisionEvidence::Observed(revision) => Some(revision),
+            RevisionEvidence::KnownAbsent => None,
+            RevisionEvidence::Unknown => {
+                unknown_revisions.insert(key);
+                diagnostics.push(DiagnosticCode::UnknownRevision(key));
+                continue;
+            }
+        };
+        records.push(CheckedRecord {
+            key,
+            revision,
+            steps: installation.steps.clone(),
+        });
+    }
+    references.sort_unstable();
+
+    Ok(ProjectedCapture {
         contract: input.contract,
         records,
         envelope: ObservationEnvelope {
             captured_at: input.captured_at,
             usage: input.usage,
-            diagnostics: input.diagnostics.clone(),
-            coverage: input.coverage.clone(),
+            diagnostics,
+            coverage,
             references,
         },
-    }
+        unknown_revisions,
+    })
 }
 
 fn canonicalize(input: &ProjectedCapture) -> Result<CanonicalCapture, RecordError> {
+    let mut records: Vec<_> = input.records.iter().collect();
+    records.sort_unstable_by_key(|record| record.key);
     let payload = CanonicalPayload {
         representation_version: input.contract.representation_version,
         normalization_version: input.contract.normalization_version,
-        records: &input.records,
+        records,
     };
     let bytes = serde_json::to_vec(&payload).map_err(|_| RecordError::EncodeFailed)?;
     Ok(CanonicalCapture {
@@ -276,16 +301,20 @@ fn canonicalize(input: &ProjectedCapture) -> Result<CanonicalCapture, RecordErro
 }
 
 fn summarize_changes(before: &ProjectedCapture, after: &ProjectedCapture) -> ChangeSummary {
-    let before: BTreeMap<_, _> = before.records.iter().map(|row| (row.key, row)).collect();
-    let after: BTreeMap<_, _> = after.records.iter().map(|row| (row.key, row)).collect();
-    let keys: BTreeSet<_> = before.keys().chain(after.keys()).collect();
+    let old_records: BTreeMap<_, _> = before.records.iter().map(|row| (row.key, row)).collect();
+    let new_records: BTreeMap<_, _> = after.records.iter().map(|row| (row.key, row)).collect();
+    let keys: BTreeSet<_> = old_records
+        .keys()
+        .chain(new_records.keys())
+        .copied()
+        .collect();
     let mut changes = ChangeSummary::default();
     for key in keys {
-        match (before.get(key), after.get(key)) {
-            (Some(old), Some(new)) if old != new => changes.modified += 1,
-            (None, Some(_)) => changes.added += 1,
-            (Some(_), None) => changes.removed += 1,
-            _ => {}
+        match (old_records.get(&key), new_records.get(&key)) {
+            (Some(old), Some(new)) => changes.modified += usize::from(old != new),
+            (None, Some(_)) if before.confirms_absence(key) => changes.added += 1,
+            (Some(_), None) if after.confirms_absence(key) => changes.removed += 1,
+            _ => changes.uncertain += 1,
         }
     }
     changes
@@ -305,8 +334,8 @@ pub(super) fn compare_captures(
             after_axes,
         });
     }
-    let before = project_capture(before);
-    let after = project_capture(after);
+    let before = project_capture(before)?;
+    let after = project_capture(after)?;
     Ok(CaptureComparison {
         before: canonicalize(&before)?,
         after: canonicalize(&after)?,

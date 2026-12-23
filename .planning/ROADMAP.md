@@ -75,7 +75,15 @@ PRD acceptance coverage — A6, A7.
 2. Keep records local, redact before retention, use references for sensitive inputs, and require explicit content retention and export choices.
 
 PRD acceptance coverage — A1, A9.
-**Plans**: TBD
+**Plans**: 0/3 plans executed
+**Wave 1**
+- [ ] 07-01-PLAN.md
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 07-02-PLAN.md
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 07-03-PLAN.md
 
 ### Phase 8: System discovery
 
@@ -155,7 +163,7 @@ PRD acceptance coverage — A1–A10.
 |---|---|---|---|
 | 5. Taxonomy and component identity | 3/3 | Complete    | 2026-12-13 |
 | 6. Profiles and targets | 3/3 | Complete    | 2026-12-22 |
-| 7. Canonical representation and privacy | 0/0 | Not started | - |
+| 7. Canonical representation and privacy | 0/3 | Planned     | - |
 | 8. System discovery | 0/0 | Not started | - |
 | 9. Snapshots and history | 0/0 | Not started | - |
 | 10. Semantic diffs and profile editing | 0/0 | Not started | - |

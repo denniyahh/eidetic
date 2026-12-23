@@ -1,6 +1,6 @@
 use super::model::{
-    CaptureComparison, ChangeSummary, CoverageKey, CoverageStatus, ObservationEnvelope, Provider,
-    RecordError, Scope, Target,
+    CaptureComparison, ChangeSummary, CoverageKey, CoverageStatus, DiagnosticCode,
+    ObservationEnvelope, Provider, RecordError, RetentionDecision, SafeReference, Scope, Target,
 };
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -10,6 +10,9 @@ use std::fmt::Write as _;
 pub(super) enum ExportField {
     Coverage,
     Changes,
+    References,
+    Diagnostics,
+    ArtifactMetadata,
 }
 
 #[derive(Default)]
@@ -25,28 +28,35 @@ pub(super) enum ExportDenied {
     EmptySelection,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Eq, PartialEq, Serialize)]
 pub(super) struct CoverageRow {
     key: CoverageKey,
-    status: CoverageStatus,
+    pub(super) status: CoverageStatus,
 }
 
-#[derive(Serialize)]
-pub(super) struct CoveragePreview {
-    before: Vec<CoverageRow>,
-    after: Vec<CoverageRow>,
+#[derive(Debug, Eq, PartialEq, Serialize)]
+pub(super) struct ObservationPair<T> {
+    pub(super) before: Vec<T>,
+    pub(super) after: Vec<T>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Eq, PartialEq, Serialize)]
 pub(super) struct ExportPreview {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) coverage: Option<CoveragePreview>,
+    pub(super) coverage: Option<ObservationPair<CoverageRow>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) changes: Option<ChangeSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) references: Option<ObservationPair<SafeReference>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) diagnostics: Option<ObservationPair<DiagnosticCode>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) artifact_metadata: Option<Vec<RetentionDecision>>,
 }
 
 pub(super) fn select_export(
     comparison: &CaptureComparison,
+    _retention: &[RetentionDecision],
     request: &ExportRequest,
 ) -> Result<ExportPreview, ExportDenied> {
     if !request.intent {
@@ -57,11 +67,14 @@ pub(super) fn select_export(
     }
     let allowed = |field| request.selected.contains(&field) && !request.redacted.contains(&field);
     Ok(ExportPreview {
-        coverage: allowed(ExportField::Coverage).then(|| CoveragePreview {
+        coverage: allowed(ExportField::Coverage).then(|| ObservationPair {
             before: coverage_rows(&comparison.before_evidence),
             after: coverage_rows(&comparison.after_evidence),
         }),
         changes: allowed(ExportField::Changes).then_some(comparison.changes),
+        references: None,
+        diagnostics: None,
+        artifact_metadata: None,
     })
 }
 
@@ -99,6 +112,7 @@ pub(super) fn render_text(preview: &ExportPreview) -> String {
                     CoverageStatus::Failed => "failed",
                     CoverageStatus::Partial => "partial",
                     CoverageStatus::Unsupported => "unsupported",
+                    CoverageStatus::Unavailable => "unavailable",
                 };
                 writeln!(output, "{label}: {target} {scope} {provider} {status}")
                     .expect("writing to String is infallible");

@@ -138,6 +138,7 @@ pub(super) enum CoverageStatus {
     Failed,
     Partial,
     Unsupported,
+    Unavailable,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]

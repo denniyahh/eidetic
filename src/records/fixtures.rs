@@ -40,3 +40,4 @@ fn editor_capture() -> RawCapture {
 include!("tests/tracer.rs");
 include!("tests/comparison.rs");
 include!("tests/privacy.rs");
+include!("tests/export.rs");

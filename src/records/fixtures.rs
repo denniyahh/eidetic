@@ -22,7 +22,7 @@ fn editor_capture() -> RawCapture {
             identity: IdentityEvidence::Approved(editor_key()),
             revision: RevisionEvidence::Observed(Revision::R1),
             steps: vec![Step::Install],
-            sensitive_setting: None,
+            settings: Vec::new(),
         }],
         artifacts: vec![ArtifactCandidate {
             id: ArtifactId::EditorConfig,
@@ -32,9 +32,11 @@ fn editor_capture() -> RawCapture {
         captured_at: 1,
         usage: Some(4),
         diagnostics: vec![DiagnosticCode::CollectorNotice],
+        raw_diagnostic: None,
         coverage: BTreeMap::from([(editor_key().into(), CoverageStatus::Complete)]),
     }
 }
 
 include!("tests/tracer.rs");
 include!("tests/comparison.rs");
+include!("tests/privacy.rs");

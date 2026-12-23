@@ -3,14 +3,15 @@ mod model;
 mod report;
 
 use self::model::{
-    CaptureComparison, RawCapture, RecordError, RetainedArtifact, RetentionRequest,
-    compare_captures, retain_artifacts,
+    CaptureComparison, RawCapture, RecordError, RetainedArtifact, RetentionDecision,
+    RetentionRequest, compare_captures, retain_artifacts,
 };
 use self::report::{ExportDenied, ExportPreview, ExportRequest, select_export};
 use crate::sanitizer::Sanitizer;
 
 struct FixtureRun {
     comparison: CaptureComparison,
+    retention: Vec<RetentionDecision>,
     export: Result<ExportPreview, ExportDenied>,
 }
 
@@ -25,8 +26,12 @@ fn inspect_fixture(
     let sanitizer = Sanitizer::new();
     let retained = retain_artifacts(&after.artifacts, retention, &|bytes, path| {
         sanitizer.scan_bytes(bytes, path).is_none()
-    });
-    sink.extend(retained);
+    })?;
+    sink.extend(retained.artifacts);
     let export = select_export(&comparison, export);
-    Ok(FixtureRun { comparison, export })
+    Ok(FixtureRun {
+        comparison,
+        retention: retained.decisions,
+        export,
+    })
 }

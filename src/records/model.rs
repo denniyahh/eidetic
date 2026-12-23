@@ -75,13 +75,23 @@ pub(super) struct RawInstallation {
     pub(super) identity: IdentityEvidence,
     pub(super) revision: RevisionEvidence,
     pub(super) steps: Vec<Step>,
-    pub(super) sensitive_setting: Option<String>,
+    pub(super) settings: Vec<OpaqueSetting>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
+pub(super) enum OpaqueSetting {
+    Sensitive { _value: String },
+    Unknown { _name: String, _value: String },
+    Unscreenable { _value: Vec<u8> },
+}
+
+#[derive(Clone)]
 pub(super) enum IdentityEvidence {
     Approved(InstallationKey),
-    Unresolved(CoverageKey),
+    Unresolved {
+        scope: CoverageKey,
+        _label: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -99,6 +109,7 @@ pub(super) struct RawCapture {
     pub(super) captured_at: u64,
     pub(super) usage: Option<u64>,
     pub(super) diagnostics: Vec<DiagnosticCode>,
+    pub(super) raw_diagnostic: Option<String>,
     pub(super) coverage: BTreeMap<CoverageKey, CoverageStatus>,
 }
 
@@ -135,6 +146,16 @@ pub(super) enum DiagnosticCode {
     CollectorNotice,
     UnknownRevision(InstallationKey),
     UnresolvedIdentity(CoverageKey),
+    Omitted(OmissionReason),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum OmissionReason {
+    UnknownField,
+    UnscreenableValue,
+    UnresolvedIdentity,
+    UntrustedDiagnostic,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -177,6 +198,7 @@ pub(super) struct CaptureComparison {
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum RecordError {
     DuplicateInstallation,
+    DuplicateArtifact,
     IncompatibleContract {
         before: Contract,
         after: Contract,
@@ -238,20 +260,24 @@ fn project_capture(input: &RawCapture) -> Result<ProjectedCapture, RecordError> 
     let mut coverage = input.coverage.clone();
 
     for installation in &input.installations {
-        let key = match installation.identity {
-            IdentityEvidence::Approved(key) => key,
-            IdentityEvidence::Unresolved(scope) => {
-                if let Some(status @ CoverageStatus::Complete) = coverage.get_mut(&scope) {
+        let key = match &installation.identity {
+            IdentityEvidence::Approved(key) => *key,
+            IdentityEvidence::Unresolved { scope, .. } => {
+                if let Some(status @ CoverageStatus::Complete) = coverage.get_mut(scope) {
                     *status = CoverageStatus::Partial;
                 }
-                diagnostics.push(DiagnosticCode::UnresolvedIdentity(scope));
+                diagnostics.push(DiagnosticCode::UnresolvedIdentity(*scope));
                 continue;
             }
         };
         if !approved_keys.insert(key) {
             return Err(RecordError::DuplicateInstallation);
         }
-        if installation.sensitive_setting.is_some() {
+        if installation
+            .settings
+            .iter()
+            .any(|setting| matches!(setting, OpaqueSetting::Sensitive { .. }))
+        {
             references.push(SafeReference::CredentialSetting(key));
         }
         let revision = match installation.revision {
@@ -349,12 +375,14 @@ pub(super) fn compare_captures(
 #[serde(rename_all = "snake_case")]
 pub(super) enum ArtifactId {
     EditorConfig,
+    EditorNotes,
 }
 
 impl ArtifactId {
     fn screening_path(self) -> &'static Path {
         match self {
             Self::EditorConfig => Path::new("fixtures/editor.conf"),
+            Self::EditorNotes => Path::new("fixtures/editor-notes.conf"),
         }
     }
 }
@@ -362,6 +390,7 @@ impl ArtifactId {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum ArtifactKind {
     FixtureText,
+    Opaque,
 }
 
 #[derive(Clone)]
@@ -374,6 +403,7 @@ pub(super) struct ArtifactCandidate {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum RetentionPolicy {
     FixtureText,
+    MetadataOnly,
 }
 
 #[derive(Default)]
@@ -388,12 +418,41 @@ pub(super) struct RetainedArtifact {
     pub(super) digest: [u8; 32],
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub(super) struct RetentionDecision {
+    pub(super) id: ArtifactId,
+    pub(super) disposition: RetentionDisposition,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum RetentionDisposition {
+    Retained,
+    Omitted(RetentionOmission),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum RetentionOmission {
+    NotSelected,
+    MissingPolicy,
+    PolicyExcludesContent,
+    Ineligible,
+    Unscreenable,
+    ScreeningRejected,
+}
+
+pub(super) struct RetentionOutcome {
+    pub(super) artifacts: Vec<RetainedArtifact>,
+    pub(super) decisions: Vec<RetentionDecision>,
+}
+
 pub(super) fn retain_artifacts(
     candidates: &[ArtifactCandidate],
     request: &RetentionRequest,
     screen: &impl Fn(&[u8], &Path) -> bool,
-) -> Vec<RetainedArtifact> {
-    candidates
+) -> Result<RetentionOutcome, RecordError> {
+    let artifacts = candidates
         .iter()
         .filter(|candidate| {
             request.selected.contains(&candidate.id)
@@ -406,5 +465,9 @@ pub(super) fn retain_artifacts(
             digest: Sha256::digest(&candidate.bytes).into(),
             bytes: candidate.bytes.clone(),
         })
-        .collect()
+        .collect();
+    Ok(RetentionOutcome {
+        artifacts,
+        decisions: Vec::new(),
+    })
 }

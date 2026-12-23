@@ -3,6 +3,7 @@ pub mod cli;
 pub mod init;
 pub mod manifest;
 pub mod process;
+mod profiles;
 pub mod sanitizer;
 pub mod semantic;
 pub mod sync;
@@ -66,6 +67,12 @@ fn main() {
     let args = cli::Cli::parse();
 
     match args.command {
+        cli::Commands::Profiles(command) => {
+            if let Err(error) = profiles::run(command.action) {
+                eprintln!("{error}");
+                std::process::exit(EXIT_HARD_FAILURE);
+            }
+        }
         cli::Commands::Taxonomy(cli::TaxonomyCommands {
             action: cli::TaxonomyAction::Demo { format },
         }) => {

@@ -162,6 +162,47 @@ fn assert_fixture_change_counts(preview: &ExportPreview, json: &serde_json::Valu
 }
 
 #[test]
+fn phase07_export_includes_undeclared_observed_scope() {
+    let (mut before, after) = compare_export_fixture();
+    let key = CoverageKey {
+        target: Target::Laptop,
+        scope: Scope::System,
+        provider: Provider::Brew,
+    };
+    assert_eq!(before.coverage.remove(&key), Some(CoverageStatus::Complete));
+    assert!(!after.coverage.contains_key(&key));
+
+    let request = fixture_export_request([ExportField::Coverage, ExportField::Changes]);
+    let run = inspect_fixture(
+        &before,
+        &after,
+        &RetentionRequest::default(),
+        &request,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    let preview = run.export.unwrap();
+    let json: serde_json::Value = serde_json::from_str(&render_json(&preview).unwrap()).unwrap();
+    let expected = serde_json::json!({
+        "key": {"target": "laptop", "scope": "system", "provider": "brew"},
+        "status": "unavailable"
+    });
+    for side in ["before", "after"] {
+        assert!(
+            json["coverage"][side]
+                .as_array()
+                .unwrap()
+                .contains(&expected),
+            "observed scope without a declaration must be explicitly unavailable ({side})"
+        );
+    }
+    let text = render_text(&preview);
+    assert!(text.contains("Before: laptop system brew unavailable"));
+    assert!(text.contains("After: laptop system brew unavailable"));
+    assert_fixture_change_counts(&preview, &json, &text);
+}
+
+#[test]
 fn phase07_a9_safe_outputs() {
     use ExportField::{ArtifactMetadata, Changes, Coverage, Diagnostics, References};
     let (before, mut after) = compare_export_fixture();

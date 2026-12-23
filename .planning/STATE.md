@@ -6,10 +6,10 @@ current_phase: 8
 current_phase_name: System discovery
 status: planning
 stopped_at: Phase 07 complete, ready to discuss Phase 08
-last_updated: "2026-12-23T20:51:02.372Z"
+last_updated: "2026-12-23T23:01:38.724Z"
 last_activity: 2026-12-23
 last_activity_desc: Phase 07 complete, transitioned to Phase 8
-state_head: 4825482af3c38fb7fefd251530311fd62bdf06bc
+state_head: "0b9b8dcc755d7027d33194d1e97b4496699e6da1"
 progress:
   total_phases: 9
   completed_phases: 3
@@ -64,6 +64,8 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 07]: [auto] Replay the twelve scoped implementation commits onto develop for the draft — The prepared DevFlow checkout contains workspace history. The signed code-only branch matches its runtime, tests, Cargo graph and CI files.
 - [Phase 07]: [auto] Hand off to Phase 08 discussion after completing Phase 07 — The DevFlow Code invocation was scoped to Phase 07.
 - [Phase 07]: [auto] Reconcile verified source and planning in the workspace before handing back to DevFlow — A matching clean handoff preserves the verification fingerprint and keeps planning commits on workspace/denniyahh.
+- [Phase 07]: [auto] Include only before and after unresolved-observation presence in Changes exports so zero keyed counts can be interpreted without exposing identity details.
+- [Phase 07]: [auto] Resolve the workspace merge with the shipped versions of the six divergent phase files because those exact bytes passed the full suite and GitHub checks.
 
 ### Quick Tasks Completed
 

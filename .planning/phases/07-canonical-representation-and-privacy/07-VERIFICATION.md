@@ -101,3 +101,11 @@ Issue [#10](https://github.com/denniyahh/eidetic/issues/10) covers the follow-up
 [auto] Run the binary fixtures in the existing property workflow so the same Linux job covers the generated invariants and the actual sanitizer and rendering fixtures. Isolated controls verified that the step rejects zero tests and propagates a test command failure.
 
 The local suite passed 840 tests with one existing skip. The TypeSafe loopback test passed on retry. The ten binary fixtures and all four properties passed locally, with 1,024 cases for the property run. Clippy, cargo-machete and cargo-deny passed. All six reported PR checks passed, including the new fixture step. [Hosted property and fixture job](https://github.com/denniyahh/eidetic/actions/runs/51443907115/job/158968057473)
+
+## Gemini review follow-up
+
+[Issue #11](https://github.com/denniyahh/eidetic/issues/11) tracks both fixes in signed commit `3b092a5a8a21c131891afaa9097bd6bec11915bf`. Filtering out all properties reproduced a successful zero-test run with the original command. The guarded workflow step returned exit 1 for the same run and also propagated a Cargo option error. Five properties passed at both configured case counts.
+
+`phase07_changes_only_reports_unresolved_observations` failed against the original exporter with four zero keyed counts and no unresolved indicator. The corrected JSON and text report presence for each capture without exposing the identity. `phase07_prop_changes_only_unresolved_observations` checks both sides, the keyed counts, and removal of the signal when Changes is redacted.
+
+The locked Linux suite passed 842 tests with one existing test ignored. Two host-network runs had failures in distinct TypeSafe loopback fixtures. The passing full run used a private loopback namespace under the normal non-root UID. Formatting, Clippy, cargo-machete, cargo-deny and the publication boundary check passed. All six GitHub checks on the draft head passed, with five properties and 11 binary fixtures confirmed in the job log. Scheduled execution remains unverified. [Hosted property and fixture job](https://github.com/denniyahh/eidetic/actions/runs/51454327171/job/159003424758)

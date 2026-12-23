@@ -5,7 +5,7 @@ project: "Eidetic"
 generated: "2026-12-23"
 counts:
   decisions: 2
-  lessons: 2
+  lessons: 4
   patterns: 1
   surprises: 1
 missing_artifacts:
@@ -49,6 +49,18 @@ An approved scope can be observed even when both coverage declarations are missi
 **Context:** A test that omitted coverage on just one side passed without detecting missing rows in both reports.
 
 **Source:** [07-REVIEW-FIX.md](07-REVIEW-FIX.md)
+
+### Check that the property runner executed tests
+
+Check the harness summary as well as the command exit status. Filtering out every property reproduced a successful Cargo exit with zero tests, which the new guard rejected. The current workflow has one matching target. A mixed-result control showed that the guard accepts an empty target alongside a passing target if more targets are added.
+
+**Source:** [PR #9 verification](07-VERIFICATION.md) and [Gemini review](../../reviews/phase-07-3b092a5/SUMMARY.md)
+
+### Preserve unresolved observations in changes-only views
+
+A comparison can have zero keyed changes and still contain an unidentified observation. Expose aggregate presence for each capture under Changes, subject to the same field selection and redaction as the keyed counts.
+
+**Source:** [Issue #11](https://github.com/denniyahh/eidetic/issues/11) and [PR #9 verification](07-VERIFICATION.md)
 
 ## Patterns
 

@@ -141,7 +141,7 @@ pub(super) enum CoverageStatus {
     Unavailable,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum DiagnosticCode {
     CollectorNotice,
@@ -150,7 +150,7 @@ pub(super) enum DiagnosticCode {
     Omitted(OmissionReason),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum OmissionReason {
     UnknownField,

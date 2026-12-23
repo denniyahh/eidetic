@@ -335,6 +335,53 @@ proptest! {
     }
 
     #[test]
+    fn phase07_prop_changes_only_unresolved_observations(
+        key_index in 0u8..8,
+        before_count in 0usize..4,
+        after_count in 0usize..4,
+        marker in any::<u16>(),
+    ) {
+        let key = installation_key(key_index);
+        let with_unresolved = |count, label: u16| {
+            let mut observed = capture(&[key]);
+            observed.installations.extend((0..count).map(|_| RawInstallation {
+                identity: IdentityEvidence::Unresolved {
+                    scope: key.into(),
+                    _label: Some(format!("fixture-label-{label:04x}")),
+                },
+                ..installation(key)
+            }));
+            observed
+        };
+        let mut request = ExportRequest {
+            intent: true,
+            selected: BTreeSet::from([ExportField::Changes]),
+            ..ExportRequest::default()
+        };
+        let comparison = compare_captures(
+            &with_unresolved(before_count, marker),
+            &with_unresolved(after_count, marker ^ 1),
+        ).unwrap();
+        prop_assert_eq!(comparison.changes, ChangeSummary::default());
+        let preview = select_export(&comparison, &[], &request).unwrap();
+        let mut expected = serde_json::json!({"changes": {
+            "added": 0, "modified": 0, "removed": 0, "uncertain": 0
+        }});
+        if before_count != 0 || after_count != 0 {
+            expected["changes"]["unresolved_observations"] = serde_json::json!({
+                "before": before_count != 0, "after": after_count != 0,
+            });
+        }
+        let decoded = serde_json::from_str::<serde_json::Value>(&render_json(&preview).unwrap()).unwrap();
+        prop_assert_eq!(decoded, expected);
+
+        request.redacted.insert(ExportField::Changes);
+        let redacted = select_export(&comparison, &[], &request).unwrap();
+        prop_assert_eq!(render_json(&redacted).unwrap(), "{}");
+        prop_assert!(render_text(&redacted).is_empty());
+    }
+
+    #[test]
     fn phase07_prop_export_authorization(
         key_index in 0u8..8,
         marker in any::<u16>(),

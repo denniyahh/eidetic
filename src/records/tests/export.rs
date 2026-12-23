@@ -146,7 +146,7 @@ fn phase07_export_selection() {
 
 fn assert_fixture_change_counts(preview: &ExportPreview, json: &serde_json::Value, text: &str) {
     assert_eq!(
-        preview.changes,
+        preview.changes.as_ref().map(|changes| changes.keyed),
         Some(ChangeSummary {
             added: 1,
             modified: 1,
@@ -156,9 +156,62 @@ fn assert_fixture_change_counts(preview: &ExportPreview, json: &serde_json::Valu
     );
     assert_eq!(
         json["changes"],
-        serde_json::json!({"added": 1, "modified": 1, "removed": 1, "uncertain": 1}),
+        serde_json::json!({
+            "added": 1, "modified": 1, "removed": 1, "uncertain": 1,
+            "unresolved_observations": {"before": true, "after": true}
+        }),
     );
     assert!(text.contains("Added: 1, modified: 1, removed: 1, uncertain: 1"));
+    assert!(text.contains("Unresolved observations: before yes, after yes"));
+}
+
+#[test]
+fn phase07_changes_only_reports_unresolved_observations() {
+    let before = editor_capture();
+    let mut after = before.clone();
+    let marker = PRIVATE_MARKERS[0];
+    after.installations.push(RawInstallation {
+        identity: IdentityEvidence::Unresolved {
+            scope: editor_key().into(),
+            _label: Some(marker.into()),
+        },
+        revision: RevisionEvidence::Unknown,
+        steps: Vec::new(),
+        settings: Vec::new(),
+    });
+    let request = fixture_export_request([ExportField::Changes]);
+    let run = inspect_fixture(
+        &before,
+        &after,
+        &RetentionRequest::default(),
+        &request,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(run.comparison.changes, ChangeSummary::default());
+
+    let preview = run.export.unwrap();
+    let json = render_json(&preview).unwrap();
+    let text = render_text(&preview);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+        serde_json::json!({"changes": {
+            "added": 0, "modified": 0, "removed": 0, "uncertain": 0,
+            "unresolved_observations": {"before": false, "after": true}
+        }}),
+    );
+    assert_eq!(
+        text,
+        "Added: 0, modified: 0, removed: 0, uncertain: 0\nUnresolved observations: before no, after yes\n",
+    );
+    assert_markers_absent(json.as_bytes(), "changes-only JSON");
+    assert_markers_absent(text.as_bytes(), "changes-only text");
+
+    let mut redacted = request;
+    redacted.redacted.insert(ExportField::Changes);
+    let preview = select_export(&run.comparison, &run.retention, &redacted).unwrap();
+    assert_eq!(render_json(&preview).unwrap(), "{}");
+    assert!(render_text(&preview).is_empty());
 }
 
 #[test]

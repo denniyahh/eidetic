@@ -354,6 +354,8 @@ fn summarize_changes(before: &ProjectedCapture, after: &ProjectedCapture) -> Cha
     let keys: BTreeSet<_> = old_records
         .keys()
         .chain(new_records.keys())
+        .chain(&before.unknown_revisions)
+        .chain(&after.unknown_revisions)
         .copied()
         .collect();
     let mut changes = ChangeSummary::default();

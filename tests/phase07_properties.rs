@@ -259,6 +259,20 @@ proptest! {
         prop_assert_eq!(compare_captures(&before, &unverified).unwrap().changes,
             ChangeSummary { uncertain: 1, ..ChangeSummary::default() },
             "keyed unknown evidence cannot confirm removal");
+
+        // The key must contribute to uncertainty even when neither side can
+        // put it in the canonical payload.
+        for empty in [removed, capture(&[])] {
+            for (left, right) in [(&unverified, &empty), (&empty, &unverified)] {
+                let compared = compare_captures(left, right).unwrap();
+                prop_assert_eq!(&compared.before, &compared.after);
+                prop_assert_eq!(compared.changes, ChangeSummary { uncertain: 1, ..ChangeSummary::default() },
+                    "a keyed unknown remains visible when the other capture has no row");
+            }
+        }
+        let both_unknown = compare_captures(&unverified, &unverified).unwrap();
+        prop_assert_eq!(both_unknown.changes, ChangeSummary { uncertain: 1, ..ChangeSummary::default() },
+            "a key with unknown revisions on both sides is counted once");
     }
 
     #[test]

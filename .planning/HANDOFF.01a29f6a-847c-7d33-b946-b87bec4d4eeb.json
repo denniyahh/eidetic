@@ -1,0 +1,83 @@
+{
+  "version": "1.0",
+  "timestamp": "2026-12-23T14:13:54.162Z",
+  "session_id": "01a29f6a-847c-7d33-b946-b87bec4d4eeb",
+  "role": null,
+  "role_id": null,
+  "phase": "06",
+  "phase_name": "Profiles and targets",
+  "phase_dir": ".planning/phases/06-profiles-and-targets",
+  "plan": 3,
+  "task": 6,
+  "total_tasks": 6,
+  "status": "paused",
+  "completed_tasks": [
+    {
+      "id": 1,
+      "name": "Resolve standalone profile intent",
+      "status": "done",
+      "commit": "13fa181"
+    },
+    {
+      "id": 2,
+      "name": "Resolve pinned ancestry",
+      "status": "done",
+      "commit": "943ff2b"
+    },
+    {
+      "id": 3,
+      "name": "Report target assignments and history",
+      "status": "done",
+      "commit": "35273f6"
+    },
+    {
+      "id": 4,
+      "name": "Report target intent provenance",
+      "status": "done",
+      "commit": "d5c4f5f"
+    },
+    {
+      "id": 5,
+      "name": "Preview parent revisions",
+      "status": "done",
+      "commit": "9245646"
+    },
+    {
+      "id": 6,
+      "name": "Report affected targets and verify read-only behavior",
+      "status": "done",
+      "commit": "9a8cf8e"
+    }
+  ],
+  "remaining_tasks": [
+    {
+      "id": 7,
+      "name": "Review and close draft PR #7 once authorized",
+      "status": "not_started"
+    }
+  ],
+  "blockers": [
+    {
+      "description": "PR #7 awaits an operator decision on readiness or merge.",
+      "type": "human_action"
+    }
+  ],
+  "human_actions_pending": [
+    {
+      "action": "Decide whether to mark PR #7 ready or authorize merge.",
+      "context": "The prior approval covered opening a draft and watching its checks.",
+      "blocking": true
+    }
+  ],
+  "async_jobs": [],
+  "decisions": [
+    {
+      "decision": "Use the code-only pull request workaround.",
+      "rationale": "The saved DevFlow Validate run could not count a pass over uncommitted planning files.",
+      "phase": "06"
+    }
+  ],
+  "uncommitted_files": [],
+  "next_action": "Recheck draft PR #7 on GitHub for current head, checks, and review feedback. Await operator direction on marking it ready or merging.",
+  "context_notes": "Phase 06 source is published at b4b2d60 in draft PR #7. Five hosted checks passed. The full Linux rerun passed 826 tests with one skip. The original DevFlow run is stopped. Workspace planning and the handoff are local. See the Markdown checkpoint for backup and review details."
+}

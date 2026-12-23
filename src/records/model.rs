@@ -1,4 +1,5 @@
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -141,34 +142,130 @@ pub(super) struct CaptureComparison {
 
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum RecordError {
+    IncompatibleContract {
+        before: Contract,
+        after: Contract,
+        before_axes: ContractAxes,
+        after_axes: ContractAxes,
+    },
     EncodeFailed,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct ContractAxes {
+    pub(super) representation: bool,
+    pub(super) normalization: bool,
+}
+
+impl Contract {
+    fn incompatible_axes(self) -> ContractAxes {
+        ContractAxes {
+            representation: self.representation_version != CURRENT_CONTRACT.representation_version,
+            normalization: self.normalization_version != CURRENT_CONTRACT.normalization_version,
+        }
+    }
+}
+
+#[derive(Eq, PartialEq, Serialize)]
+struct CheckedRecord {
+    key: InstallationKey,
+    revision: Revision,
+    steps: Vec<Step>,
+}
+
+struct ProjectedCapture {
+    contract: Contract,
+    records: Vec<CheckedRecord>,
+    envelope: ObservationEnvelope,
+}
+
+#[derive(Serialize)]
+struct CanonicalPayload<'a> {
+    representation_version: u16,
+    normalization_version: u16,
+    records: &'a [CheckedRecord],
+}
+
+fn project_capture(input: &RawCapture) -> ProjectedCapture {
+    let records = input
+        .installations
+        .iter()
+        .map(|installation| CheckedRecord {
+            key: installation.key,
+            revision: installation.revision,
+            steps: installation.steps.clone(),
+        })
+        .collect();
+    let references = input
+        .installations
+        .iter()
+        .filter(|installation| installation.sensitive_setting.is_some())
+        .map(|installation| SafeReference::CredentialSetting(installation.key))
+        .collect();
+    ProjectedCapture {
+        contract: input.contract,
+        records,
+        envelope: ObservationEnvelope {
+            captured_at: input.captured_at,
+            usage: input.usage,
+            diagnostics: input.diagnostics.clone(),
+            coverage: input.coverage.clone(),
+            references,
+        },
+    }
+}
+
+fn canonicalize(input: &ProjectedCapture) -> Result<CanonicalCapture, RecordError> {
+    let payload = CanonicalPayload {
+        representation_version: input.contract.representation_version,
+        normalization_version: input.contract.normalization_version,
+        records: &input.records,
+    };
+    let bytes = serde_json::to_vec(&payload).map_err(|_| RecordError::EncodeFailed)?;
+    Ok(CanonicalCapture {
+        digest: Sha256::digest(&bytes).into(),
+        bytes,
+    })
+}
+
+fn summarize_changes(before: &ProjectedCapture, after: &ProjectedCapture) -> ChangeSummary {
+    let before: BTreeMap<_, _> = before.records.iter().map(|row| (row.key, row)).collect();
+    let after: BTreeMap<_, _> = after.records.iter().map(|row| (row.key, row)).collect();
+    let keys: BTreeSet<_> = before.keys().chain(after.keys()).collect();
+    let mut changes = ChangeSummary::default();
+    for key in keys {
+        match (before.get(key), after.get(key)) {
+            (Some(old), Some(new)) if old != new => changes.modified += 1,
+            (None, Some(_)) => changes.added += 1,
+            (Some(_), None) => changes.removed += 1,
+            _ => {}
+        }
+    }
+    changes
 }
 
 pub(super) fn compare_captures(
     before: &RawCapture,
     after: &RawCapture,
 ) -> Result<CaptureComparison, RecordError> {
-    fn empty_capture() -> CanonicalCapture {
-        CanonicalCapture {
-            bytes: Vec::new(),
-            digest: [0; 32],
-        }
+    let before_axes = before.contract.incompatible_axes();
+    let after_axes = after.contract.incompatible_axes();
+    if before_axes != ContractAxes::default() || after_axes != ContractAxes::default() {
+        return Err(RecordError::IncompatibleContract {
+            before: before.contract,
+            after: after.contract,
+            before_axes,
+            after_axes,
+        });
     }
-    fn envelope(input: &RawCapture) -> ObservationEnvelope {
-        ObservationEnvelope {
-            captured_at: input.captured_at,
-            usage: input.usage,
-            diagnostics: input.diagnostics.clone(),
-            coverage: input.coverage.clone(),
-            references: Vec::new(),
-        }
-    }
+    let before = project_capture(before);
+    let after = project_capture(after);
     Ok(CaptureComparison {
-        before: empty_capture(),
-        after: empty_capture(),
-        before_evidence: envelope(before),
-        after_evidence: envelope(after),
-        changes: ChangeSummary::default(),
+        before: canonicalize(&before)?,
+        after: canonicalize(&after)?,
+        changes: summarize_changes(&before, &after),
+        before_evidence: before.envelope,
+        after_evidence: after.envelope,
     })
 }
 
@@ -176,6 +273,14 @@ pub(super) fn compare_captures(
 #[serde(rename_all = "snake_case")]
 pub(super) enum ArtifactId {
     EditorConfig,
+}
+
+impl ArtifactId {
+    fn screening_path(self) -> &'static Path {
+        match self {
+            Self::EditorConfig => Path::new("fixtures/editor.conf"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -208,9 +313,22 @@ pub(super) struct RetainedArtifact {
 }
 
 pub(super) fn retain_artifacts(
-    _candidates: &[ArtifactCandidate],
-    _request: &RetentionRequest,
-    _screen: &impl Fn(&[u8], &Path) -> bool,
+    candidates: &[ArtifactCandidate],
+    request: &RetentionRequest,
+    screen: &impl Fn(&[u8], &Path) -> bool,
 ) -> Vec<RetainedArtifact> {
-    Vec::new()
+    candidates
+        .iter()
+        .filter(|candidate| {
+            request.selected.contains(&candidate.id)
+                && request.policy == Some(RetentionPolicy::FixtureText)
+                && candidate.kind == ArtifactKind::FixtureText
+                && screen(&candidate.bytes, candidate.id.screening_path())
+        })
+        .map(|candidate| RetainedArtifact {
+            id: candidate.id,
+            digest: Sha256::digest(&candidate.bytes).into(),
+            bytes: candidate.bytes.clone(),
+        })
+        .collect()
 }

@@ -28,7 +28,7 @@ fn inspect_fixture(
         sanitizer.scan_bytes(bytes, path).is_none()
     })?;
     sink.extend(retained.artifacts);
-    let export = select_export(&comparison, export);
+    let export = select_export(&comparison, &retained.decisions, export);
     Ok(FixtureRun {
         comparison,
         retention: retained.decisions,

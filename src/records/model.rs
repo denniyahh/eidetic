@@ -261,24 +261,32 @@ fn project_capture(input: &RawCapture) -> Result<ProjectedCapture, RecordError> 
 
     for installation in &input.installations {
         let key = match &installation.identity {
-            IdentityEvidence::Approved(key) => *key,
+            IdentityEvidence::Approved(key) => Some(*key),
             IdentityEvidence::Unresolved { scope, .. } => {
                 if let Some(status @ CoverageStatus::Complete) = coverage.get_mut(scope) {
                     *status = CoverageStatus::Partial;
                 }
                 diagnostics.push(DiagnosticCode::UnresolvedIdentity(*scope));
-                continue;
+                None
             }
+        };
+        for setting in &installation.settings {
+            let omission = match (key, setting) {
+                (Some(key), OpaqueSetting::Sensitive { .. }) => {
+                    references.push(SafeReference::CredentialSetting(key));
+                    continue;
+                }
+                (None, OpaqueSetting::Sensitive { .. }) => OmissionReason::UnresolvedIdentity,
+                (_, OpaqueSetting::Unknown { .. }) => OmissionReason::UnknownField,
+                (_, OpaqueSetting::Unscreenable { .. }) => OmissionReason::UnscreenableValue,
+            };
+            diagnostics.push(DiagnosticCode::Omitted(omission));
+        }
+        let Some(key) = key else {
+            continue;
         };
         if !approved_keys.insert(key) {
             return Err(RecordError::DuplicateInstallation);
-        }
-        if installation
-            .settings
-            .iter()
-            .any(|setting| matches!(setting, OpaqueSetting::Sensitive { .. }))
-        {
-            references.push(SafeReference::CredentialSetting(key));
         }
         let revision = match installation.revision {
             RevisionEvidence::Observed(revision) => Some(revision),
@@ -295,7 +303,11 @@ fn project_capture(input: &RawCapture) -> Result<ProjectedCapture, RecordError> 
             steps: installation.steps.clone(),
         });
     }
+    if input.raw_diagnostic.is_some() {
+        diagnostics.push(DiagnosticCode::Omitted(OmissionReason::UntrustedDiagnostic));
+    }
     references.sort_unstable();
+    references.dedup();
 
     Ok(ProjectedCapture {
         contract: input.contract,
@@ -452,22 +464,65 @@ pub(super) fn retain_artifacts(
     request: &RetentionRequest,
     screen: &impl Fn(&[u8], &Path) -> bool,
 ) -> Result<RetentionOutcome, RecordError> {
-    let artifacts = candidates
+    let mut approved_ids = BTreeSet::new();
+    if candidates
         .iter()
-        .filter(|candidate| {
-            request.selected.contains(&candidate.id)
-                && request.policy == Some(RetentionPolicy::FixtureText)
-                && candidate.kind == ArtifactKind::FixtureText
-                && screen(&candidate.bytes, candidate.id.screening_path())
-        })
-        .map(|candidate| RetainedArtifact {
+        .any(|candidate| !approved_ids.insert(candidate.id))
+    {
+        return Err(RecordError::DuplicateArtifact);
+    }
+
+    let mut artifacts = Vec::new();
+    let mut decisions = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        let disposition = if let Some(reason) = retention_omission(candidate, request, screen) {
+            RetentionDisposition::Omitted(reason)
+        } else {
+            artifacts.push(RetainedArtifact {
+                id: candidate.id,
+                digest: Sha256::digest(&candidate.bytes).into(),
+                bytes: candidate.bytes.clone(),
+            });
+            RetentionDisposition::Retained
+        };
+        decisions.push(RetentionDecision {
             id: candidate.id,
-            digest: Sha256::digest(&candidate.bytes).into(),
-            bytes: candidate.bytes.clone(),
-        })
-        .collect();
+            disposition,
+        });
+    }
+    decisions.sort_unstable_by_key(|decision| decision.id);
     Ok(RetentionOutcome {
         artifacts,
-        decisions: Vec::new(),
+        decisions,
     })
+}
+
+const MAX_FIXTURE_TEXT_BYTES: usize = 4096;
+
+fn retention_omission(
+    candidate: &ArtifactCandidate,
+    request: &RetentionRequest,
+    screen: &impl Fn(&[u8], &Path) -> bool,
+) -> Option<RetentionOmission> {
+    if !request.selected.contains(&candidate.id) {
+        return Some(RetentionOmission::NotSelected);
+    }
+    match request.policy {
+        None => return Some(RetentionOmission::MissingPolicy),
+        Some(RetentionPolicy::MetadataOnly) => {
+            return Some(RetentionOmission::PolicyExcludesContent);
+        }
+        Some(RetentionPolicy::FixtureText) => {}
+    }
+    if candidate.kind != ArtifactKind::FixtureText {
+        return Some(RetentionOmission::Ineligible);
+    }
+    if candidate.bytes.len() > MAX_FIXTURE_TEXT_BYTES
+        || candidate.bytes.contains(&0)
+        || std::str::from_utf8(&candidate.bytes).is_err()
+    {
+        return Some(RetentionOmission::Unscreenable);
+    }
+    (!screen(&candidate.bytes, candidate.id.screening_path()))
+        .then_some(RetentionOmission::ScreeningRejected)
 }

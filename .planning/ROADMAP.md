@@ -95,12 +95,12 @@ PRD acceptance coverage — A1, A9.
 2. Expose selectable scopes, exclusions, provenance, unclassified observations and per-collector coverage. A failed collector leaves other results usable.
 
 PRD acceptance coverage — A3, A9, A10.
-**Plans**: 4/10 plans executed
+**Plans**: 5/10 plans executed
 - [x] 08-01-PLAN.md
 - [x] 08-02-PLAN.md
 - [x] 08-03-PLAN.md
 - [x] 08-04-PLAN.md
-- [ ] 08-05-PLAN.md
+- [x] 08-05-PLAN.md
 - [ ] 08-06-PLAN.md
 - [ ] 08-07-PLAN.md
 - [ ] 08-08-PLAN.md
@@ -174,7 +174,7 @@ PRD acceptance coverage — A1–A10.
 | 5. Taxonomy and component identity | 3/3 | Complete    | 2026-12-13 |
 | 6. Profiles and targets | 3/3 | Complete    | 2026-12-22 |
 | 7. Canonical representation and privacy | 3/3 | Complete    | 2026-12-23 |
-| 8. System discovery | 4/10 | In Progress | - |
+| 8. System discovery | 5/10 | In Progress | - |
 | 9. Snapshots and history | 0/0 | Not started | - |
 | 10. Semantic diffs and profile editing | 0/0 | Not started | - |
 | 11. Optional monitoring and reconciliation | 0/0 | Not started | - |

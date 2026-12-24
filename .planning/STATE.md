@@ -5,16 +5,16 @@ milestone_name: Discovery and Version Control
 current_phase: 08
 current_phase_name: System discovery
 status: executing
-stopped_at: Completed 08-03-PLAN.md
-last_updated: "2026-12-24T21:22:05.127Z"
+stopped_at: Completed 08-05-PLAN.md
+last_updated: "2026-12-24T22:54:14.606Z"
 last_activity: 2026-12-24
 last_activity_desc: Phase 08 execution started
-state_head: c35b5ca5823e423cefaf908b90e16c11bcb7d6e2
+state_head: e1f29299fb3fa6d830f9926aee1457fbb23c7c8d
 progress:
   total_phases: 9
   completed_phases: 3
   total_plans: 19
-  completed_plans: 13
+  completed_plans: 14
   percent: 33
 ---
 
@@ -31,7 +31,7 @@ See [PROJECT.md](PROJECT.md), updated 2026-12-23, and the [milestone strategy](M
 ## Current Position
 
 Phase: 08 (System discovery) — EXECUTING
-Plan: 5 of 10
+Plan: 6 of 10
 Status: Ready to execute
 Last activity: 2026-12-24 — Phase 08 execution started
 Progress: [████████████████████] 9/9 plans ([███░░░░░░░] 33% of phases)
@@ -80,6 +80,10 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 08]: [auto] Store an empty version list as unknown — It names no version, and the contract version 2 encoding is costly to change later.
 - [Phase 08]: [auto] Flag capped output as truncated when a read fails — Output that was not read to its end must not look complete.
 - [Phase 08]: [auto] Report a collector whose thread cannot start as failed with collector-error — std::thread::spawn would panic and lose the whole report.
+- [Phase 08]: [auto] Accept output that a background process held open only when the tool exited with an accepted status and the output is whole — src/process.rs reports a timeout, a held pipe, truncation and the exit status separately, so the unsafe cases can be told apart.
+- [Phase 08]: [auto] Make rpm-ostree partial when rpm neither gives a version nor says a name is not installed — rpm also exits 1 when its database is broken.
+- [Phase 08]: [auto] Report a Homebrew request as unknown when a receipt is missing or silent and no other receipt states a request — A scan must not claim or rule out a request that the provider did not state.
+- [Phase 08]: [auto] Resolve the real home path inside each tool lookup — A stalled home must cost only the collectors that use it, not the whole scan.
 
 ### Quick Tasks Completed
 
@@ -89,8 +93,8 @@ Progress: [████████████████████] 9/9 pla
 
 ## Session Continuity
 
-Last session: 2026-12-24T21:22:02.946Z
-Stopped at: Completed 08-03-PLAN.md
+Last session: 2026-12-24T22:54:14.276Z
+Stopped at: Completed 08-05-PLAN.md
 Resume file: None
 
 The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEOUT.md) records the merged implementation and verification. The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) retains the earlier DevFlow history.
@@ -109,3 +113,4 @@ The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEO
 | Phase 08 P02 | 17min | 2 tasks | 9 files |
 | Phase 08 P04 | 23min | 2 tasks | 3 files |
 | Phase 08 P03 | 28min | 2 tasks | 7 files |
+| Phase 08 P05 | 81min | 2 tasks | 12 files |

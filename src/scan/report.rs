@@ -1,7 +1,7 @@
 //! One report value with a text and a JSON form.
 //!
-//! It is built only from the safe projection and typed reasons, never from collector output. Integration tests
-//! compile this file by path, so shared names come from `super`.
+//! It is built only from the safe projection and typed reasons, never from collector output.
+//! Integration tests compile this file by path, so shared names come from `super`.
 
 use super::{
     Collector, CollectorScope, CoverageReason, CoverageStatus, ItemClass, LiveScope, LiveState,
@@ -47,7 +47,7 @@ struct CoverageRow {
     scope: LiveScope,
     source: &'static str,
     status: &'static str,
-    reasons: Vec<&'static str>,
+    reasons: BTreeSet<CoverageReason>,
     items: usize,
     withheld: usize,
     exclude: String,
@@ -83,7 +83,7 @@ impl<'a> Report<'a> {
                 slot: item.key.slot.as_ref(),
                 state: &item.state,
                 exclude: (item.key.class == ItemClass::Unclassified)
-                    .then(|| exclude_hint(item.key.collector)),
+                    .then(|| format!("--exclude {}", item.key.collector.name())),
             })
             .collect();
         let mut summary = Summary {
@@ -106,23 +106,40 @@ impl<'a> Report<'a> {
             *total += 1;
             let withheld = outcome.withheld_identities + outcome.withheld_values;
             summary.withheld += withheld;
+            let mut reasons = reasons.get(at).cloned().unwrap_or_default();
+            for (count, reason) in [
+                (
+                    outcome.withheld_identities,
+                    CoverageReason::IdentifierWithheld,
+                ),
+                (outcome.withheld_values, CoverageReason::ValueWithheld),
+                (
+                    outcome.duplicate_identities,
+                    CoverageReason::DuplicateIdentity,
+                ),
+            ] {
+                if count > 0 {
+                    reasons.insert(reason);
+                }
+            }
+            // A partial or failed row always says why.
+            if outcome.status == CoverageStatus::Unavailable
+                || (reasons.is_empty() && matches!(status, "partial" | "failed"))
+            {
+                reasons.insert(CoverageReason::CollectorError);
+            }
             coverage.push(CoverageRow {
                 collector,
                 scope,
                 source: collector.evidence_source(),
                 status,
-                reasons: reasons
-                    .get(at)
-                    .into_iter()
-                    .flatten()
-                    .map(|reason| reason.label())
-                    .collect(),
+                reasons,
                 items: items
                     .iter()
                     .filter(|item| item.collector == collector && item.scope == scope)
                     .count(),
                 withheld,
-                exclude: exclude_hint(collector),
+                exclude: format!("--exclude {}/{}", collector.name(), scope.name()),
             });
         }
         Self {
@@ -195,7 +212,15 @@ impl<'a> Report<'a> {
             if row.withheld > 0 {
                 write!(text, ", {} withheld", row.withheld)?;
             }
-            writeln!(text, ", source {}", row.source)?;
+            write!(text, ", source {}", row.source)?;
+            for (index, reason) in row.reasons.iter().enumerate() {
+                let separator = if index == 0 { ", reasons: " } else { ", " };
+                write!(text, "{separator}{}", reason.label())?;
+                if let Some(hint) = reason.hint() {
+                    write!(text, " ({hint})")?;
+                }
+            }
+            writeln!(text)?;
         }
         writeln!(text, "\nItems ({})", self.summary.items)?;
         for row in &self.items {
@@ -218,8 +243,4 @@ impl<'a> Report<'a> {
         }
         Ok(())
     }
-}
-
-fn exclude_hint(collector: Collector) -> String {
-    format!("--exclude {}", collector.name())
 }

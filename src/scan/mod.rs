@@ -8,6 +8,7 @@ mod report;
 mod tests;
 
 use self::coverage::{Collected, CoverageReason};
+use self::plan::Selection;
 pub(crate) use self::plan::Selector;
 use crate::cli::{ScanArgs, ScanFormat};
 use crate::records::live::{
@@ -94,19 +95,26 @@ pub(crate) fn run(args: &ScanArgs) -> Result<(), &'static str> {
     )
 }
 
-/// Runs `specs` and writes one report. Failed coverage is part of the report. Errors are
-/// fixed codes without host data.
+/// Runs the selected `specs` and writes one report with a coverage row for every spec. Failed
+/// coverage is part of the report. Errors are fixed codes without host data.
 fn run_with(
     args: &ScanArgs,
     env: ScanEnv,
     specs: &[CollectorSpec],
     writer: &mut dyn Write,
 ) -> Result<(), &'static str> {
+    let known: Vec<_> = specs.iter().map(|spec| spec.at).collect();
+    let selection = plan::select(&known, &args.include, &args.exclude);
     let mut items = Vec::new();
     let mut coverage = BTreeMap::new();
     let mut reasons = BTreeMap::new();
     for spec in specs {
-        let (status, why, found) = (spec.collect)(&env).into_parts();
+        let collected = match selection[&spec.at] {
+            Selection::Run => (spec.collect)(&env),
+            Selection::NotSelected => Collected::excluded(CoverageReason::NotSelected),
+            Selection::ExcludedByRequest => Collected::excluded(CoverageReason::ExcludedByRequest),
+        };
+        let (status, why, found) = collected.into_parts();
         coverage.insert(spec.at, status);
         reasons.insert(spec.at, why);
         items.extend(found);

@@ -560,19 +560,19 @@ org.example.Editor<TAB>1.2.0<TAB>stable<TAB>x86_64<TAB>example-remote
 | A7 | The daemons treat these queries as reads. Their internals were not traced | Collector contracts | Low, both are status queries in their manuals |
 | A8 | Homebrew receipt and mise directory layouts stay stable | Homebrew, mise | Collector reports `partial` or `failed` |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **How will edited preferences be detected?**
+1. **How will edited preferences be detected?** RESOLVED: out of scope here under D-04. ROADMAP.md assigns A2 to Phase 11. Plan 08-10 documents the gap.
    - What we know: A2 needs an edited preference to appear as a change. D-04 forbids a digest of unscreened content, so this phase records presence only.
    - What's unclear: which later phase adds a screened digest or an approved field reader.
    - Recommendation: keep D-04. Record the gap for Phase 9 or 11 planning.
 
-2. **Should the template form of a unit name replace its instance?**
+2. **Should the template form of a unit name replace its instance?** RESOLVED: yes, except autostart. Recorded as an [auto] decision in STATE.md.
    - What we know: instance names can encode private paths or accounts.
    - What's unclear: whether the operator wants to see their own instances.
    - Recommendation: withhold them now. Showing more later is easier than removing it.
 
-3. **Does reading files satisfy D-07?**
+3. **Does reading files satisfy D-07?** RESOLVED: yes, with their own time, size and entry limits. Recorded as an [auto] decision in STATE.md.
    - What we know: D-07 describes a bounded process per collector. D-08 rules out the CLI for Homebrew, rustup listing and mise.
    - Recommendation: read D-07 as requiring isolation and bounds. Give file collectors their own time, size and entry limits.
 

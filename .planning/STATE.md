@@ -2,18 +2,18 @@
 gsd_state_version: "1.0"
 milestone: v0.1
 milestone_name: Discovery and Version Control
-current_phase: 8
+current_phase: 08
 current_phase_name: System discovery
-status: planning
+status: executing
 stopped_at: Phase 08 context gathered
-last_updated: "2026-12-24T18:18:49.684Z"
+last_updated: "2026-12-24T19:29:42.345Z"
 last_activity: 2026-12-23
 last_activity_desc: Phase 07 complete, transitioned to Phase 8
-state_head: 59370d3ed721946bb568810f984a7f6d9b233929
+state_head: f58dc0c0e21441ad84fdcf183183e0598f12660f
 progress:
   total_phases: 9
   completed_phases: 3
-  total_plans: 9
+  total_plans: 19
   completed_plans: 9
   percent: 33
 ---
@@ -30,9 +30,9 @@ See [PROJECT.md](PROJECT.md), updated 2026-12-23, and the [milestone strategy](M
 
 ## Current Position
 
-Phase: 8 — System discovery
+Phase: 08 (System discovery) — READY TO EXECUTE
 Plan: Not started
-Status: Ready to plan
+Status: Ready to execute
 Last activity: 2026-12-23 — Phase 07 complete, transitioned to Phase 8
 Progress: [████████████████████] 9/9 plans ([███░░░░░░░] 33% of phases)
 
@@ -66,6 +66,11 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 07]: [auto] Reconcile verified source and planning in the workspace before handing back to DevFlow — A matching clean handoff preserves the verification fingerprint and keeps planning commits on workspace/denniyahh.
 - [Phase 07]: [auto] Include only before and after unresolved-observation presence in Changes exports so zero keyed counts can be interpreted without exposing identity details.
 - [Phase 07]: [auto] Resolve the workspace merge with the shipped versions of the six divergent phase files because those exact bytes passed the full suite and GitHub checks.
+- [Phase 08]: [auto] Give file-reading collectors their own time, size and entry limits in place of a child process — Research showed that the brew, mise and rustup listing commands can write files or run code, so D-07 is read as requiring isolation and bounds.
+- [Phase 08]: [auto] Withhold systemd unit instance names, except autostart, and report the template — Instance names can contain private paths or account names. Showing more later is easier than removing it.
+- [Phase 08]: [auto] Swap work between plans 08-02 and 08-03 so selection lands before the capped runner — This meets the file budget without forward references and makes the phase eight waves.
+- [Phase 08]: [auto] Keep ScanEnv in src/scan/mod.rs — Tests need one constructor and the smaller layout avoids extra edits.
+- [Phase 08]: [auto] Run plan 08-09 after 08-08 — 08-08 may delete variants that the 08-09 property target compiles by path.
 
 ### Quick Tasks Completed
 

@@ -21,7 +21,14 @@ macro_rules! serialize_as_name {
     )+};
 }
 
-serialize_as_name!(Collector, LiveScope, ItemClass, PresenceKind);
+serialize_as_name!(
+    Collector,
+    LiveScope,
+    ItemClass,
+    PresenceKind,
+    Requested,
+    Locality
+);
 
 /// One evidence source. The discriminants fix the record order of contract version 2.
 #[allow(dead_code)] // Later collectors construct the rest. Plan 08-08 removes this.
@@ -130,10 +137,21 @@ impl ItemClass {
 }
 
 /// The characters an identifier may contain besides ASCII letters and digits.
+#[allow(dead_code)] // Later collectors construct the rest. Plan 08-08 removes this.
 #[derive(Clone, Copy)]
 pub(crate) enum IdRule {
     /// Text compiled into the program, such as `~/.config`.
     Label,
+    /// A package or tool name, such as `example-tool@1.2`.
+    Package,
+    /// A branch, architecture or repository, such as `x86_64/stable`.
+    Reference,
+    /// A systemd unit name, state or preset.
+    Unit,
+    /// A version, such as `1:2.3~rc1-4`.
+    Version,
+    /// A path relative to a home or project token.
+    Path,
 }
 
 impl IdRule {
@@ -141,6 +159,7 @@ impl IdRule {
         byte.is_ascii_alphanumeric()
             || match self {
                 Self::Label => b"~/._-".contains(&byte),
+                _ => b"._-".contains(&byte),
             }
     }
 }
@@ -157,6 +176,12 @@ impl RawId {
             text: text.into(),
             rule: IdRule::Label,
         }
+    }
+
+    /// Text that came from a tool or a directory.
+    #[allow(dead_code)] // No collector reads provider text yet. Plan 08-08 removes this.
+    pub(crate) fn provider(text: String, rule: IdRule) -> Self {
+        Self { text, rule }
     }
 }
 
@@ -204,11 +229,117 @@ impl PresenceKind {
     }
 }
 
-/// The facts about an item that can change without changing its identity.
+/// One fact from a provider.
+#[allow(dead_code)] // No collector reads provider facts yet. Plan 08-08 removes this.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub(crate) enum Field<T> {
+    Known(T),
+    /// The provider did not state it.
+    Unknown,
+    /// The provider stated it, but the text is unsafe to store or print.
+    Withheld,
+}
+
+impl<T> Field<T> {
+    fn checked<U>(&self, check: impl FnOnce(&T) -> Option<U>) -> Field<U> {
+        match self {
+            Self::Known(value) => check(value).map_or(Field::Unknown, Field::Known),
+            Self::Unknown => Field::Unknown,
+            Self::Withheld => Field::Withheld,
+        }
+    }
+}
+
+/// Whether the user asked for an item, only as its provider states it.
+#[allow(dead_code)] // No collector reads request status yet. Plan 08-08 removes this.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Requested {
+    ByUser,
+    Dependency,
+    NotRequested,
+    Unknown,
+}
+
+impl Requested {
+    fn name(self) -> &'static str {
+        match self {
+            Self::ByUser => "by-user",
+            Self::Dependency => "dependency",
+            Self::NotRequested => "not-requested",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Whether a unit is defined by a file of this user.
+#[allow(dead_code)] // No collector reads units yet. Plan 08-08 removes this.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Locality {
+    LocalFile,
+    Unknown,
+}
+
+impl Locality {
+    fn name(self) -> &'static str {
+        match self {
+            Self::LocalFile => "local-file",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// The facts about an item that can change without changing its identity. Collectors build
+/// it with `RawId`. Only a state with `SafeId` can be stored or printed.
+#[allow(dead_code)] // Later collectors construct the rest. Plan 08-08 removes this.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-pub(crate) enum LiveState {
-    Presence { presence: PresenceKind },
+pub(crate) enum LiveState<T = SafeId> {
+    Presence {
+        presence: PresenceKind,
+    },
+    Package {
+        versions: Field<Vec<T>>,
+        requested: Requested,
+        origin: Field<T>,
+    },
+    Unit {
+        state: Field<T>,
+        preset: Field<T>,
+        local: Locality,
+        /// Whether names of running instances were left out.
+        instances_withheld: bool,
+    },
+}
+
+impl LiveState<RawId> {
+    fn checked(&self, screen: &dyn Fn(&[u8]) -> bool) -> LiveState {
+        let one = |raw: &RawId| SafeId::checked(raw, screen);
+        match self {
+            Self::Presence { presence } => LiveState::Presence {
+                presence: *presence,
+            },
+            Self::Package {
+                versions,
+                requested,
+                origin,
+            } => LiveState::Package {
+                versions: versions.checked(|list| list.iter().map(one).collect()),
+                requested: *requested,
+                origin: origin.checked(one),
+            },
+            Self::Unit {
+                state,
+                preset,
+                local,
+                instances_withheld,
+            } => LiveState::Unit {
+                state: state.checked(one),
+                preset: preset.checked(one),
+                local: *local,
+                instances_withheld: *instances_withheld,
+            },
+        }
+    }
 }
 
 impl LiveState {
@@ -217,6 +348,8 @@ impl LiveState {
     pub(crate) fn describe(&self) -> String {
         match self {
             Self::Presence { presence } => presence.name().into(),
+            Self::Package { .. } => "package".into(),
+            Self::Unit { .. } => "unit".into(),
         }
     }
 }
@@ -227,7 +360,7 @@ pub(crate) struct RawItem {
     pub(crate) class: ItemClass,
     pub(crate) name: RawId,
     pub(crate) slot: Option<RawId>,
-    pub(crate) state: LiveState,
+    pub(crate) state: LiveState<RawId>,
 }
 
 /// The scanned machine. Its host name is never recorded.
@@ -278,6 +411,14 @@ impl Schema for Live {
 /// Checked collector output that is ready for the shared projection.
 pub(crate) struct LiveCapture(RawCapture<Live>);
 
+#[cfg(test)]
+impl LiveCapture {
+    /// The input of the shared projection and comparison.
+    pub(super) fn raw(&self) -> &RawCapture<Live> {
+        &self.0
+    }
+}
+
 /// The coverage of one scope after projection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ScopeOutcome {
@@ -326,7 +467,7 @@ pub(crate) fn live_capture(
                     _label: None,
                 },
             },
-            revision: RevisionEvidence::Observed(item.state),
+            revision: RevisionEvidence::Observed(item.state.checked(screen)),
             steps: Vec::new(),
             settings: Vec::new(),
         })

@@ -1,14 +1,42 @@
 //! Scans of synthetic hosts through the real argument parser and the real registry.
 
+mod engine;
 mod presence;
 mod selection;
 
 use super::{CollectorSpec, ScanEnv, registry, run_with};
 use crate::cli::{Cli, Commands, ScanArgs};
-use crate::records::live::Collector;
+use crate::records::live::{
+    Collector, CollectorScope, ItemClass, LiveScope, LiveState, PresenceKind, RawId, RawItem,
+};
 use clap::Parser;
 use serde_json::Value;
 use std::path::Path;
+use std::time::Duration;
+
+const FLATPAK_SYSTEM: CollectorScope = CollectorScope {
+    collector: Collector::Flatpak,
+    scope: LiveScope::System,
+};
+const FLATPAK_USER: CollectorScope = CollectorScope {
+    collector: Collector::Flatpak,
+    scope: LiveScope::User,
+};
+
+/// The time limit of a fake collector that finishes on its own. It never comes near it.
+const LIMIT: Duration = Duration::from_secs(30);
+
+fn fake_item(at: CollectorScope, name: &'static str) -> RawItem {
+    RawItem {
+        at,
+        class: ItemClass::Applications,
+        name: RawId::label(name),
+        slot: None,
+        state: LiveState::Presence {
+            presence: PresenceKind::File,
+        },
+    }
+}
 
 fn scan_args(flags: &[&str]) -> ScanArgs {
     let cli = Cli::try_parse_from(["ude", "scan"].iter().chain(flags)).expect("valid scan flags");

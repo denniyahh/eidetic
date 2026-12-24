@@ -5,16 +5,16 @@ milestone_name: Discovery and Version Control
 current_phase: 08
 current_phase_name: System discovery
 status: executing
-stopped_at: Completed 08-02-PLAN.md
-last_updated: "2026-12-24T20:22:16.311Z"
+stopped_at: Completed 08-04-PLAN.md
+last_updated: "2026-12-24T20:49:26.458Z"
 last_activity: 2026-12-24
 last_activity_desc: Phase 08 execution started
-state_head: d399528dd5a2ab62373d2fe7eac7ea70d0ca4d34
+state_head: 62fdac78627b74291aad2777cca2557a1779c4e6
 progress:
   total_phases: 9
   completed_phases: 3
   total_plans: 19
-  completed_plans: 11
+  completed_plans: 12
   percent: 33
 ---
 
@@ -31,7 +31,7 @@ See [PROJECT.md](PROJECT.md), updated 2026-12-23, and the [milestone strategy](M
 ## Current Position
 
 Phase: 08 (System discovery) — EXECUTING
-Plan: 3 of 10
+Plan: 4 of 10
 Status: Ready to execute
 Last activity: 2026-12-24 — Phase 08 execution started
 Progress: [████████████████████] 9/9 plans ([███░░░░░░░] 33% of phases)
@@ -76,6 +76,8 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 08]: [auto] Report a scope that no collector declared as failed — Only the five D-06 statuses can then be printed.
 - [Phase 08]: [auto] Report a home directory that does not exist as failed with home-unknown — An unmounted home would otherwise read as removed contents, which D-06 forbids.
 - [Phase 08]: [auto] Print NAME/SCOPE in the hint on a coverage row — The hint must leave out that row and no other. Item hints keep the collector name.
+- [Phase 08]: [auto] Leave out an item whose manifest name is unsafe and count it as a withheld identity — That state has no other fact to keep.
+- [Phase 08]: [auto] Store an empty version list as unknown — It names no version, and the contract version 2 encoding is costly to change later.
 
 ### Quick Tasks Completed
 
@@ -85,8 +87,8 @@ Progress: [████████████████████] 9/9 pla
 
 ## Session Continuity
 
-Last session: 2026-12-24T20:22:16.036Z
-Stopped at: Completed 08-02-PLAN.md
+Last session: 2026-12-24T20:49:26.181Z
+Stopped at: Completed 08-04-PLAN.md
 Resume file: None
 
 The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEOUT.md) records the merged implementation and verification. The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) retains the earlier DevFlow history.
@@ -103,3 +105,4 @@ The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEO
 | Phase 06 P03 | 12min | 2 tasks | 5 files |
 | Phase 08 P01 | 15min | 2 tasks | 9 files |
 | Phase 08 P02 | 17min | 2 tasks | 9 files |
+| Phase 08 P04 | 23min | 2 tasks | 3 files |

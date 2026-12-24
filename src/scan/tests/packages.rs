@@ -3,11 +3,13 @@ use crate::records::CoverageStatus;
 use crate::records::live::Collector;
 use crate::scan::coverage::CoverageReason;
 use crate::scan::engine::Budget;
+use crate::scan::host::{EntryKind, Reasons, collect_entries};
 use crate::scan::tests::Scan;
 use crate::scan::tests::support::{Denied, FakeHost};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io;
 use std::os::unix::fs::symlink;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
@@ -373,6 +375,52 @@ fn tool_boundary_flags_output_over_its_limit() {
     }
 }
 
+/// The system can fail for one entry of a directory it lists.
+#[test]
+fn tool_boundary_counts_entries_it_cannot_examine() {
+    let host = FakeHost::new();
+    let directory = fs::metadata(host.path("home")).unwrap().file_type();
+    let found = |name: &str| Ok((name.into(), directory));
+    let failed = || Err(io::Error::other("private marker"));
+    let listed = |entries: Vec<_>, limit| {
+        let listing = collect_entries(entries.into_iter(), limit);
+        let mut reasons = Reasons::new();
+        let (names, whole) = listing.names(EntryKind::Directory, &mut reasons);
+        (
+            listing.unreadable,
+            listing.is_empty(),
+            names,
+            whole,
+            reasons,
+        )
+    };
+
+    let entries = || vec![found("example-b"), failed(), found("example-a"), failed()];
+    let names = ["example-a", "example-b"].map(String::from).to_vec();
+    let unreadable = Reasons::from([CoverageReason::ItemsUnreadable]);
+    assert_eq!(
+        listed(entries(), 4),
+        (2, false, names.clone(), false, unreadable.clone())
+    );
+    // A failed entry counts towards the limit like any other.
+    let both = Reasons::from([
+        CoverageReason::ItemsUnreadable,
+        CoverageReason::LimitReached,
+    ]);
+    assert_eq!(listed(entries(), 3), (1, false, names.clone(), false, both));
+
+    assert_eq!(
+        listed(vec![failed()], 4),
+        (1, false, Vec::new(), false, unreadable)
+    );
+    assert_eq!(
+        listed(Vec::new(), 4),
+        (0, true, Vec::new(), true, Reasons::new())
+    );
+    let readable = vec![found("example-a"), found("example-b")];
+    assert_eq!(listed(readable, 2), (0, false, names, true, Reasons::new()));
+}
+
 /// Distributions link a tool to its versioned name.
 #[test]
 fn tool_boundary_accepts_a_versioned_name() {
@@ -733,6 +781,18 @@ fn flatpak_fresh_user_scope_is_not_run() {
     host.scan(Collector::Flatpak);
     let calls = host.calls("flatpak").unwrap();
     assert!(calls.contains("--user"), "a repository makes it run");
+}
+
+/// Permission overrides can be stored before anything is installed.
+#[test]
+fn flatpak_user_directory_without_a_repository_is_not_run() {
+    let host = flatpak_host();
+    fs::remove_dir_all(host.path(USER)).unwrap();
+    host.file(&format!("{USER}/overrides/org.example.Editor"), "");
+    let scan = host.scan(Collector::Flatpak);
+    assert!(scope_items(&scan, "user", "complete", &[]).is_empty());
+    let calls = host.calls("flatpak").expect("the system scope ran");
+    assert!(!calls.contains("--user"), "{calls}");
 }
 
 /// Applications without a repository are a broken installation and not an empty one.

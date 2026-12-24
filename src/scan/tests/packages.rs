@@ -4,9 +4,11 @@ use crate::records::live::Collector;
 use crate::scan::coverage::CoverageReason;
 use crate::scan::engine::Budget;
 use crate::scan::tests::Scan;
-use crate::scan::tests::support::FakeHost;
+use crate::scan::tests::support::{Denied, FakeHost};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -487,4 +489,462 @@ fn tool_boundary_skips_shims() {
     }
     assert!(host.calls("real").is_some(), "the real tool runs");
     assert_coverage(&scan, "complete", &[]);
+}
+
+const SYSTEM: &str = "system/var/lib/flatpak";
+const USER: &str = "home/.local/share/flatpak";
+const EDITOR_ROW: &str = "org.example.Editor\t1.2.0\tstable\tx86_64\texample-remote";
+const VIEWER_ROW: &str = "org.example.Viewer\t3.0\tstable\tx86_64\texample-remote";
+
+/// Puts an application into the directories of an installation, as Flatpak lays them out.
+fn install(host: &FakeHost, installation: &str, id: &str) {
+    let app = host.path(installation).join("app").join(id);
+    let branch = app.join("x86_64/stable");
+    fs::create_dir_all(branch.join("example-commit")).unwrap();
+    symlink("example-commit", branch.join("active")).unwrap();
+    symlink("x86_64/stable", app.join("current")).unwrap();
+    fs::create_dir_all(host.path(installation).join("repo")).unwrap();
+}
+
+/// A fake flatpak that logs its arguments. Like the real one, it prints nothing and exits 0
+/// when it cannot read the installation.
+fn flatpak(host: &FakeHost, system: &str, user: &str) {
+    let log = host.path("calls/flatpak");
+    let list = |installation: &str, rows: &str| {
+        let apps = host.path(installation).join("app");
+        let rows = if rows.is_empty() {
+            ":".into()
+        } else {
+            print(rows)
+        };
+        format!("if [ -r '{}' ]; then {rows}; fi", apps.display())
+    };
+    host.script(
+        "bin/flatpak",
+        &format!(
+            "printf '%s\\n' \"$*\" >> '{}'\ncase \"$*\" in\n*--system*) {} ;;\n*--user*) {} ;;\nesac",
+            log.display(),
+            list(SYSTEM, system),
+            list(USER, user),
+        ),
+    );
+}
+
+/// The same application in both scopes.
+fn flatpak_host() -> FakeHost {
+    let host = FakeHost::new();
+    install(&host, SYSTEM, "org.example.Editor");
+    install(&host, USER, "org.example.Editor");
+    flatpak(&host, EDITOR_ROW, EDITOR_ROW);
+    host
+}
+
+/// The items of one scope, after a check of its coverage.
+fn scope_items<'a>(scan: &'a Scan, scope: &str, status: &str, reasons: &[&str]) -> Vec<&'a Value> {
+    let rows = scan.rows("coverage");
+    let row = rows.iter().find(|row| row["scope"] == scope);
+    let row = row.unwrap_or_else(|| panic!("{scope} has a coverage row\n{}", scan.text));
+    assert_eq!(row["status"], status, "{scope}\n{}", scan.text);
+    assert_eq!(row["reasons"], json!(reasons), "{scope}\n{}", scan.text);
+    for report in [&scan.text, &scan.json.to_string()] {
+        assert!(!report.contains("private marker"), "{report}");
+    }
+    let items = scan.rows("items").iter();
+    items.filter(|item| item["scope"] == scope).collect()
+}
+
+fn names<'a>(items: &[&'a Value]) -> Vec<&'a str> {
+    items
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect()
+}
+
+/// Every path below `root` with the content of each file.
+fn tree(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    walkdir::WalkDir::new(root)
+        .into_iter()
+        .map(|entry| {
+            let entry = entry.expect("walk the synthetic host");
+            let content = entry
+                .file_type()
+                .is_file()
+                .then(|| fs::read(entry.path()).unwrap());
+            (entry.path().to_path_buf(), content)
+        })
+        .collect()
+}
+
+#[test]
+fn flatpak_denied_installation_is_failed() {
+    let host = flatpak_host();
+    let readable = host.scan(Collector::Flatpak);
+    for (scope, other, installation) in [("system", "user", SYSTEM), ("user", "system", USER)] {
+        for below in ["", "app"] {
+            let Some(denied) = Denied::new(&host.path(installation).join(below)) else {
+                return;
+            };
+            let _ = fs::remove_file(host.path("calls/flatpak"));
+            let scan = host.scan(Collector::Flatpak);
+            let coverage = scan.rows("coverage");
+            let row = coverage.iter().find(|row| row["scope"] == scope).unwrap();
+            assert_ne!(
+                row["status"], "complete",
+                "a denied installation is not complete"
+            );
+            let items = scope_items(&scan, scope, "failed", &["access-denied"]);
+            assert!(items.is_empty(), "{}", scan.text);
+            assert_eq!(scope_items(&scan, other, "complete", &[]).len(), 1);
+            let calls = host.calls("flatpak").expect("the other scope ran");
+            assert!(!calls.contains(&format!("--{scope}")), "{calls}");
+
+            drop(denied);
+            let restored = host.scan(Collector::Flatpak);
+            assert_eq!(
+                restored.json["digest"], readable.json["digest"],
+                "restored access restores the same result"
+            );
+        }
+    }
+    assert_eq!(scope_items(&readable, "system", "complete", &[]).len(), 1);
+    assert_eq!(scope_items(&readable, "user", "complete", &[]).len(), 1);
+}
+
+#[test]
+fn flatpak_reports_both_scopes() {
+    let host = flatpak_host();
+    let scan = host.scan(Collector::Flatpak);
+    for scope in ["system", "user"] {
+        let items = scope_items(&scan, scope, "complete", &[]);
+        assert_eq!(names(&items), ["org.example.Editor"], "{scope}");
+        assert_eq!(items[0]["class"], "applications");
+        assert_eq!(items[0]["slot"], "x86_64/stable");
+        assert_eq!(
+            items[0]["state"],
+            json!({
+                "kind": "package",
+                "versions": {"known": ["1.2.0"]},
+                "requested": "unknown",
+                "origin": {"known": "example-remote"},
+            })
+        );
+    }
+    assert_eq!(scan.rows("items").len(), 2, "the scopes are not merged");
+
+    let calls = host.calls("flatpak").expect("flatpak ran");
+    let calls: BTreeSet<_> = calls.lines().collect();
+    let columns = "--columns=application,version,branch,arch,origin";
+    assert_eq!(
+        calls,
+        BTreeSet::from([
+            format!("list --app --system {columns}").as_str(),
+            format!("list --app --user {columns}").as_str(),
+        ])
+    );
+}
+
+/// Many applications state no version.
+#[test]
+fn flatpak_empty_fields_are_unknown() {
+    let host = flatpak_host();
+    flatpak(&host, "org.example.Editor\t\tstable\tx86_64\t", "");
+    let scan = host.scan(Collector::Flatpak);
+    let items = scope_items(&scan, "system", "complete", &[]);
+    assert_eq!(names(&items), ["org.example.Editor"]);
+    assert_eq!(items[0]["state"]["versions"], "unknown");
+    assert_eq!(items[0]["state"]["origin"], "unknown");
+}
+
+#[test]
+fn flatpak_missing_row_is_partial() {
+    let host = flatpak_host();
+    install(&host, SYSTEM, "org.example.Viewer");
+    let mismatch = |host: &FakeHost| {
+        let scan = host.scan(Collector::Flatpak);
+        let items = scope_items(&scan, "system", "partial", &["count-mismatch"]);
+        assert_eq!(names(&items), ["org.example.Editor"], "the row is kept");
+        assert_eq!(scope_items(&scan, "user", "complete", &[]).len(), 1);
+    };
+    mismatch(&host);
+
+    // The number of rows is right here, but one application is still missing.
+    flatpak(&host, &format!("{EDITOR_ROW}\n{EDITOR_ROW}"), EDITOR_ROW);
+    mismatch(&host);
+
+    flatpak(&host, &format!("{EDITOR_ROW}\n{VIEWER_ROW}"), EDITOR_ROW);
+    let whole = host.scan(Collector::Flatpak);
+    let items = scope_items(&whole, "system", "complete", &[]);
+    assert_eq!(names(&items), ["org.example.Editor", "org.example.Viewer"]);
+
+    // Flatpak does not list a branch that is not deployed.
+    let app = host.path(SYSTEM).join("app/org.example.Viewer/x86_64");
+    fs::remove_file(app.join("stable/active")).unwrap();
+    flatpak(&host, EDITOR_ROW, EDITOR_ROW);
+    let inactive = host.scan(Collector::Flatpak);
+    let items = scope_items(&inactive, "system", "complete", &[]);
+    assert_eq!(names(&items), ["org.example.Editor"]);
+}
+
+#[test]
+fn flatpak_unreadable_level_is_partial() {
+    for below in ["", "x86_64", "x86_64/stable"] {
+        let host = flatpak_host();
+        install(&host, SYSTEM, "org.example.Viewer");
+        flatpak(&host, &format!("{EDITOR_ROW}\n{VIEWER_ROW}"), EDITOR_ROW);
+        let viewer = host.path(SYSTEM).join("app/org.example.Viewer");
+        let Some(_denied) = Denied::new(&viewer.join(below)) else {
+            return;
+        };
+        let scan = host.scan(Collector::Flatpak);
+        let reasons = ["items-unreadable", "count-mismatch"];
+        let items = scope_items(&scan, "system", "partial", &reasons);
+        assert_eq!(items.len(), 2, "the rows are kept");
+
+        // The tool leaves out what it cannot read, and then the two lists agree.
+        flatpak(&host, EDITOR_ROW, EDITOR_ROW);
+        let scan = host.scan(Collector::Flatpak);
+        let items = scope_items(&scan, "system", "partial", &["items-unreadable"]);
+        assert_eq!(names(&items), ["org.example.Editor"]);
+    }
+}
+
+#[test]
+fn flatpak_fresh_user_scope_is_not_run() {
+    let host = FakeHost::new();
+    // The real command creates a repository in a fresh home.
+    let repository = host.path(USER).join("repo");
+    let script = format!(
+        "echo \"$*\" >> '{}'; case \"$*\" in *--user*) /bin/mkdir -p '{}' ;; esac",
+        host.path("calls/flatpak").display(),
+        repository.display()
+    );
+    host.script("bin/flatpak", &script);
+    fs::create_dir_all(host.path(SYSTEM)).unwrap();
+    let before = tree(&host.path("home"));
+    let scan = host.scan(Collector::Flatpak);
+    for scope in ["system", "user"] {
+        assert!(scope_items(&scan, scope, "complete", &[]).is_empty());
+    }
+    let calls = host.calls("flatpak").expect("the system scope ran");
+    assert!(!calls.contains("--user"), "{calls}");
+    assert_eq!(tree(&host.path("home")), before, "the home is unchanged");
+
+    fs::create_dir_all(&repository).unwrap();
+    host.scan(Collector::Flatpak);
+    let calls = host.calls("flatpak").unwrap();
+    assert!(calls.contains("--user"), "a repository makes it run");
+}
+
+/// Applications without a repository are a broken installation and not an empty one.
+#[test]
+fn flatpak_applications_without_a_repository_are_partial() {
+    let host = flatpak_host();
+    fs::remove_dir(host.path(USER).join("repo")).unwrap();
+    let scan = host.scan(Collector::Flatpak);
+    assert!(scope_items(&scan, "user", "partial", &["count-mismatch"]).is_empty());
+    let calls = host.calls("flatpak").expect("the system scope ran");
+    assert!(!calls.contains("--user"), "{calls}");
+}
+
+#[test]
+fn flatpak_absent_system_installation_is_not_run() {
+    let host = flatpak_host();
+    fs::remove_dir_all(host.path(SYSTEM)).unwrap();
+    let scan = host.scan(Collector::Flatpak);
+    assert!(scope_items(&scan, "system", "complete", &[]).is_empty());
+    let calls = host.calls("flatpak").expect("the user scope ran");
+    assert!(!calls.contains("--system"), "{calls}");
+
+    // The target may be a disk that is not mounted.
+    symlink(host.path("work/absent"), host.path(SYSTEM)).unwrap();
+    let scan = host.scan(Collector::Flatpak);
+    assert!(scope_items(&scan, "system", "failed", &["items-unreadable"]).is_empty());
+}
+
+#[test]
+fn flatpak_extra_installations_are_partial() {
+    let mut host = flatpak_host();
+    let extra = "system/etc/flatpak/installations.d";
+    fs::create_dir_all(host.path(extra)).unwrap();
+    let scan = host.scan(Collector::Flatpak);
+    scope_items(&scan, "system", "complete", &[]);
+
+    host.file(&format!("{extra}/example.conf"), "private marker");
+    let scan = host.scan(Collector::Flatpak);
+    let items = scope_items(&scan, "system", "partial", &["extra-installations"]);
+    assert_eq!(items.len(), 1);
+    assert_eq!(scope_items(&scan, "user", "complete", &[]).len(), 1);
+
+    // They can exist without the default installation.
+    fs::rename(host.path(SYSTEM), host.path("work/flatpak")).unwrap();
+    let scan = host.scan(Collector::Flatpak);
+    assert!(scope_items(&scan, "system", "partial", &["extra-installations"]).is_empty());
+    fs::rename(host.path("work/flatpak"), host.path(SYSTEM)).unwrap();
+
+    if let Some(_denied) = Denied::new(&host.path(extra)) {
+        let scan = host.scan(Collector::Flatpak);
+        let items = scope_items(&scan, "system", "partial", &["access-denied"]);
+        assert_eq!(items.len(), 1);
+    }
+
+    host.set("FLATPAK_CONFIG_DIR", host.path("work/config"));
+    let scan = host.scan(Collector::Flatpak);
+    scope_items(&scan, "system", "complete", &[]);
+    host.file("work/config/installations.d/example.conf", "");
+    let scan = host.scan(Collector::Flatpak);
+    scope_items(&scan, "system", "partial", &["extra-installations"]);
+}
+
+#[test]
+fn flatpak_bad_output_is_failed() {
+    let assert_both = |scan: &Scan, reason: &str| {
+        for scope in ["system", "user"] {
+            assert!(scope_items(scan, scope, "failed", &[reason]).is_empty());
+        }
+    };
+    let four_fields = "org.example.Editor\t1.2.0\tstable\tx86_64";
+    for bad in [
+        four_fields.to_owned(),
+        format!("{EDITOR_ROW}\t"),
+        format!("{EDITOR_ROW}\n{four_fields}"),
+        format!("{EDITOR_ROW}\n"),
+        "private marker".to_owned(),
+    ] {
+        let host = flatpak_host();
+        flatpak(&host, &bad, &bad);
+        assert_both(&host.scan(Collector::Flatpak), "malformed-output");
+    }
+    let row = print(EDITOR_ROW);
+    for (script, reason) in [
+        (
+            format!("{row}; printf 'a\\tb\\tc\\td\\t\\377\\n'"),
+            "malformed-output",
+        ),
+        (
+            format!("{row}; printf '%4194304s' ''; exit 0"),
+            "output-limit",
+        ),
+        (
+            format!("{row}; echo 'private marker' >&2; exit 1"),
+            "provider-error",
+        ),
+    ] {
+        let host = flatpak_host();
+        host.script("bin/flatpak", &script);
+        assert_both(&host.scan(Collector::Flatpak), reason);
+    }
+    let hung = flatpak_host();
+    hung.script("bin/flatpak", &format!("{row}; exec /bin/sleep 30"));
+    let scan = hung.scan_within(Collector::Flatpak, Duration::from_millis(500));
+    assert_both(&scan, "timed-out");
+}
+
+#[test]
+fn flatpak_cache_stays_out_of_home() {
+    let host = flatpak_host();
+    let row = print(EDITOR_ROW);
+    let script = format!(
+        "echo cached > \"$XDG_CACHE_HOME/example\" && echo \"$XDG_CACHE_HOME\" >> '{}'; {row}",
+        host.path("calls/cache").display()
+    );
+    host.script("bin/flatpak", &script);
+    let before = tree(&host.path("home"));
+    let scan = host.scan(Collector::Flatpak);
+    for scope in ["system", "user"] {
+        assert_eq!(scope_items(&scan, scope, "complete", &[]).len(), 1);
+    }
+    assert_eq!(tree(&host.path("home")), before, "the home is unchanged");
+    let caches = host.calls("cache").expect("the cache is writable");
+    // Two scopes in two report formats.
+    assert_eq!(caches.lines().collect::<BTreeSet<_>>().len(), 4, "{caches}");
+    for cache in caches.lines() {
+        assert!(Path::new(cache).is_absolute(), "{cache}");
+        assert!(!Path::new(cache).exists(), "the cache is gone");
+        assert!(!scan.text.contains(cache), "{}", scan.text);
+    }
+}
+
+#[test]
+fn flatpak_missing_tool_is_unsupported() {
+    let host = flatpak_host();
+    fs::remove_file(host.path("bin/flatpak")).unwrap();
+    let scan = host.scan(Collector::Flatpak);
+    for scope in ["system", "user"] {
+        assert!(scope_items(&scan, scope, "unsupported", &["provider-missing"]).is_empty());
+    }
+}
+
+/// The scan reads the same installations as the tool, so both get the same variables.
+#[test]
+fn flatpak_variables_choose_the_installation() {
+    let environment = |host: &FakeHost| {
+        let log = host.path("calls/environment");
+        let _ = fs::remove_file(&log);
+        let row = print(EDITOR_ROW);
+        host.script(
+            "bin/flatpak",
+            &format!("export -p >> '{}'; {row}", log.display()),
+        );
+        let scan = host.scan(Collector::Flatpak);
+        let calls = host.calls("environment").expect("flatpak ran");
+        let variables: BTreeSet<String> = calls
+            .lines()
+            .filter_map(|line| line.strip_prefix("export "))
+            .filter(|line| line.starts_with("FLATPAK_") || line.starts_with("XDG_DATA"))
+            .map(|line| line.replace(['"', '\''], ""))
+            .collect();
+        (scan, variables)
+    };
+
+    let mut host = FakeHost::new();
+    install(&host, SYSTEM, "org.example.Editor");
+    install(&host, "work/data/flatpak", "org.example.Editor");
+    // A relative path would depend on the working directory.
+    host.set("FLATPAK_SYSTEM_DIR", "relative/system");
+    host.set("XDG_DATA_HOME", host.path("work/data"));
+    let (scan, variables) = environment(&host);
+    for scope in ["system", "user"] {
+        assert_eq!(scope_items(&scan, scope, "complete", &[]).len(), 1);
+    }
+    let set = |name: &str, below: &str| format!("{name}={}", host.path(below).display());
+    assert_eq!(
+        variables,
+        BTreeSet::from([set("XDG_DATA_HOME", "work/data")])
+    );
+
+    install(&host, "work/system", "org.example.Editor");
+    install(&host, "work/user", "org.example.Editor");
+    fs::remove_dir_all(host.path(SYSTEM)).unwrap();
+    fs::remove_dir_all(host.path("work/data/flatpak")).unwrap();
+    for (name, below) in [
+        ("FLATPAK_SYSTEM_DIR", "work/system"),
+        ("FLATPAK_USER_DIR", "work/user"),
+        ("FLATPAK_CONFIG_DIR", "work/config"),
+    ] {
+        host.set(name, host.path(below));
+    }
+    let (scan, variables) = environment(&host);
+    for scope in ["system", "user"] {
+        assert_eq!(scope_items(&scan, scope, "complete", &[]).len(), 1);
+    }
+    let set = |name: &str, below: &str| format!("{name}={}", host.path(below).display());
+    assert_eq!(
+        variables,
+        BTreeSet::from([
+            set("FLATPAK_CONFIG_DIR", "work/config"),
+            set("FLATPAK_SYSTEM_DIR", "work/system"),
+            set("FLATPAK_USER_DIR", "work/user"),
+            set("XDG_DATA_HOME", "work/data"),
+        ])
+    );
+}
+
+/// The home may be on a disk that is not mounted.
+#[test]
+fn flatpak_unknown_home_is_not_empty() {
+    let host = flatpak_host();
+    fs::rename(host.path("home"), host.path("work/home")).unwrap();
+    let scan = host.scan(Collector::Flatpak);
+    assert!(scope_items(&scan, "user", "failed", &["home-unknown"]).is_empty());
+    assert_eq!(scope_items(&scan, "system", "complete", &[]).len(), 1);
 }

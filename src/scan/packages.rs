@@ -14,12 +14,32 @@ const RPM_OSTREE_AT: CollectorScope = CollectorScope {
     collector: Collector::RpmOstree,
     scope: LiveScope::System,
 };
+const FLATPAK_SYSTEM_AT: CollectorScope = CollectorScope {
+    collector: Collector::Flatpak,
+    scope: LiveScope::System,
+};
+const FLATPAK_USER_AT: CollectorScope = CollectorScope {
+    collector: Collector::Flatpak,
+    scope: LiveScope::User,
+};
 
-pub(super) const SPECS: &[CollectorSpec] = &[CollectorSpec {
-    at: RPM_OSTREE_AT,
-    limit: Duration::from_secs(20),
-    collect: rpm_ostree,
-}];
+pub(super) const SPECS: &[CollectorSpec] = &[
+    CollectorSpec {
+        at: RPM_OSTREE_AT,
+        limit: Duration::from_secs(20),
+        collect: rpm_ostree,
+    },
+    CollectorSpec {
+        at: FLATPAK_SYSTEM_AT,
+        limit: Duration::from_secs(10),
+        collect: |_, _| Collected::complete(Vec::new()),
+    },
+    CollectorSpec {
+        at: FLATPAK_USER_AT,
+        limit: Duration::from_secs(10),
+        collect: |_, _| Collected::complete(Vec::new()),
+    },
+];
 
 /// The limit of each of the two tool calls.
 const CALL_LIMIT: Duration = Duration::from_secs(10);

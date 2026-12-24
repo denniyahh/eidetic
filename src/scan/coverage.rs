@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 pub(super) enum CoverageReason {
     AccessDenied,
     ItemsUnreadable,
+    RootTooBroad,
     HomeUnknown,
 }
 
@@ -20,6 +21,7 @@ impl CoverageReason {
         match self {
             Self::AccessDenied => "access-denied",
             Self::ItemsUnreadable => "items-unreadable",
+            Self::RootTooBroad => "root-too-broad",
             Self::HomeUnknown => "home-unknown",
         }
     }

@@ -1,6 +1,7 @@
 //! Scans of synthetic hosts through the real argument parser and the real registry.
 
 mod presence;
+mod selection;
 
 use super::{CollectorSpec, ScanEnv, registry, run_with};
 use crate::cli::{Cli, Commands, ScanArgs};

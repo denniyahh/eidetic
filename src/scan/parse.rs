@@ -92,6 +92,37 @@ pub(super) fn rpm_rows(bytes: &[u8]) -> Result<RpmAnswer, Malformed> {
     Ok(answer)
 }
 
+/// One application that `flatpak list` printed.
+pub(super) struct FlatpakRow {
+    pub(super) id: String,
+    /// Empty when the application states no version.
+    pub(super) version: String,
+    pub(super) branch: String,
+    pub(super) arch: String,
+    pub(super) origin: String,
+}
+
+/// Parses rows of application, version, branch, architecture and origin. One other line means
+/// that the format is not the expected one, so no row counts.
+pub(super) fn flatpak_rows(bytes: &[u8]) -> Result<Vec<FlatpakRow>, Malformed> {
+    let text = std::str::from_utf8(bytes).map_err(|_| Malformed)?;
+    text.lines()
+        .map(|line| {
+            let fields: Vec<_> = line.split('\t').collect();
+            let [id, version, branch, arch, origin] = fields[..] else {
+                return Err(Malformed);
+            };
+            Ok(FlatpakRow {
+                id: id.into(),
+                version: version.into(),
+                branch: branch.into(),
+                arch: arch.into(),
+                origin: origin.into(),
+            })
+        })
+        .collect()
+}
+
 /// The approved fields of a Homebrew install receipt. Receipts often leave them out, and a
 /// field that is absent states nothing.
 #[derive(Deserialize)]

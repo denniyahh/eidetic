@@ -94,7 +94,7 @@ fn observe(
 
 /// Whether paths below the home can be examined. A home that does not exist is unknown and
 /// not empty, because it may be a disk that is not mounted.
-fn check_home(env: &ScanEnv) -> Result<(), CoverageReason> {
+pub(super) fn check_home(env: &ScanEnv) -> Result<(), CoverageReason> {
     // The trailing dot makes the lookup need search permission on the home itself.
     let inside = env.home_path(".").ok_or(CoverageReason::HomeUnknown)?;
     match fs::metadata(inside) {

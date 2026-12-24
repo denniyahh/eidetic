@@ -1,8 +1,9 @@
 //! How collectors reach the host, apart from the presence of fixed paths. Every child process
 //! and every read here has a limit.
 
-use super::{Budget, CoverageReason, ScanEnv};
+use super::{Budget, CoverageReason, ScanEnv, presence};
 use crate::process::{CappedError, OutputCaps, run_capped};
+use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -18,7 +19,7 @@ const OUTPUT_CAPS: OutputCaps = OutputCaps {
 
 /// One run of a tool. The arguments are fixed, apart from names the caller has checked.
 pub(super) struct ToolCall<'a> {
-    /// A path from [`resolve_tool`].
+    /// A path from [`resolve_tool`], or a program that is known not to be a shim.
     pub(super) program: &'a Path,
     pub(super) args: &'a [&'a OsStr],
     pub(super) limit: Duration,
@@ -104,6 +105,31 @@ pub(super) fn run_tool(
     }
 }
 
+/// The reasons a collector gathers while it reads.
+pub(super) type Reasons = BTreeSet<CoverageReason>;
+
+/// The directory in `variable`, or `name` in the user's data directory.
+pub(super) fn user_data_dir(
+    env: &ScanEnv,
+    variable: &str,
+    name: &str,
+) -> Result<PathBuf, CoverageReason> {
+    if let Some(directory) = env.absolute_var(variable) {
+        return Ok(directory);
+    }
+    match env.absolute_var("XDG_DATA_HOME") {
+        Some(data) => Ok(data.join(name)),
+        None => below_home(env, &format!(".local/share/{name}")),
+    }
+}
+
+/// A path below the home. An unreadable home is an error, because nothing below it can be
+/// called missing.
+pub(super) fn below_home(env: &ScanEnv, path: &str) -> Result<PathBuf, CoverageReason> {
+    presence::check_home(env)?;
+    env.home_path(path).ok_or(CoverageReason::HomeUnknown)
+}
+
 /// Why a path could not be read. It holds no text from the system.
 pub(super) enum FileIssue {
     Missing,
@@ -111,6 +137,18 @@ pub(super) enum FileIssue {
     NotRegular,
     TooLarge,
     Unreadable,
+}
+
+impl FileIssue {
+    /// Why the directory with this issue is not reported.
+    pub(super) fn directory_reason(self) -> CoverageReason {
+        match self {
+            Self::Denied => CoverageReason::AccessDenied,
+            Self::Missing | Self::NotRegular | Self::TooLarge | Self::Unreadable => {
+                CoverageReason::ItemsUnreadable
+            }
+        }
+    }
 }
 
 impl From<io::Error> for FileIssue {
@@ -166,6 +204,32 @@ pub(super) struct Listing {
     /// Whether there were more entries than allowed.
     pub(super) limit_reached: bool,
 }
+
+impl Listing {
+    /// The names of all entries of one kind, and whether that is all of them. Hidden entries
+    /// hold metadata.
+    pub(super) fn names(&self, kind: EntryKind, reasons: &mut Reasons) -> (Vec<String>, bool) {
+        let mut whole = self.unreadable == 0;
+        let mut names = Vec::new();
+        for row in self.rows.iter().filter(|row| row.kind == kind) {
+            match &row.name {
+                Some(name) if name.starts_with('.') => {}
+                Some(name) => names.push(name.clone()),
+                None => whole = false,
+            }
+        }
+        if !whole {
+            reasons.insert(CoverageReason::ItemsUnreadable);
+        }
+        if self.limit_reached {
+            reasons.insert(CoverageReason::LimitReached);
+        }
+        (names, whole && !self.limit_reached)
+    }
+}
+
+/// How many entries of one directory a collector reads.
+pub(super) const MAX_ENTRIES: usize = 20_000;
 
 /// Lists at most `max_entries` entries of a directory. `path` itself may be a link.
 pub(super) fn list_dir(path: &Path, max_entries: usize) -> Result<Listing, FileIssue> {

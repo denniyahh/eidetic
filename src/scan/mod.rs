@@ -2,6 +2,7 @@
 
 mod coverage;
 mod engine;
+mod packages;
 mod plan;
 mod presence;
 mod report;
@@ -19,6 +20,8 @@ use crate::records::live::{
 };
 use crate::records::{CoverageStatus, project_scan};
 use std::collections::BTreeMap;
+use std::env;
+use std::ffi::OsString;
 use std::io::{self, Write};
 #[cfg(test)]
 use std::path::Path;
@@ -26,12 +29,29 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+/// The environment variables a scan reads.
+const HOST_VARS: [&str; 9] = [
+    "PATH",
+    "XDG_RUNTIME_DIR",
+    "XDG_DATA_HOME",
+    "HOMEBREW_PREFIX",
+    "RUSTUP_HOME",
+    "MISE_DATA_DIR",
+    "FLATPAK_SYSTEM_DIR",
+    "FLATPAK_USER_DIR",
+    "FLATPAK_CONFIG_DIR",
+];
+
 /// The host values a scan depends on, read once.
 pub(super) struct ScanEnv {
     /// `None` when the home directory is unknown. Nothing stands in for it.
     pub(super) home: Option<PathBuf>,
     /// Seconds since the Unix epoch.
     pub(super) captured_at: u64,
+    /// The directory that holds the operating system. It is `/` outside tests.
+    pub(super) system_root: PathBuf,
+    /// The values of `HOST_VARS` that are set.
+    vars: BTreeMap<&'static str, OsString>,
 }
 
 impl ScanEnv {
@@ -43,21 +63,46 @@ impl ScanEnv {
             captured_at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |elapsed| elapsed.as_secs()),
+            system_root: PathBuf::from("/"),
+            vars: HOST_VARS
+                .into_iter()
+                .filter_map(|name| Some((name, env::var_os(name)?)))
+                .collect(),
         }
     }
 
-    /// A host below `root` whose home is `root/home`. Tests change fields on this value and
-    /// never build the struct themselves.
+    /// A host below `root` with `home`, `system` as the system root and `bin` as the only PATH
+    /// entry. Tests change fields on this value and never build the struct themselves.
     #[cfg(test)]
     pub(super) fn for_tests(root: &Path) -> Self {
         Self {
             home: Some(root.join("home")),
             captured_at: 1_700_000_000,
+            system_root: root.join("system"),
+            vars: BTreeMap::from([("PATH", root.join("bin").into())]),
         }
     }
 
     pub(super) fn home_path(&self, below_home: &str) -> Option<PathBuf> {
         self.home.as_ref().map(|home| home.join(below_home))
+    }
+
+    /// The path in `name`. `None` when it is unset, empty or relative.
+    pub(super) fn absolute_var(&self, name: &str) -> Option<PathBuf> {
+        self.vars
+            .get(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    }
+
+    pub(super) fn system_path(&self, below_root: &str) -> PathBuf {
+        self.system_root.join(below_root)
+    }
+
+    /// Where Homebrew installs. The fallback is its fixed prefix on Linux.
+    pub(super) fn homebrew_prefix(&self) -> PathBuf {
+        self.absolute_var("HOMEBREW_PREFIX")
+            .unwrap_or_else(|| self.system_path("home/linuxbrew/.linuxbrew"))
     }
 }
 
@@ -78,7 +123,7 @@ const PATH_LIMIT: Duration = Duration::from_secs(5);
 
 /// Every known collector and scope pair.
 fn registry() -> Vec<CollectorSpec> {
-    vec![
+    let presence = [
         CollectorSpec {
             at: presence::CONFIG_AT,
             limit: PATH_LIMIT,
@@ -89,7 +134,8 @@ fn registry() -> Vec<CollectorSpec> {
             limit: PATH_LIMIT,
             collect: |env, _| presence::directories(env),
         },
-    ]
+    ];
+    [packages::SPECS, &presence].concat()
 }
 
 /// Parses a value of `--include` or `--exclude` against the registry.

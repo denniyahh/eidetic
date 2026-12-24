@@ -167,6 +167,10 @@ pub(crate) struct SafeId(String);
 impl SafeId {
     const MAX_BYTES: usize = 255;
 
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+
     /// The only constructor. `screen` returns whether the bytes are free of secrets.
     fn checked(raw: &RawId, screen: &dyn Fn(&[u8]) -> bool) -> Option<Self> {
         let bytes = raw.text.as_bytes();
@@ -205,6 +209,16 @@ impl PresenceKind {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub(crate) enum LiveState {
     Presence { presence: PresenceKind },
+}
+
+impl LiveState {
+    /// The state as one line of text. It uses only fixed words and checked identifiers, so
+    /// text shows nothing that JSON withholds.
+    pub(crate) fn describe(&self) -> String {
+        match self {
+            Self::Presence { presence } => presence.name().into(),
+        }
+    }
 }
 
 /// One observation from a collector, before any check.

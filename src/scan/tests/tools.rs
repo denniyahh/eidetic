@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::process::Command;
+use std::time::Duration;
 
 /// The default prefix below the fake system root.
 const PREFIX: &str = "system/home/linuxbrew/.linuxbrew";
@@ -446,4 +447,423 @@ fn homebrew_unreadable_names_are_partial() {
         "a shorter version list would look like a removal"
     );
     assert_coverage(&version, "partial", &["items-unreadable"]);
+}
+
+const TOOLCHAINS: &str = "home/.rustup/toolchains";
+const INSTALLS: &str = "home/.local/share/mise/installs";
+const STABLE: &str = "stable-x86_64-unknown-linux-gnu";
+const RUSTC: &str = "echo 'rustc 1.90.0 (0000000 2026-01-01)'";
+
+/// A script that writes its arguments to `calls/NAME` and then runs `body`.
+fn recording(host: &FakeHost, name: &str, body: &str) -> String {
+    let log = host.path("calls").join(name);
+    format!("echo \"$*\" >> '{}'\n{body}", log.display())
+}
+
+fn rustc(host: &FakeHost, toolchain: &str, body: &str) {
+    host.script(&format!("{TOOLCHAINS}/{toolchain}/bin/rustc"), body);
+}
+
+fn mise(host: &FakeHost, tool: &str, version: &str) {
+    fs::create_dir_all(host.path(INSTALLS).join(tool).join(version)).unwrap();
+}
+
+/// The state of an item whose provider states only versions.
+fn only_versions(versions: &Value) -> Value {
+    json!({
+        "kind": "package",
+        "versions": versions,
+        "requested": "unknown",
+        "origin": "unknown",
+    })
+}
+
+#[test]
+fn runtime_rustup_toolchains() {
+    let mut host = FakeHost::new();
+    rustc(&host, STABLE, &recording(&host, "rustc", RUSTC));
+    rustc(&host, "1.89.0-example", "echo 'rustc 1.89.0'");
+    // Rustup keeps no toolchain in a file or a hidden directory.
+    host.file(&format!("{TOOLCHAINS}/example-file"), "");
+    fs::create_dir(host.path(TOOLCHAINS).join(".example-hidden")).unwrap();
+    let scan = host.scan(Collector::Rustup);
+    let stable = scan
+        .rows("items")
+        .iter()
+        .find(|item| item["name"] == STABLE);
+    assert_eq!(
+        stable.map(|item| &item["state"]["versions"]),
+        Some(&json!({"known": ["1.90.0"]})),
+        "the stable toolchain has its real version"
+    );
+    assert_eq!(names(&scan), ["1.89.0-example", STABLE]);
+    for (item, version) in scan.rows("items").iter().zip(["1.89.0", "1.90.0"]) {
+        assert_eq!(item["class"], "language-runtimes");
+        assert_eq!(item["scope"], "user");
+        assert_eq!(item["slot"], Value::Null);
+        assert_eq!(item["state"], only_versions(&json!({"known": [version]})));
+    }
+    assert_coverage(&scan, "complete", &[]);
+    // Once for each report format.
+    assert_eq!(
+        host.calls("rustc").as_deref(),
+        Some("--version\n--version\n")
+    );
+
+    fs::rename(host.path("home/.rustup"), host.path("work/rustup")).unwrap();
+    host.set("RUSTUP_HOME", host.path("work/rustup"));
+    assert_eq!(names(&host.scan(Collector::Rustup)).len(), 2);
+    host.set("RUSTUP_HOME", "relative/rustup");
+    let relative = host.scan(Collector::Rustup);
+    assert_coverage(&relative, "unsupported", &["provider-missing"]);
+}
+
+#[test]
+fn runtime_linked_toolchain_is_not_run() {
+    let host = FakeHost::new();
+    let script = recording(&host, "linked", RUSTC);
+    host.script("work/private-target/bin/rustc", &script);
+    fs::create_dir_all(host.path(TOOLCHAINS)).unwrap();
+    let toolchains = host.path(TOOLCHAINS);
+    symlink(
+        host.path("work/private-target"),
+        toolchains.join("example-linked"),
+    )
+    .unwrap();
+    let linked = host.scan(Collector::Rustup);
+    assert_eq!(
+        state(&linked, "example-linked"),
+        &only_versions(&json!("unknown"))
+    );
+    assert_eq!(names(&linked).len(), 1);
+    // The toolchain was seen. Its version is left out on purpose.
+    assert_coverage(&linked, "complete", &[]);
+
+    // A real toolchain can hold links too, for example to the proxies of rustup.
+    let target = host.path("work/private-target/bin");
+    fs::create_dir_all(toolchains.join("example-bin")).unwrap();
+    symlink(&target, toolchains.join("example-bin/bin")).unwrap();
+    fs::create_dir_all(toolchains.join("example-rustc/bin")).unwrap();
+    symlink(
+        target.join("rustc"),
+        toolchains.join("example-rustc/bin/rustc"),
+    )
+    .unwrap();
+    let inner = host.scan(Collector::Rustup);
+    for name in ["example-bin", "example-linked", "example-rustc"] {
+        assert_eq!(state(&inner, name)["versions"], "unknown", "{name}");
+    }
+    assert_coverage(&inner, "partial", &["version-unavailable"]);
+
+    assert_eq!(host.calls("linked"), None, "a linked compiler never runs");
+    for scan in [&linked, &inner] {
+        for report in [&scan.text, &scan.json.to_string()] {
+            assert!(!report.contains("private-target"), "{report}");
+        }
+    }
+}
+
+#[test]
+fn runtime_mise_versions() {
+    let mut host = FakeHost::new();
+    for (tool, version) in [
+        ("node", "24.2.0"),
+        ("node", "22.9.0"),
+        ("npm-example", "1.0"),
+        ("python", "3.14.1"),
+        ("go", "1.0"),
+        ("java", "1.0"),
+        ("ruby", "1.0"),
+        ("deno", "1.0"),
+        ("bun", "1.0"),
+        ("node-example", "1.0"),
+    ] {
+        mise(&host, tool, version);
+    }
+    let installs = host.path(INSTALLS);
+    symlink("./24.2.0", installs.join("node/latest")).unwrap();
+    symlink("node", installs.join("example-alias")).unwrap();
+    host.file(&format!("{INSTALLS}/node/.example-backend"), "");
+    // Nothing is installed here any more.
+    fs::create_dir(installs.join("example-removed")).unwrap();
+    let scan = host.scan(Collector::Mise);
+    assert_eq!(
+        state(&scan, "node"),
+        &only_versions(&json!({"known": ["22.9.0", "24.2.0"]})),
+        "a link is not a version"
+    );
+    let classes: Vec<_> = scan
+        .rows("items")
+        .iter()
+        .map(|item| {
+            assert_eq!(item["scope"], "user");
+            assert_eq!(item["slot"], Value::Null);
+            (
+                item["class"].as_str().unwrap(),
+                item["name"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        classes,
+        [
+            ("language-runtimes", "bun"),
+            ("language-runtimes", "deno"),
+            ("language-runtimes", "go"),
+            ("language-runtimes", "java"),
+            ("language-runtimes", "node"),
+            ("language-runtimes", "python"),
+            ("language-runtimes", "ruby"),
+            ("development-tools", "node-example"),
+            ("development-tools", "npm-example"),
+        ]
+    );
+    assert_coverage(&scan, "complete", &[]);
+
+    // The variables win in this order, and a relative path is ignored.
+    host.file("work/data/mise/installs/example-data/1.0/example", "");
+    host.file("work/mise/installs/example-mise/1.0/example", "");
+    host.set("XDG_DATA_HOME", host.path("work/data"));
+    assert_eq!(names(&host.scan(Collector::Mise)), ["example-data"]);
+    host.set("MISE_DATA_DIR", "relative/mise");
+    assert_eq!(names(&host.scan(Collector::Mise)), ["example-data"]);
+    host.set("MISE_DATA_DIR", host.path("work/mise"));
+    assert_eq!(names(&host.scan(Collector::Mise)), ["example-mise"]);
+}
+
+#[test]
+fn runtime_mise_unreadable_tool_is_partial() {
+    let host = FakeHost::new();
+    mise(&host, "node", "24.2.0");
+    mise(&host, "python", "3.14.1");
+    let Some(_denied) = Denied::new(&host.path(INSTALLS).join("node")) else {
+        return;
+    };
+    let scan = host.scan(Collector::Mise);
+    assert_eq!(state(&scan, "node")["versions"], "unknown");
+    assert_eq!(
+        state(&scan, "python")["versions"],
+        json!({"known": ["3.14.1"]})
+    );
+    assert_coverage(&scan, "partial", &["items-unreadable"]);
+}
+
+/// Only Linux file systems accept such a name.
+#[cfg(target_os = "linux")]
+#[test]
+fn runtime_unreadable_names_are_partial() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let bad = OsStr::from_bytes(b"example-\xff");
+
+    let host = FakeHost::new();
+    rustc(&host, STABLE, RUSTC);
+    mise(&host, "node", "24.2.0");
+    fs::create_dir(host.path(INSTALLS).join("node").join(bad)).unwrap();
+    let tool = host.scan(Collector::Mise);
+    assert_eq!(state(&tool, "node")["versions"], "unknown");
+    assert_coverage(&tool, "partial", &["items-unreadable"]);
+
+    let toolchain = host.path(TOOLCHAINS).join(bad);
+    symlink(host.path("work"), &toolchain).unwrap();
+    let linked = host.scan(Collector::Rustup);
+    assert_eq!(names(&linked), [STABLE]);
+    assert_coverage(&linked, "partial", &["items-unreadable"]);
+    fs::remove_file(&toolchain).unwrap();
+    fs::create_dir(&toolchain).unwrap();
+    let real = host.scan(Collector::Rustup);
+    assert_eq!(names(&real), [STABLE]);
+    assert_coverage(&real, "partial", &["items-unreadable"]);
+}
+
+#[test]
+fn runtime_python_and_node_versions() {
+    let host = FakeHost::new();
+    host.script(
+        "bin/python3",
+        &recording(&host, "python", "echo 'Python 3.14.1'"),
+    );
+    host.script("bin/node", &recording(&host, "node", "echo v24.2.0"));
+    for (collector, name, version) in [
+        (Collector::Python, "python", "3.14.1"),
+        (Collector::Node, "node", "24.2.0"),
+    ] {
+        let scan = host.scan(collector);
+        assert_eq!(names(&scan), [name]);
+        let item = &scan.rows("items")[0];
+        assert_eq!(item["class"], "language-runtimes");
+        assert_eq!(item["scope"], "system");
+        assert_eq!(item["slot"], Value::Null);
+        assert_eq!(item["state"], only_versions(&json!({"known": [version]})));
+        assert_coverage(&scan, "complete", &[]);
+        assert_eq!(host.calls(name).as_deref(), Some("--version\n--version\n"));
+    }
+}
+
+#[test]
+fn runtime_unparsed_version_keeps_the_item() {
+    for (collector, path, name, prefix) in [
+        (Collector::Node, "bin/node".to_owned(), "node", "v"),
+        (Collector::Python, "bin/python3".into(), "python", "Python "),
+        (
+            Collector::Rustup,
+            format!("{TOOLCHAINS}/{STABLE}/bin/rustc"),
+            STABLE,
+            "rustc ",
+        ),
+    ] {
+        for text in [
+            "private marker".to_owned(),
+            String::new(),
+            prefix.to_owned(),
+            "1.0.0".to_owned(),
+            format!("{prefix}next"),
+            format!(" {prefix}1.0.0"),
+            format!("{prefix}1.0.0\nprivate marker"),
+            format!("private marker\n{prefix}1.0.0"),
+            format!("{prefix}1.0.0\\377"),
+        ] {
+            let host = FakeHost::new();
+            host.script(&path, &format!("printf '{}\\n'", text.replace('\n', "\\n")));
+            let scan = host.scan(collector);
+            assert_eq!(names(&scan), [name], "{text:?}");
+            assert_eq!(state(&scan, name)["versions"], "unknown", "{text:?}");
+            assert_coverage(&scan, "partial", &["malformed-output"]);
+            for report in [&scan.text, &scan.json.to_string()] {
+                assert!(!report.contains("private marker"), "{report}");
+            }
+        }
+        // The control: the same script with a valid line.
+        let host = FakeHost::new();
+        host.script(&path, &format!("echo '{prefix}1.0.0'"));
+        let scan = host.scan(collector);
+        assert_eq!(state(&scan, name)["versions"], json!({"known": ["1.0.0"]}));
+        assert_coverage(&scan, "complete", &[]);
+    }
+}
+
+#[test]
+fn runtime_failed_call_keeps_the_item() {
+    for (body, reason) in [
+        ("echo v24.2.0; exit 1", "provider-error"),
+        ("echo v24.2.0; printf '%4194304s' ''", "output-limit"),
+        ("echo v24.2.0; exec /bin/sleep 30", "timed-out"),
+    ] {
+        let host = FakeHost::new();
+        host.script("bin/node", body);
+        let scan = host.scan_within(Collector::Node, Duration::from_secs(1));
+        assert_eq!(names(&scan), ["node"]);
+        assert_eq!(state(&scan, "node")["versions"], "unknown");
+        assert_coverage(&scan, "partial", &[reason]);
+    }
+}
+
+/// The hung toolchain comes first and has the real limits, so that it also shows how much time
+/// is left for the others.
+#[test]
+fn runtime_failed_toolchain_keeps_the_others() {
+    let host = FakeHost::new();
+    rustc(&host, "a-hung", &format!("{RUSTC}; exec /bin/sleep 30"));
+    fs::create_dir_all(host.path(TOOLCHAINS).join("b-empty")).unwrap();
+    rustc(&host, STABLE, RUSTC);
+    let scan = host.scan(Collector::Rustup);
+    assert_eq!(names(&scan), ["a-hung", "b-empty", STABLE]);
+    assert_eq!(state(&scan, "a-hung")["versions"], "unknown");
+    assert_eq!(state(&scan, "b-empty")["versions"], "unknown");
+    assert_eq!(
+        state(&scan, STABLE)["versions"],
+        json!({"known": ["1.90.0"]}),
+        "the healthy toolchain keeps its version"
+    );
+    assert_coverage(&scan, "partial", &["timed-out", "version-unavailable"]);
+}
+
+#[test]
+fn runtime_managers_are_never_run() {
+    let mut host = FakeHost::new();
+    rustc(&host, STABLE, RUSTC);
+    mise(&host, "node", "24.2.0");
+    let managers = ["mise", "rustup", "cargo", "rustc"];
+    for name in managers {
+        let script = recording(&host, name, "echo 'rustc 0.0.1'");
+        host.script(&format!("bin/{name}"), &script);
+        host.script(&format!("home/.cargo/bin/{name}"), &script);
+    }
+    let shims = "home/.local/share/mise/shims";
+    for (name, version) in [("node", "v0.0.1"), ("python3", "Python 0.0.1")] {
+        let script = recording(&host, "shim", &format!("echo '{version}'"));
+        host.script(&format!("{shims}/{name}"), &script);
+        host.script(&format!("{INSTALLS}/node/24.2.0/bin/{name}"), &script);
+    }
+    let path = [
+        host.path(shims),
+        host.path(INSTALLS).join("node/24.2.0/bin"),
+        host.path("home/.cargo/bin"),
+        host.path("bin"),
+    ];
+    host.set("PATH", std::env::join_paths(path).unwrap());
+
+    let rustup = host.scan(Collector::Rustup);
+    let mise = host.scan(Collector::Mise);
+    let python = host.scan(Collector::Python);
+    let node = host.scan(Collector::Node);
+    for name in managers.into_iter().chain(["shim"]) {
+        assert_eq!(host.calls(name), None, "{name} never runs");
+    }
+    assert_eq!(
+        state(&rustup, STABLE)["versions"],
+        json!({"known": ["1.90.0"]})
+    );
+    assert_eq!(names(&mise), ["node"]);
+    for shimmed in [&python, &node] {
+        assert_eq!(names(shimmed), [] as [&str; 0]);
+        assert_coverage(shimmed, "unsupported", &["provider-missing"]);
+    }
+
+    // The fakes do record a call.
+    for (path, name) in [("bin/mise", "mise"), (&format!("{shims}/node"), "shim")] {
+        let ran = Command::new(host.path(path)).status().unwrap();
+        assert!(ran.success());
+        assert!(host.calls(name).is_some());
+    }
+}
+
+#[test]
+fn runtime_missing_and_denied() {
+    let host = FakeHost::new();
+    for collector in [
+        Collector::Rustup,
+        Collector::Mise,
+        Collector::Python,
+        Collector::Node,
+    ] {
+        let scan = host.scan(collector);
+        assert_eq!(names(&scan), [] as [&str; 0]);
+        assert_coverage(&scan, "unsupported", &["provider-missing"]);
+    }
+
+    rustc(&host, STABLE, RUSTC);
+    mise(&host, "node", "24.2.0");
+    for (collector, directory) in [(Collector::Rustup, TOOLCHAINS), (Collector::Mise, INSTALLS)] {
+        let readable = host.scan(collector);
+        assert_eq!(names(&readable).len(), 1);
+        let directory = host.path(directory);
+        for denied in [&*directory, directory.parent().unwrap()] {
+            let Some(denied) = Denied::new(denied) else {
+                return;
+            };
+            let scan = host.scan(collector);
+            assert_eq!(names(&scan), [] as [&str; 0]);
+            assert_coverage(&scan, "failed", &["access-denied"]);
+            drop(denied);
+            let restored = host.scan(collector);
+            assert_eq!(restored.json["digest"], readable.json["digest"]);
+        }
+    }
+
+    // The home may be on a disk that is not mounted.
+    fs::rename(host.path("home"), host.path("work/home")).unwrap();
+    for collector in [Collector::Rustup, Collector::Mise] {
+        assert_coverage(&host.scan(collector), "failed", &["home-unknown"]);
+    }
 }

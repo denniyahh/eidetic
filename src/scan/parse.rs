@@ -91,3 +91,27 @@ pub(super) fn rpm_rows(bytes: &[u8]) -> Result<RpmAnswer, Malformed> {
     }
     Ok(answer)
 }
+
+/// The approved fields of a Homebrew install receipt. Receipts often leave them out, and a
+/// field that is absent states nothing.
+#[derive(Deserialize)]
+pub(super) struct HomebrewReceipt {
+    pub(super) installed_on_request: Option<bool>,
+    pub(super) installed_as_dependency: Option<bool>,
+    source: Option<ReceiptSource>,
+}
+
+#[derive(Deserialize)]
+struct ReceiptSource {
+    tap: Option<String>,
+}
+
+impl HomebrewReceipt {
+    pub(super) fn tap(&self) -> Option<&str> {
+        self.source.as_ref()?.tap.as_deref()
+    }
+}
+
+pub(super) fn homebrew_receipt(bytes: &[u8]) -> Result<HomebrewReceipt, Malformed> {
+    serde_json::from_slice(bytes).map_err(|_| Malformed)
+}

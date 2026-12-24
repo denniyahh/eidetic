@@ -1280,6 +1280,16 @@ fn test_scan_cli_directories_round_trip() {
     let before = (snapshot_tree(&home), snapshot_tree(&work));
 
     let (json, report) = scan_json(root.path());
+    let text = scan_stdout(root.path(), &[]);
+    for private in [
+        "private-marker-home",
+        root.path().to_str().unwrap(),
+        root.path().canonicalize().unwrap().to_str().unwrap(),
+    ] {
+        assert!(!json.contains(private), "JSON omits the home path: {json}");
+        assert!(!text.contains(private), "text omits the home path: {text}");
+    }
+
     assert_eq!(report["schema_revision"], 1);
     assert_eq!(report["stability"], "provisional");
     assert_eq!(
@@ -1336,7 +1346,6 @@ fn test_scan_cli_directories_round_trip() {
     assert_eq!(coverage[0]["items"], 9);
     assert_eq!(coverage[0]["withheld"], 0);
 
-    let text = scan_stdout(root.path(), &[]);
     let lines: Vec<_> = text.lines().collect();
     assert_eq!(lines[0], "Eidetic scan (schema 1, provisional)");
     let summary = &report["summary"];
@@ -1366,14 +1375,6 @@ fn test_scan_cli_directories_round_trip() {
         "{text}"
     );
 
-    for private in [
-        "private-marker-home",
-        root.path().to_str().unwrap(),
-        root.path().canonicalize().unwrap().to_str().unwrap(),
-    ] {
-        assert!(!json.contains(private), "JSON omits the home path: {json}");
-        assert!(!text.contains(private), "text omits the home path: {text}");
-    }
     let (_, second) = scan_json(root.path());
     assert_eq!(second["digest"], report["digest"]);
     assert_eq!(

@@ -28,6 +28,21 @@ pub enum Commands {
     Taxonomy(TaxonomyCommands),
     /// Inspect declared profile intent
     Profiles(ProfilesCommands),
+    /// Inventory this machine without changing it
+    Scan(ScanArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct ScanArgs {
+    /// Output format
+    #[arg(long, value_enum, default_value = "text")]
+    pub format: ScanFormat,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum ScanFormat {
+    Text,
+    Json,
 }
 
 #[derive(Args, Debug)]

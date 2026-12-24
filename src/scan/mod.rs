@@ -2,6 +2,8 @@
 
 mod presence;
 mod report;
+#[cfg(test)]
+mod tests;
 
 use crate::cli::{ScanArgs, ScanFormat};
 use crate::records::live::{
@@ -11,6 +13,8 @@ use crate::records::live::{
 use crate::records::{CoverageStatus, project_scan};
 use std::collections::BTreeMap;
 use std::io::{self, Write};
+#[cfg(test)]
+use std::path::Path;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -31,6 +35,16 @@ impl ScanEnv {
             captured_at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |elapsed| elapsed.as_secs()),
+        }
+    }
+
+    /// A host below `root` whose home is `root/home`. Tests change fields on this value and
+    /// never build the struct themselves.
+    #[cfg(test)]
+    pub(super) fn for_tests(root: &Path) -> Self {
+        Self {
+            home: Some(root.join("home")),
+            captured_at: 1_700_000_000,
         }
     }
 

@@ -50,6 +50,14 @@ fn hang(_: &ScanEnv, _: &Budget) -> Collected {
     }
 }
 
+/// Ends when the budget is used up, so its result always comes after the limit.
+fn use_up_budget(_: &ScanEnv, budget: &Budget) -> Collected {
+    while let Ok(left) = budget.allow(Duration::MAX) {
+        thread::park_timeout(left);
+    }
+    Collected::failed(CoverageReason::ProviderError)
+}
+
 /// What the engine returned, in a form that can be compared.
 struct Ran {
     reasons: BTreeMap<CollectorScope, BTreeSet<CoverageReason>>,
@@ -131,19 +139,40 @@ fn engine_waits_for_the_grace_period() {
     let late = CollectorSpec {
         at: BROKEN,
         limit: Duration::from_millis(50),
-        collect: |_, budget| {
-            // Ends when the budget is used up, so the result always comes after the limit.
-            while let Ok(left) = budget.allow(Duration::MAX) {
-                thread::park_timeout(left);
-            }
-            Collected::failed(CoverageReason::ProviderError)
-        },
+        collect: use_up_budget,
     };
     let ran = run(&[late], LIMIT);
     assert_eq!(
         ran.reasons[&BROKEN],
         BTreeSet::from([CoverageReason::ProviderError]),
         "a result within the grace period is kept"
+    );
+}
+
+/// Giving up on one collector must not end the wait for a slower one with more time.
+#[test]
+fn engine_timeout_leaves_slower_collectors_running() {
+    let hung = CollectorSpec {
+        at: BROKEN,
+        limit: Duration::ZERO,
+        collect: hang,
+    };
+    let slow = CollectorSpec {
+        at: FLATPAK_USER,
+        limit: Duration::from_millis(1200),
+        collect: use_up_budget,
+    };
+    // The engine gives up on the first after one second. The second reports after that.
+    let ran = run(&[hung, slow], Duration::from_secs(1));
+    assert_eq!(
+        ran.reasons,
+        BTreeMap::from([
+            (BROKEN, BTreeSet::from([CoverageReason::TimedOut])),
+            (
+                FLATPAK_USER,
+                BTreeSet::from([CoverageReason::ProviderError])
+            ),
+        ])
     );
 }
 

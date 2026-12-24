@@ -1,13 +1,14 @@
 //! One report value with a text and a JSON form.
 //!
-//! It is built only from the safe projection, never from collector output. Integration tests
+//! It is built only from the safe projection and typed reasons, never from collector output. Integration tests
 //! compile this file by path, so shared names come from `super`.
 
 use super::{
-    Collector, CollectorScope, CoverageStatus, ItemClass, LiveScope, LiveState, SafeId,
-    ScanProjection,
+    Collector, CollectorScope, CoverageReason, CoverageStatus, ItemClass, LiveScope, LiveState,
+    SafeId, ScanProjection,
 };
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 #[derive(Serialize)]
@@ -66,7 +67,10 @@ struct ItemRow<'a> {
 }
 
 impl<'a> Report<'a> {
-    pub(super) fn new(projection: &'a ScanProjection) -> Self {
+    pub(super) fn new(
+        projection: &'a ScanProjection,
+        reasons: &BTreeMap<CollectorScope, BTreeSet<CoverageReason>>,
+    ) -> Self {
         let items: Vec<_> = projection
             .items
             .iter()
@@ -87,7 +91,8 @@ impl<'a> Report<'a> {
             ..Summary::default()
         };
         let mut coverage = Vec::with_capacity(projection.coverage.len());
-        for (&CollectorScope { collector, scope }, outcome) in &projection.coverage {
+        for (at, outcome) in &projection.coverage {
+            let CollectorScope { collector, scope } = *at;
             let (status, total) = match outcome.status {
                 CoverageStatus::Complete => ("complete", &mut summary.complete),
                 CoverageStatus::Partial => ("partial", &mut summary.partial),
@@ -106,7 +111,12 @@ impl<'a> Report<'a> {
                 scope,
                 source: collector.evidence_source(),
                 status,
-                reasons: Vec::new(),
+                reasons: reasons
+                    .get(at)
+                    .into_iter()
+                    .flatten()
+                    .map(|reason| reason.label())
+                    .collect(),
                 items: items
                     .iter()
                     .filter(|item| item.collector == collector && item.scope == scope)

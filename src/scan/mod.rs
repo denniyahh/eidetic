@@ -1,10 +1,12 @@
 //! A read-only inventory of this machine. Nothing is saved, sent or scheduled.
 
+mod coverage;
 mod presence;
 mod report;
 #[cfg(test)]
 mod tests;
 
+use self::coverage::{Collected, CoverageReason};
 use crate::cli::{ScanArgs, ScanFormat};
 use crate::records::live::{
     Collector, CollectorScope, ItemClass, LiveScope, LiveState, PresenceKind, RawId, RawItem,
@@ -56,15 +58,23 @@ impl ScanEnv {
 /// One collector for one scope.
 pub(super) struct CollectorSpec {
     pub(super) at: CollectorScope,
-    pub(super) collect: fn(&ScanEnv) -> (CoverageStatus, Vec<RawItem>),
+    /// Private, so only this module and its children can name it. `Collected` has no wider
+    /// visibility.
+    collect: fn(&ScanEnv) -> Collected,
 }
 
 /// Every known collector and scope pair.
 fn registry() -> Vec<CollectorSpec> {
-    vec![CollectorSpec {
-        at: presence::DIRECTORIES_AT,
-        collect: presence::directories,
-    }]
+    vec![
+        CollectorSpec {
+            at: presence::CONFIG_AT,
+            collect: presence::config,
+        },
+        CollectorSpec {
+            at: presence::DIRECTORIES_AT,
+            collect: presence::directories,
+        },
+    ]
 }
 
 pub(crate) fn run(args: &ScanArgs) -> Result<(), &'static str> {
@@ -86,13 +96,15 @@ fn run_with(
 ) -> Result<(), &'static str> {
     let mut items = Vec::new();
     let mut coverage = BTreeMap::new();
+    let mut reasons = BTreeMap::new();
     for spec in specs {
-        let (status, found) = (spec.collect)(&env);
+        let (status, why, found) = (spec.collect)(&env).into_parts();
         coverage.insert(spec.at, status);
+        reasons.insert(spec.at, why);
         items.extend(found);
     }
     let projection = project_scan(items, coverage, env.captured_at)?;
-    let report = report::Report::new(&projection);
+    let report = report::Report::new(&projection, &reasons);
     let rendered = match args.format {
         ScanFormat::Text => report.text(),
         ScanFormat::Json => report.json()?,

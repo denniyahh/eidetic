@@ -2,7 +2,9 @@
 
 mod coverage;
 mod engine;
+mod host;
 mod packages;
+mod parse;
 mod plan;
 mod presence;
 mod report;
@@ -15,8 +17,8 @@ use self::plan::Selection;
 pub(crate) use self::plan::Selector;
 use crate::cli::{ScanArgs, ScanFormat};
 use crate::records::live::{
-    Collector, CollectorScope, ItemClass, LiveScope, LiveState, PresenceKind, RawId, RawItem,
-    SafeId, ScanProjection,
+    Collector, CollectorScope, Field, IdRule, ItemClass, LiveScope, LiveState, PresenceKind, RawId,
+    RawItem, Requested, SafeId, ScanProjection,
 };
 use crate::records::{CoverageStatus, project_scan};
 use std::collections::BTreeMap;

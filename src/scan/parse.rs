@@ -1,0 +1,93 @@
+//! Parsers from provider bytes to the approved fields. Other fields are never kept.
+//!
+//! Integration tests compile this file by path, so it uses nothing from this crate and has no
+//! test module.
+
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The input is not what the provider writes. It holds no text from the input.
+pub(super) struct Malformed;
+
+/// The packages a user asked rpm-ostree to change in the booted deployment.
+pub(super) struct RequestedLayers {
+    /// Names, or capabilities that a package provides.
+    pub(super) packages: Vec<String>,
+    /// Full package strings, such as `example-local-1.2.3-1.x86_64`.
+    pub(super) local_packages: Vec<String>,
+    pub(super) base_removals: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Status {
+    deployments: Vec<Deployment>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Deployment {
+    #[serde(default)]
+    booted: bool,
+    requested_packages: Option<Vec<String>>,
+    requested_local_packages: Option<Vec<String>>,
+    requested_base_removals: Option<Vec<String>>,
+}
+
+/// Parses `rpm-ostree status --json`. An absent list is missing evidence and not an empty list.
+pub(super) fn rpm_ostree_status(bytes: &[u8]) -> Result<RequestedLayers, Malformed> {
+    let status: Status = serde_json::from_slice(bytes).map_err(|_| Malformed)?;
+    let booted = status
+        .deployments
+        .into_iter()
+        .find(|deployment| deployment.booted)
+        .ok_or(Malformed)?;
+    Ok(RequestedLayers {
+        packages: booted.requested_packages.ok_or(Malformed)?,
+        local_packages: booted.requested_local_packages.ok_or(Malformed)?,
+        base_removals: booted.requested_base_removals.ok_or(Malformed)?,
+    })
+}
+
+/// The name in `NAME-VERSION-RELEASE.ARCH`. Only the name may contain a dash.
+pub(super) fn local_package_name(package: &str) -> Option<&str> {
+    let (rest, arch) = package.rsplit_once('.')?;
+    let (rest, release) = rest.rsplit_once('-')?;
+    let (name, version) = rest.rsplit_once('-')?;
+    // Without this check, a string without an architecture would split inside its version.
+    let is_arch = arch.starts_with(|first: char| first.is_ascii_alphabetic())
+        && arch
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+    (is_arch && !name.is_empty() && !version.is_empty() && !release.is_empty()).then_some(name)
+}
+
+/// What `rpm -q` said about a list of names.
+pub(super) struct RpmAnswer {
+    /// The installed versions of each name.
+    pub(super) versions: BTreeMap<String, Vec<String>>,
+    /// Names that rpm says are not installed. A capability is one of them.
+    pub(super) not_installed: BTreeSet<String>,
+}
+
+/// Parses rows of name, version and architecture. rpm mixes them with messages, so other lines
+/// are ignored.
+pub(super) fn rpm_rows(bytes: &[u8]) -> Result<RpmAnswer, Malformed> {
+    let text = std::str::from_utf8(bytes).map_err(|_| Malformed)?;
+    let mut answer = RpmAnswer {
+        versions: BTreeMap::new(),
+        not_installed: BTreeSet::new(),
+    };
+    for line in text.lines() {
+        let fields: Vec<_> = line.split('\t').collect();
+        if let [name, version, _arch] = fields[..] {
+            let versions = answer.versions.entry(name.into()).or_default();
+            versions.push(version.into());
+        } else if let Some(name) = line
+            .strip_prefix("package ")
+            .and_then(|rest| rest.strip_suffix(" is not installed"))
+        {
+            answer.not_installed.insert(name.into());
+        }
+    }
+    Ok(answer)
+}

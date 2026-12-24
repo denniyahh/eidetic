@@ -338,12 +338,16 @@ pub(crate) enum LiveState<T = SafeId> {
         /// Whether names of running instances were left out.
         instances_withheld: bool,
     },
+    Manifest {
+        manifest: T,
+    },
 }
 
 impl LiveState<RawId> {
-    fn checked(&self, screen: &dyn Fn(&[u8]) -> bool) -> LiveState {
+    /// `None` when the manifest name is unsafe, because that state has no other fact.
+    fn checked(&self, screen: &dyn Fn(&[u8]) -> bool) -> Option<LiveState> {
         let one = |raw: &RawId| SafeId::checked(raw, screen);
-        match self {
+        Some(match self {
             Self::Presence { presence } => LiveState::Presence {
                 presence: *presence,
             },
@@ -369,7 +373,10 @@ impl LiveState<RawId> {
                 local: *local,
                 instances_withheld: *instances_withheld,
             },
-        }
+            Self::Manifest { manifest } => LiveState::Manifest {
+                manifest: one(manifest)?,
+            },
+        })
     }
 }
 
@@ -381,12 +388,13 @@ impl LiveState {
             Self::Presence { presence } => presence.name().into(),
             Self::Package { .. } => "package".into(),
             Self::Unit { .. } => "unit".into(),
+            Self::Manifest { .. } => "manifest".into(),
         }
     }
 
     fn withheld_values(&self) -> usize {
         match self {
-            Self::Presence { .. } => 0,
+            Self::Presence { .. } | Self::Manifest { .. } => 0,
             Self::Package {
                 versions, origin, ..
             } => versions.withheld() + origin.withheld(),
@@ -515,8 +523,7 @@ pub(crate) fn live_capture(
     // choose which one is kept. Equal states collapse.
     let mut observed: BTreeMap<LiveKey, BTreeMap<Vec<u8>, LiveState>> = BTreeMap::new();
     for item in items {
-        if let Some(key) = checked_key(&item, screen) {
-            let state = item.state.checked(screen);
+        if let Some((key, state)) = checked_key(&item, screen).zip(item.state.checked(screen)) {
             let encoded = serde_json::to_vec(&state).expect("a state has only string keys");
             observed.entry(key).or_default().insert(encoded, state);
         } else {

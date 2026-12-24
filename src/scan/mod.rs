@@ -1,12 +1,14 @@
 //! A read-only inventory of this machine. Nothing is saved, sent or scheduled.
 
 mod coverage;
+mod plan;
 mod presence;
 mod report;
 #[cfg(test)]
 mod tests;
 
 use self::coverage::{Collected, CoverageReason};
+pub(crate) use self::plan::Selector;
 use crate::cli::{ScanArgs, ScanFormat};
 use crate::records::live::{
     Collector, CollectorScope, ItemClass, LiveScope, LiveState, PresenceKind, RawId, RawItem,
@@ -75,6 +77,12 @@ fn registry() -> Vec<CollectorSpec> {
             collect: presence::directories,
         },
     ]
+}
+
+/// Parses a value of `--include` or `--exclude` against the registry.
+pub(crate) fn parse_selector(raw: &str) -> Result<Selector, String> {
+    let known: Vec<_> = registry().iter().map(|spec| spec.at).collect();
+    plan::parse(raw, &known)
 }
 
 pub(crate) fn run(args: &ScanArgs) -> Result<(), &'static str> {

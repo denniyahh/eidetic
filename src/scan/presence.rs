@@ -108,7 +108,7 @@ fn check_home(env: &ScanEnv) -> Result<(), CoverageReason> {
 }
 
 /// `None` when the path could not be examined.
-fn presence(path: &Path) -> Option<PresenceKind> {
+pub(super) fn presence(path: &Path) -> Option<PresenceKind> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => Some(kind(metadata.file_type())),
         Err(error) => matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)

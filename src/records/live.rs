@@ -180,6 +180,15 @@ impl IdRule {
     fn allows_first(self, byte: u8) -> bool {
         !matches!(self, Self::Package) || byte.is_ascii_alphanumeric() || byte == b'_'
     }
+
+    /// Whether `text` has the length and characters of this kind of identifier.
+    pub(crate) fn accepts(self, text: &str) -> bool {
+        let bytes = text.as_bytes();
+        bytes.len() <= self.max_bytes()
+            && bytes.first().is_some_and(|&byte| self.allows_first(byte))
+            && bytes.iter().any(u8::is_ascii_alphanumeric)
+            && bytes.iter().all(|&byte| self.allows(byte))
+    }
 }
 
 /// An unchecked identifier. It has no `Debug`, so raw text cannot reach a message.
@@ -221,14 +230,8 @@ impl SafeId {
 
     /// The only constructor. `screen` returns whether the bytes are free of secrets.
     fn checked(raw: &RawId, screen: &dyn Fn(&[u8]) -> bool) -> Option<Self> {
-        let bytes = raw.text.as_bytes();
-        let accepted = bytes.len() <= raw.rule.max_bytes()
-            && bytes
-                .first()
-                .is_some_and(|&byte| raw.rule.allows_first(byte))
-            && bytes.iter().any(u8::is_ascii_alphanumeric)
-            && bytes.iter().all(|&byte| raw.rule.allows(byte))
-            && (!raw.from_provider || screen(bytes));
+        let accepted =
+            raw.rule.accepts(&raw.text) && (!raw.from_provider || screen(raw.text.as_bytes()));
         accepted.then(|| Self(raw.text.clone()))
     }
 }

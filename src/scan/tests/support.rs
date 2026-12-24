@@ -6,7 +6,7 @@ use crate::scan::ScanEnv;
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -44,8 +44,7 @@ impl FakeHost {
     /// Writes a shell script anywhere on the host.
     pub(in crate::scan) fn script(&self, below_root: &str, body: &str) {
         self.file(below_root, &format!("#!/bin/sh\n{body}\n"));
-        let mode = fs::Permissions::from_mode(0o755);
-        fs::set_permissions(self.path(below_root), mode).unwrap();
+        set_mode(&self.path(below_root), 0o755);
     }
 
     /// Sets one variable of the snapshot. The test process keeps its own environment.
@@ -76,4 +75,31 @@ impl FakeHost {
     pub(in crate::scan) fn calls(&self, name: &str) -> Option<String> {
         fs::read_to_string(self.path("calls").join(name)).ok()
     }
+}
+
+/// A directory without any permission. Dropping it restores access, so it must be dropped
+/// before the temporary root.
+pub(in crate::scan) struct Denied(PathBuf);
+
+impl Denied {
+    /// `None` when the current user can read the directory anyway, as root can.
+    pub(in crate::scan) fn new(path: &Path) -> Option<Self> {
+        set_mode(path, 0o000);
+        let denied = Self(path.into());
+        if fs::read_dir(path).is_ok() {
+            eprintln!("skipped: this user can read a directory with mode 000");
+            return None;
+        }
+        Some(denied)
+    }
+}
+
+impl Drop for Denied {
+    fn drop(&mut self) {
+        set_mode(&self.0, 0o700);
+    }
+}
+
+fn set_mode(path: &Path, mode: u32) {
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("change the mode");
 }

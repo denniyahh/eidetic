@@ -187,6 +187,25 @@ impl<'a> Report<'a> {
             }
             writeln!(text, ", source {}", row.source)?;
         }
+        writeln!(text, "\nItems ({})", self.summary.items)?;
+        for row in &self.items {
+            write!(
+                text,
+                "  {} {} {} {}",
+                row.collector.name(),
+                row.scope.name(),
+                row.class.name(),
+                row.name.as_str()
+            )?;
+            if let Some(slot) = row.slot {
+                write!(text, " [{}]", slot.as_str())?;
+            }
+            write!(text, ": {}", row.state.describe())?;
+            if let Some(hint) = &row.exclude {
+                write!(text, " (exclude with {hint})")?;
+            }
+            writeln!(text)?;
+        }
         Ok(())
     }
 }

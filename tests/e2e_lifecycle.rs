@@ -1384,6 +1384,66 @@ fn test_scan_cli_directories_round_trip() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn test_scan_cli_text_lists_each_item() {
+    let root = scan_root();
+    let text = scan_stdout(root.path(), &[]);
+    let lines: Vec<_> = text.lines().collect();
+    for (label, state) in [
+        ("~/.config", "directory"),
+        ("~/bin", "symlink"),
+        ("~/.cargo", "absent"),
+    ] {
+        let row = format!(
+            "  directories user unclassified {label}: {state} (exclude with --exclude directories)"
+        );
+        assert!(
+            lines.contains(&row.as_str()),
+            "text lists {label} with its state\n{text}"
+        );
+    }
+
+    let (_, report) = scan_json(root.path());
+    let items = report["items"].as_array().unwrap();
+    assert_eq!(report["summary"]["items"], items.len());
+    let heading = format!("Items ({})", items.len());
+    let start = lines
+        .iter()
+        .position(|line| *line == heading)
+        .unwrap_or_else(|| panic!("text has the heading {heading}\n{text}"));
+    let rows = &lines[start + 1..];
+    assert_eq!(rows.len(), items.len(), "one row for each item\n{text}");
+    for (row, item) in rows.iter().zip(items) {
+        let field = |name: &str| item[name].as_str().unwrap();
+        let slot = item["slot"]
+            .as_str()
+            .map_or(String::new(), |slot| format!(" [{slot}]"));
+        let identity = format!(
+            "  {} {} {} {}{slot}: ",
+            field("collector"),
+            field("scope"),
+            field("class"),
+            field("name"),
+        );
+        let hint = item["exclude"]
+            .as_str()
+            .map_or(String::new(), |hint| format!(" (exclude with {hint})"));
+        let state = row
+            .strip_prefix(&identity)
+            .and_then(|rest| rest.strip_suffix(&hint))
+            .unwrap_or_else(|| panic!("row {row:?} matches {item}"));
+        assert!(!state.is_empty(), "row {row:?} has a state");
+        assert!(
+            !state.contains("exclude with"),
+            "row {row:?} matches {item}"
+        );
+        if let Some(presence) = item["state"]["presence"].as_str() {
+            assert_eq!(state, presence, "row {row:?} shows the state of {item}");
+        }
+    }
+}
+
 #[test]
 fn test_taxonomy_demo_reports_fedora() {
     let root = tempdir().expect("create empty demo working directory");

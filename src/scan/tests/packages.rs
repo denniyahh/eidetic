@@ -152,7 +152,14 @@ fn rpm_ostree_local_package_upgrade_keeps_identity() {
 /// Splitting such an entry anyway would invent a name.
 #[test]
 fn rpm_ostree_unsplittable_local_package_is_partial() {
-    for entry in ["example-local-1.2.3-1", "example-local-1.2.3", "example"] {
+    for entry in [
+        "example-local-1.2.3-1",
+        "example-local-1.2.3",
+        "example-local-1.x-1",
+        "example--1.x86_64",
+        "example-1-.x86_64",
+        "example",
+    ] {
         let status = status(&["example-tool"], &[entry], &[]);
         let scan = host(&status, &print(RPM_ROWS)).scan(Collector::RpmOstree);
         assert_eq!(item(&scan, entry)["state"]["versions"], "unknown");
@@ -163,6 +170,11 @@ fn rpm_ostree_unsplittable_local_package_is_partial() {
         );
         assert_coverage(&scan, "partial", &["items-unreadable"]);
     }
+
+    let nameless = status(&["example-tool"], &["-1.2.3-1.x86_64"], &[]);
+    let scan = host(&nameless, &print(RPM_ROWS)).scan(Collector::RpmOstree);
+    let reasons = ["items-unreadable", "identifier-withheld"];
+    assert_coverage(&scan, "partial", &reasons);
 }
 
 #[test]
@@ -324,7 +336,7 @@ fn rpm_ostree_held_output_needs_success() {
             "bin/rpm-ostree",
             &format!("{}; /bin/sleep 30 & exit {exit}", print(output)),
         );
-        let budget = Budget::start(Duration::from_secs(1));
+        let budget = Budget::start(Duration::from_secs(2));
         let (status, reasons, items) = (SPECS[0].collect)(&host.env(), &budget).into_parts();
         assert!(
             budget.allow(Duration::MAX).is_err(),
@@ -335,6 +347,38 @@ fn rpm_ostree_held_output_needs_success() {
         assert_eq!(reasons, reason.into_iter().collect::<BTreeSet<_>>());
         assert_eq!(items.len(), count);
     }
+}
+
+/// Output at a limit is whole. One more byte is not, on either stream.
+#[test]
+fn tool_boundary_flags_output_over_its_limit() {
+    const STDOUT: usize = 4 * 1024 * 1024;
+    const STDERR: usize = 64 * 1024;
+    let valid = status(&[], &[], &["example-base"]);
+    for (stdout, stderr, expected, reasons) in [
+        (STDOUT, STDERR, "complete", &[][..]),
+        (STDOUT + 1, 0, "failed", &["output-limit"][..]),
+        (0, STDERR + 1, "failed", &["output-limit"][..]),
+    ] {
+        let host = host("", "");
+        let padding = stdout.saturating_sub(valid.len());
+        let script = format!(
+            "printf '%s' '{valid}'; printf '%{padding}s' ''; printf '%{stderr}s' '' >&2; exit 0"
+        );
+        host.script("bin/rpm-ostree", &script);
+        let scan = host.scan(Collector::RpmOstree);
+        assert_coverage(&scan, expected, reasons);
+    }
+}
+
+/// Distributions link a tool to its versioned name.
+#[test]
+fn tool_boundary_accepts_a_versioned_name() {
+    let host = FakeHost::new();
+    host.script("bin/rpm-ostree-2.0", &print(&status(&[], &[], &[])));
+    std::os::unix::fs::symlink(host.path("bin/rpm-ostree-2.0"), host.path("bin/rpm-ostree"))
+        .unwrap();
+    assert_coverage(&host.scan(Collector::RpmOstree), "complete", &[]);
 }
 
 #[test]

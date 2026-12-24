@@ -167,6 +167,7 @@ fn homebrew_skips_directories_without_a_version() {
 #[test]
 fn homebrew_bad_receipt_keeps_the_item() {
     let valid = requested().to_string();
+    let padded = |bytes: usize| valid.clone() + &" ".repeat(bytes - valid.len());
     for case in [
         "missing",
         "malformed",
@@ -186,7 +187,11 @@ fn homebrew_bad_receipt_keeps_the_item() {
             "malformed" => host.file(&below, &valid[..valid.len() - 1]),
             "wrong type" => host.file(&below, r#"{"installed_on_request": "yes"}"#),
             // The kept part of this receipt is valid on its own.
-            "oversized" => host.file(&below, &(valid.clone() + &" ".repeat(1024 * 1024))),
+            "oversized" => {
+                host.file(&below, &padded(1024 * 1024 + 1));
+                let good = format!("{PREFIX}/Cellar/example-good/1.0/{RECEIPT}");
+                host.file(&good, &padded(1024 * 1024));
+            }
             "linked" => {
                 host.file("work/receipt", &valid);
                 symlink(host.path("work/receipt"), &receipt).unwrap();
@@ -206,6 +211,25 @@ fn homebrew_bad_receipt_keeps_the_item() {
         assert_eq!(state(&scan, "example-good")["requested"], "by-user");
         assert_coverage(&scan, "partial", &["items-unreadable"]);
     }
+}
+
+/// Casks from older Homebrew releases have no receipt, and some have only metadata.
+#[test]
+fn homebrew_incomplete_cask_keeps_the_item() {
+    let host = FakeHost::new();
+    fs::create_dir_all(host.path(PREFIX).join("Caskroom/example-old/3.0")).unwrap();
+    let scan_old = scan(&host);
+    let old = state(&scan_old, "example-old");
+    assert_eq!(old["versions"], json!({"known": ["3.0"]}));
+    assert_eq!(old["requested"], "unknown");
+    assert_coverage(&scan_old, "partial", &["items-unreadable"]);
+
+    let host = FakeHost::new();
+    cask(&host, "example-app", "1.0", &requested());
+    fs::remove_dir(host.path(PREFIX).join("Caskroom/example-app/1.0")).unwrap();
+    let scan = scan(&host);
+    assert_eq!(state(&scan, "example-app")["versions"], "unknown");
+    assert_eq!(state(&scan, "example-app")["requested"], "by-user");
 }
 
 /// Only a receipt that says so makes an item requested by the user.
@@ -382,6 +406,15 @@ fn homebrew_entry_limit_is_partial() {
     let over = scan(&host);
     assert_eq!(names(&over), ["example-app"]);
     assert_coverage(&over, "partial", &["limit-reached"]);
+
+    // The same entries inside one formula hide some of its versions.
+    fs::rename(&cellar, host.path("work/rack")).unwrap();
+    fs::create_dir(&cellar).unwrap();
+    fs::rename(host.path("work/rack"), cellar.join("example-tool")).unwrap();
+    let rack = scan(&host);
+    assert_eq!(state(&rack, "example-tool")["versions"], "unknown");
+    assert_eq!(state(&rack, "example-tool")["requested"], "unknown");
+    assert_coverage(&rack, "partial", &["limit-reached"]);
 }
 
 /// Only Linux file systems accept such a name.

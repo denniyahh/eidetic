@@ -1,6 +1,7 @@
 //! A read-only inventory of this machine. Nothing is saved, sent or scheduled.
 
 mod coverage;
+mod engine;
 mod plan;
 mod presence;
 mod report;
@@ -8,6 +9,7 @@ mod report;
 mod tests;
 
 use self::coverage::{Collected, CoverageReason};
+use self::engine::Budget;
 use self::plan::Selection;
 pub(crate) use self::plan::Selector;
 use crate::cli::{ScanArgs, ScanFormat};
@@ -21,7 +23,7 @@ use std::io::{self, Write};
 #[cfg(test)]
 use std::path::Path;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The host values a scan depends on, read once.
 pub(super) struct ScanEnv {
@@ -59,23 +61,32 @@ impl ScanEnv {
 }
 
 /// One collector for one scope.
+#[derive(Clone, Copy)]
 pub(super) struct CollectorSpec {
     pub(super) at: CollectorScope,
+    /// How long the collector may take.
+    pub(super) limit: Duration,
     /// Private, so only this module and its children can name it. `Collected` has no wider
     /// visibility.
-    collect: fn(&ScanEnv) -> Collected,
+    collect: fn(&ScanEnv, &Budget) -> Collected,
 }
+
+/// For collectors that only look at paths. They ignore the budget, and the engine stops
+/// waiting for them.
+const PATH_LIMIT: Duration = Duration::from_secs(5);
 
 /// Every known collector and scope pair.
 fn registry() -> Vec<CollectorSpec> {
     vec![
         CollectorSpec {
             at: presence::CONFIG_AT,
-            collect: presence::config,
+            limit: PATH_LIMIT,
+            collect: |env, _| presence::config(env),
         },
         CollectorSpec {
             at: presence::DIRECTORIES_AT,
-            collect: presence::directories,
+            limit: PATH_LIMIT,
+            collect: |env, _| presence::directories(env),
         },
     ]
 }
@@ -110,7 +121,7 @@ fn run_with(
     let mut reasons = BTreeMap::new();
     for spec in specs {
         let collected = match selection[&spec.at] {
-            Selection::Run => (spec.collect)(&env),
+            Selection::Run => (spec.collect)(&env, &Budget::start(spec.limit)),
             Selection::NotSelected => Collected::excluded(CoverageReason::NotSelected),
             Selection::ExcludedByRequest => Collected::excluded(CoverageReason::ExcludedByRequest),
         };

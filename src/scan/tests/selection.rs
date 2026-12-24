@@ -1,8 +1,6 @@
-use super::{Scan, output, scan_args};
+use super::{FLATPAK_SYSTEM, FLATPAK_USER, LIMIT, Scan, fake_item, output, scan_args};
 use crate::cli::{Cli, ScanArgs};
-use crate::records::live::{
-    Collector, CollectorScope, ItemClass, LiveScope, LiveState, PresenceKind, RawId, RawItem,
-};
+use crate::records::live::Collector;
 use crate::records::{CoverageStatus, project_scan};
 use crate::scan::coverage::{Collected, CoverageReason};
 use crate::scan::report::Report;
@@ -14,15 +12,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
-
-const FLATPAK_SYSTEM: CollectorScope = CollectorScope {
-    collector: Collector::Flatpak,
-    scope: LiveScope::System,
-};
-const FLATPAK_USER: CollectorScope = CollectorScope {
-    collector: Collector::Flatpak,
-    scope: LiveScope::User,
-};
 
 fn empty_home() -> TempDir {
     let root = tempfile::tempdir().expect("create isolated root");
@@ -78,18 +67,6 @@ fn assert_excluded(scan: &Scan, collector: &str, scope: &str, reason: &str) {
     );
 }
 
-fn fake_item(at: CollectorScope, name: &'static str) -> RawItem {
-    RawItem {
-        at,
-        class: ItemClass::Applications,
-        name: RawId::label(name),
-        slot: None,
-        state: LiveState::Presence {
-            presence: PresenceKind::File,
-        },
-    }
-}
-
 #[test]
 fn selection_exclusion_wins() {
     let scan = selected(&["--include", "config", "--exclude", "config"]);
@@ -116,11 +93,13 @@ fn selection_scope_exclusion_keeps_the_other_scope() {
     let specs = [
         CollectorSpec {
             at: FLATPAK_SYSTEM,
-            collect: |_| Collected::complete(vec![fake_item(FLATPAK_SYSTEM, "org.example.One")]),
+            limit: LIMIT,
+            collect: |_, _| Collected::complete(vec![fake_item(FLATPAK_SYSTEM, "org.example.One")]),
         },
         CollectorSpec {
             at: FLATPAK_USER,
-            collect: |_| Collected::complete(vec![fake_item(FLATPAK_USER, "org.example.Two")]),
+            limit: LIMIT,
+            collect: |_, _| Collected::complete(vec![fake_item(FLATPAK_USER, "org.example.Two")]),
         },
     ];
     let known = [FLATPAK_SYSTEM, FLATPAK_USER];
@@ -167,7 +146,8 @@ fn selection_excluded_collector_never_runs() {
     static CALLS: AtomicUsize = AtomicUsize::new(0);
     let specs = [CollectorSpec {
         at: FLATPAK_USER,
-        collect: |_| {
+        limit: LIMIT,
+        collect: |_, _| {
             CALLS.fetch_add(1, Ordering::SeqCst);
             Collected::complete(Vec::new())
         },
@@ -275,7 +255,8 @@ fn selection_printed_hints_are_accepted() {
 fn selection_report_explains_withheld_identifiers() {
     let specs = [CollectorSpec {
         at: FLATPAK_USER,
-        collect: |_| {
+        limit: LIMIT,
+        collect: |_, _| {
             Collected::complete(vec![
                 fake_item(FLATPAK_USER, "org.example.One"),
                 fake_item(FLATPAK_USER, "rejected name"),

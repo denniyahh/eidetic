@@ -8,7 +8,7 @@ use super::model::{
     RawInstallation, RecordError, RevisionEvidence, Schema, observe_capture,
 };
 use serde::{Serialize, Serializer};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Serializes a closed enum as the same fixed name the text report prints.
 macro_rules! serialize_as_name {
@@ -82,6 +82,7 @@ impl Collector {
     }
 }
 
+/// The discriminants fix the record order of contract version 2.
 #[allow(dead_code)] // Later collectors construct the rest. Plan 08-08 removes this.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum LiveScope {
@@ -107,18 +108,19 @@ pub(crate) struct CollectorScope {
     pub(crate) scope: LiveScope,
 }
 
-/// The taxonomy class of an item, under the taxonomy's own names.
+/// The taxonomy class of an item, under the taxonomy's own names. The discriminants fix the
+/// record order of contract version 2.
 #[allow(dead_code)] // Later collectors construct the rest. Plan 08-08 removes this.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum ItemClass {
-    Packages,
-    Applications,
-    LanguageRuntimes,
-    DevelopmentTools,
-    Configuration,
-    Services,
-    Projects,
-    Unclassified,
+    Packages = 0,
+    Applications = 1,
+    LanguageRuntimes = 2,
+    DevelopmentTools = 3,
+    Configuration = 4,
+    Services = 5,
+    Projects = 6,
+    Unclassified = 7,
 }
 
 impl ItemClass {
@@ -256,6 +258,7 @@ impl PresenceKind {
 /// One fact from a provider.
 #[allow(dead_code)] // No collector reads provider facts yet. Plan 08-08 removes this.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum Field<T> {
     Known(T),
     /// The provider did not state it.
@@ -275,6 +278,14 @@ impl<T> Field<T> {
 
     fn withheld(&self) -> usize {
         usize::from(matches!(self, Self::Withheld))
+    }
+
+    fn describe(&self, known: impl FnOnce(&T) -> String) -> String {
+        match self {
+            Self::Known(value) => known(value),
+            Self::Unknown => "unknown".into(),
+            Self::Withheld => "withheld".into(),
+        }
     }
 }
 
@@ -351,14 +362,12 @@ impl LiveState<RawId> {
             Self::Presence { presence } => LiveState::Presence {
                 presence: *presence,
             },
-            // A list without its unsafe versions would look like a removal, so one unsafe
-            // version withholds the list.
             Self::Package {
                 versions,
                 requested,
                 origin,
             } => LiveState::Package {
-                versions: versions.checked(|list| list.iter().map(one).collect()),
+                versions: checked_versions(versions, screen),
                 requested: *requested,
                 origin: origin.checked(one),
             },
@@ -380,15 +389,60 @@ impl LiveState<RawId> {
     }
 }
 
+/// Sorts the versions and drops repeats. One unsafe version withholds the whole list,
+/// because a shorter list would look like a removal. An empty list states no version.
+fn checked_versions(
+    versions: &Field<Vec<RawId>>,
+    screen: &dyn Fn(&[u8]) -> bool,
+) -> Field<Vec<SafeId>> {
+    if matches!(versions, Field::Known(list) if list.is_empty()) {
+        return Field::Unknown;
+    }
+    versions.checked(|list| {
+        let safe: Option<BTreeSet<_>> = list
+            .iter()
+            .map(|raw| SafeId::checked(raw, screen))
+            .collect();
+        Some(safe?.into_iter().collect())
+    })
+}
+
 impl LiveState {
     /// The state as one line of text. It uses only fixed words and checked identifiers, so
     /// text shows nothing that JSON withholds.
     pub(crate) fn describe(&self) -> String {
         match self {
             Self::Presence { presence } => presence.name().into(),
-            Self::Package { .. } => "package".into(),
-            Self::Unit { .. } => "unit".into(),
-            Self::Manifest { .. } => "manifest".into(),
+            Self::Package {
+                versions,
+                requested,
+                origin,
+            } => format!(
+                "version {}; requested {}; origin {}",
+                versions.describe(|list| {
+                    let list: Vec<_> = list.iter().map(SafeId::as_str).collect();
+                    list.join(", ")
+                }),
+                requested.name(),
+                origin.describe(|origin| origin.0.clone()),
+            ),
+            Self::Unit {
+                state,
+                preset,
+                local,
+                instances_withheld,
+            } => format!(
+                "state {}; preset {}; definition {}{}",
+                state.describe(|state| state.0.clone()),
+                preset.describe(|preset| preset.0.clone()),
+                local.name(),
+                if *instances_withheld {
+                    "; instances withheld"
+                } else {
+                    ""
+                },
+            ),
+            Self::Manifest { manifest } => format!("manifest {}", manifest.as_str()),
         }
     }
 

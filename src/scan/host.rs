@@ -5,8 +5,8 @@ use super::{Budget, CoverageReason, ScanEnv, presence};
 use crate::process::{CappedError, OutputCaps, run_capped};
 use std::collections::BTreeSet;
 use std::env;
-use std::ffi::OsStr;
-use std::fs::{self, File};
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, DirEntry, File, FileType};
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -206,6 +206,11 @@ pub(super) struct Listing {
 }
 
 impl Listing {
+    /// An entry that could not be examined is still an entry.
+    pub(super) fn is_empty(&self) -> bool {
+        self.rows.is_empty() && self.unreadable == 0
+    }
+
     /// The names of all entries of one kind, and whether that is all of them. Hidden entries
     /// hold metadata.
     pub(super) fn names(&self, kind: EntryKind, reasons: &mut Reasons) -> (Vec<String>, bool) {
@@ -241,6 +246,17 @@ pub(super) fn list_dir(path: &Path, max_entries: usize) -> Result<Listing, FileI
             error.into()
         }
     })?;
+    let typed = |entry: DirEntry| Ok((entry.file_name(), entry.file_type()?));
+    let entries = entries.map(|entry| entry.and_then(typed));
+    Ok(collect_entries(entries, max_entries))
+}
+
+/// The part of [`list_dir`] that does not reach the disk, because a test cannot make the system
+/// fail for one entry.
+pub(super) fn collect_entries(
+    entries: impl Iterator<Item = io::Result<(OsString, FileType)>>,
+    max_entries: usize,
+) -> Listing {
     let mut listing = Listing {
         rows: Vec::new(),
         unreadable: 0,
@@ -251,7 +267,7 @@ pub(super) fn list_dir(path: &Path, max_entries: usize) -> Result<Listing, FileI
             listing.limit_reached = true;
             break;
         }
-        match entry.and_then(|entry| Ok((entry.file_name(), entry.file_type()?))) {
+        match entry {
             Ok((name, file_type)) => listing.rows.push(DirRow {
                 name: name.into_string().ok(),
                 kind: if file_type.is_symlink() {
@@ -268,5 +284,5 @@ pub(super) fn list_dir(path: &Path, max_entries: usize) -> Result<Listing, FileI
         }
     }
     listing.rows.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(listing)
+    listing
 }

@@ -1,6 +1,6 @@
 use super::{FLATPAK_SYSTEM, FLATPAK_USER, LIMIT, Scan, fake_item, output, scan_args};
 use crate::cli::{Cli, ScanArgs};
-use crate::records::live::Collector;
+use crate::records::live::{Collector, Field, IdRule, LiveState, PresenceKind, RawId, Requested};
 use crate::records::{CoverageStatus, project_scan};
 use crate::scan::coverage::{Collected, CoverageReason};
 use crate::scan::report::Report;
@@ -269,6 +269,49 @@ fn selection_report_explains_withheld_identifiers() {
     assert_eq!(row["reasons"], json!(["identifier-withheld"]));
     assert_eq!((&row["items"], &row["withheld"]), (&json!(1), &json!(1)));
     assert!(!scan.text.contains("rejected"), "{}", scan.text);
+    scan.assert_incomplete(true);
+}
+
+/// An unsafe value and a repeated identity pass through the real screen and projection. Both
+/// formats report the loss, and neither shows the value.
+#[test]
+fn selection_report_explains_withheld_values_and_duplicates() {
+    let specs = [CollectorSpec {
+        at: FLATPAK_USER,
+        limit: LIMIT,
+        collect: |_, _| {
+            let mut unsafe_origin = fake_item(FLATPAK_USER, "org.example.One");
+            unsafe_origin.state = LiveState::Package {
+                versions: Field::Known(vec![RawId::provider("1.0".into(), IdRule::Version)]),
+                requested: Requested::Unknown,
+                origin: Field::Known(RawId::provider("private marker".into(), IdRule::Reference)),
+            };
+            let file = fake_item(FLATPAK_USER, "org.example.Two");
+            let mut directory = fake_item(FLATPAK_USER, "org.example.Two");
+            directory.state = LiveState::Presence {
+                presence: PresenceKind::Directory,
+            };
+            Collected::complete(vec![unsafe_origin, file, directory])
+        },
+    }];
+    let scan = select(&mut scan_args(&[]), &specs);
+    let row = row(&scan, "flatpak", "user");
+    assert_eq!(row["status"], "partial");
+    assert_eq!(
+        row["reasons"],
+        json!(["value-withheld", "duplicate-identity"])
+    );
+    assert_eq!((&row["items"], &row["withheld"]), (&json!(2), &json!(1)));
+    assert_eq!(scan.rows("items")[0]["state"]["origin"], "withheld");
+    for line in [
+        "  flatpak user partial: value-withheld, duplicate-identity",
+        "  flatpak user applications org.example.One: version 1.0; requested unknown; origin withheld",
+    ] {
+        assert!(scan.text.lines().any(|text| text == line), "{}", scan.text);
+    }
+    for report in [&scan.text, &scan.json.to_string()] {
+        assert!(!report.contains("private marker"), "{report}");
+    }
     scan.assert_incomplete(true);
 }
 

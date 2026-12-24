@@ -5,7 +5,8 @@ use super::{Budget, CoverageReason, ScanEnv};
 use crate::process::{CappedError, OutputCaps, run_capped};
 use std::env;
 use std::ffi::OsStr;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -101,4 +102,107 @@ pub(super) fn run_tool(
         Some(code) if call.accepted_exits.contains(&code) => Ok(output.stdout),
         _ => Err(CoverageReason::ProviderError),
     }
+}
+
+/// Why a path could not be read. It holds no text from the system.
+pub(super) enum FileIssue {
+    Missing,
+    Denied,
+    NotRegular,
+    TooLarge,
+    Unreadable,
+}
+
+impl From<io::Error> for FileIssue {
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            ErrorKind::NotFound => Self::Missing,
+            ErrorKind::PermissionDenied => Self::Denied,
+            _ => Self::Unreadable,
+        }
+    }
+}
+
+/// Reads a regular file of at most `cap` bytes. A link is not a regular file.
+///
+/// The type is checked before opening, because opening a named pipe waits for a writer. The
+/// opened file is checked too, because the path can change in between.
+pub(super) fn read_regular(path: &Path, cap: u64) -> Result<Vec<u8>, FileIssue> {
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err(FileIssue::NotRegular);
+    }
+    let file = File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(FileIssue::NotRegular);
+    }
+    let mut bytes = Vec::new();
+    file.take(cap.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > cap {
+        return Err(FileIssue::TooLarge);
+    }
+    Ok(bytes)
+}
+
+/// What a directory entry is, without following links.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum EntryKind {
+    File,
+    Directory,
+    Symlink,
+    Other,
+}
+
+pub(super) struct DirRow {
+    /// `None` when the name is not UTF-8.
+    pub(super) name: Option<String>,
+    pub(super) kind: EntryKind,
+}
+
+pub(super) struct Listing {
+    /// Sorted by name.
+    pub(super) rows: Vec<DirRow>,
+    /// Entries that could not be examined.
+    pub(super) unreadable: usize,
+    /// Whether there were more entries than allowed.
+    pub(super) limit_reached: bool,
+}
+
+/// Lists at most `max_entries` entries of a directory. `path` itself may be a link.
+pub(super) fn list_dir(path: &Path, max_entries: usize) -> Result<Listing, FileIssue> {
+    let entries = fs::read_dir(path).map_err(|error| {
+        // A link to nothing is not an absent directory. Its target may not be mounted.
+        if error.kind() == ErrorKind::NotFound && fs::symlink_metadata(path).is_ok() {
+            FileIssue::Unreadable
+        } else {
+            error.into()
+        }
+    })?;
+    let mut listing = Listing {
+        rows: Vec::new(),
+        unreadable: 0,
+        limit_reached: false,
+    };
+    for (index, entry) in entries.enumerate() {
+        if index == max_entries {
+            listing.limit_reached = true;
+            break;
+        }
+        match entry.and_then(|entry| Ok((entry.file_name(), entry.file_type()?))) {
+            Ok((name, file_type)) => listing.rows.push(DirRow {
+                name: name.into_string().ok(),
+                kind: if file_type.is_symlink() {
+                    EntryKind::Symlink
+                } else if file_type.is_dir() {
+                    EntryKind::Directory
+                } else if file_type.is_file() {
+                    EntryKind::File
+                } else {
+                    EntryKind::Other
+                },
+            }),
+            Err(_) => listing.unreadable += 1,
+        }
+    }
+    listing.rows.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(listing)
 }

@@ -3,6 +3,8 @@
 mod engine;
 mod presence;
 mod selection;
+#[cfg(unix)]
+pub(super) mod support;
 
 use super::{CollectorSpec, ScanEnv, registry, run_with};
 use crate::cli::{Cli, Commands, ScanArgs};
@@ -61,9 +63,9 @@ fn output(args: &ScanArgs, env: ScanEnv, specs: &[CollectorSpec]) -> String {
 }
 
 /// The text and the JSON report of the same host.
-struct Scan {
-    text: String,
-    json: Value,
+pub(super) struct Scan {
+    pub(super) text: String,
+    pub(super) json: Value,
 }
 
 impl Scan {
@@ -79,19 +81,19 @@ impl Scan {
         Self::of(&registered(collector), || ScanEnv::for_tests(root))
     }
 
-    fn rows(&self, list: &str) -> &[Value] {
+    pub(super) fn rows(&self, list: &str) -> &[Value] {
         self.json[list].as_array().expect("a list of rows")
     }
 
     /// The only coverage row.
-    fn coverage(&self) -> &Value {
+    pub(super) fn coverage(&self) -> &Value {
         let rows = self.rows("coverage");
         assert_eq!(rows.len(), 1, "one coverage row\n{}", self.text);
         &rows[0]
     }
 
     /// Checks that both formats say near the top whether the scan is incomplete.
-    fn assert_incomplete(&self, expected: bool) {
+    pub(super) fn assert_incomplete(&self, expected: bool) {
         let heading = if expected { "Incomplete" } else { "Complete" };
         let second = self.text.lines().nth(1).expect("a second text line");
         assert!(second.starts_with(heading), "{}", self.text);

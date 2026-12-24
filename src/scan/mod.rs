@@ -10,6 +10,7 @@ mod presence;
 mod report;
 #[cfg(test)]
 mod tests;
+mod tools;
 
 use self::coverage::{Collected, CoverageReason};
 use self::engine::{Budget, SETTLE_GRACE};
@@ -137,7 +138,7 @@ fn registry() -> Vec<CollectorSpec> {
             collect: |env, _| presence::directories(env),
         },
     ];
-    [packages::SPECS, &presence].concat()
+    [packages::SPECS, tools::SPECS, &presence].concat()
 }
 
 /// Parses a value of `--include` or `--exclude` against the registry.

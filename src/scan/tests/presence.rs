@@ -1,10 +1,11 @@
+#[cfg(unix)]
+use super::support::Denied;
 use super::{Scan, registered};
 use crate::records::live::Collector;
 use crate::scan::ScanEnv;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
 use tempfile::TempDir;
 
 /// A root with an empty home.
@@ -37,38 +38,6 @@ fn assert_failed(scan: &Scan, reason: &str) {
     assert_eq!(row["items"], 0);
     assert_eq!(scan.rows("items"), [] as [Value; 0]);
     scan.assert_incomplete(true);
-}
-
-/// A directory without any permission. Dropping it restores access, so it must be dropped
-/// before the temporary root.
-#[cfg(unix)]
-struct Denied(std::path::PathBuf);
-
-#[cfg(unix)]
-impl Denied {
-    /// `None` when the current user can read the directory anyway, as root can.
-    fn new(path: &Path) -> Option<Self> {
-        set_mode(path, 0o000);
-        let denied = Self(path.into());
-        if fs::read_dir(path).is_ok() {
-            eprintln!("skipped: this user can read a directory with mode 000");
-            return None;
-        }
-        Some(denied)
-    }
-}
-
-#[cfg(unix)]
-impl Drop for Denied {
-    fn drop(&mut self) {
-        set_mode(&self.0, 0o700);
-    }
-}
-
-#[cfg(unix)]
-fn set_mode(path: &Path, mode: u32) {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("change directory mode");
 }
 
 #[cfg(unix)]

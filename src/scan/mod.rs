@@ -9,7 +9,7 @@ mod report;
 mod tests;
 
 use self::coverage::{Collected, CoverageReason};
-use self::engine::Budget;
+use self::engine::{Budget, SETTLE_GRACE};
 use self::plan::Selection;
 pub(crate) use self::plan::Selector;
 use crate::cli::{ScanArgs, ScanFormat};
@@ -23,6 +23,7 @@ use std::io::{self, Write};
 #[cfg(test)]
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The host values a scan depends on, read once.
@@ -116,18 +117,28 @@ fn run_with(
 ) -> Result<(), &'static str> {
     let known: Vec<_> = specs.iter().map(|spec| spec.at).collect();
     let selection = plan::select(&known, &args.include, &args.exclude);
+    let selected: Vec<_> = specs
+        .iter()
+        .copied()
+        .filter(|spec| selection[&spec.at] == Selection::Run)
+        .collect();
+    let env = Arc::new(env);
+    let mut results = engine::execute(&selected, &env, SETTLE_GRACE);
+    for (at, choice) in selection {
+        let reason = match choice {
+            Selection::Run => continue,
+            Selection::NotSelected => CoverageReason::NotSelected,
+            Selection::ExcludedByRequest => CoverageReason::ExcludedByRequest,
+        };
+        results.insert(at, Collected::excluded(reason));
+    }
     let mut items = Vec::new();
     let mut coverage = BTreeMap::new();
     let mut reasons = BTreeMap::new();
-    for spec in specs {
-        let collected = match selection[&spec.at] {
-            Selection::Run => (spec.collect)(&env, &Budget::start(spec.limit)),
-            Selection::NotSelected => Collected::excluded(CoverageReason::NotSelected),
-            Selection::ExcludedByRequest => Collected::excluded(CoverageReason::ExcludedByRequest),
-        };
+    for (at, collected) in results {
         let (status, why, found) = collected.into_parts();
-        coverage.insert(spec.at, status);
-        reasons.insert(spec.at, why);
+        coverage.insert(at, status);
+        reasons.insert(at, why);
         items.extend(found);
     }
     let projection = project_scan(items, coverage, env.captured_at)?;

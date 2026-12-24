@@ -307,6 +307,16 @@ fn selection_report_explains_projected_coverage() {
                 items-unreadable, value-withheld, duplicate-identity, \
                 root-too-broad (choose a project folder with --root)";
     assert!(scan.text.lines().any(|text| text == line), "{}", scan.text);
+    let summary: Vec<_> = scan.text.lines().skip(2).take(2).collect();
+    assert_eq!(
+        summary,
+        [
+            "  flatpak system partial: items-unreadable, value-withheld, duplicate-identity, \
+             root-too-broad (choose a project folder with --root)",
+            "  flatpak user failed: collector-error",
+        ],
+        "a partial scope is named below the incomplete line too"
+    );
     let unavailable = row(&scan, "flatpak", "user");
     assert_eq!(unavailable["status"], "failed");
     assert_eq!(unavailable["reasons"], json!(["collector-error"]));

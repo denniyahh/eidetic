@@ -161,6 +161,50 @@ pub fn run_bounded_ignoring_grafts(
     spawn_prepared(cmd, label, timeout, None)
 }
 
+/// The most bytes [`run_capped`] accepts from each output stream.
+#[allow(dead_code)] // Plan 08-05 is the first caller. Plan 08-08 removes this.
+#[derive(Clone, Copy)]
+pub struct OutputCaps {
+    pub stdout: u64,
+    pub stderr: u64,
+}
+
+/// What a child run through [`run_capped`] left behind.
+#[allow(dead_code)] // Plan 08-05 is the first caller. Plan 08-08 removes this.
+pub struct CappedOutput {
+    pub status: ExitStatus,
+    pub stdout: Vec<u8>,
+    pub truncated: bool,
+}
+
+/// Why [`run_capped`] has no output.
+#[allow(dead_code)] // Plan 08-05 is the first caller. Plan 08-08 removes this.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CappedError {
+    Spawn,
+    TimedOut,
+    Wait,
+    OutputHeld,
+}
+
+/// Runs `cmd` within `timeout` and `caps`.
+#[allow(dead_code)] // Plan 08-05 is the first caller. Plan 08-08 removes this.
+pub fn run_capped(
+    cmd: Command,
+    timeout: Duration,
+    _caps: OutputCaps,
+) -> Result<CappedOutput, CappedError> {
+    let mut cmd = cmd;
+    prepare_command(&mut cmd);
+    let out =
+        spawn_prepared(cmd, "capped command", timeout, None).map_err(|_| CappedError::Wait)?;
+    Ok(CappedOutput {
+        status: out.status,
+        stdout: out.stdout,
+        truncated: false,
+    })
+}
+
 /// Spawns `cmd`, already prepared with [`prepare_command`], and waits as [`run_bounded`]
 /// describes. With `input`, `cmd`'s stdin must be piped; the bytes are written as
 /// [`run_bounded_with_input`] describes.
@@ -783,5 +827,116 @@ mod tests {
         assert!(elapsed < Duration::from_secs(5), "call took {elapsed:?}");
         // Negative control: the holder is alive, so it was outside the group.
         assert!(is_alive(holder.0), "outside holder {} is dead", holder.0);
+    }
+
+    #[cfg(unix)]
+    const CAPS: OutputCaps = OutputCaps {
+        stdout: 1024,
+        stderr: 1024,
+    };
+
+    #[test]
+    #[cfg(unix)]
+    fn test_capped_over_limit_is_flagged() {
+        let text: String = ('a'..='z').cycle().take(1025).collect();
+        let write = |bytes: usize| {
+            let cmd = sh(r#"printf %s "$1""#, &[OsStr::new(&text[..bytes])]);
+            run_capped(cmd, Duration::from_secs(10), CAPS).expect("the child runs")
+        };
+        let over = write(1025);
+        assert!(over.truncated, "one byte over the limit is flagged");
+        assert!(over.status.success(), "the child still exits 0");
+        assert!(over.stdout.len() <= 1024, "no more than the limit is kept");
+
+        // Negative control: exactly the limit is complete output.
+        let full = write(1024);
+        assert!(!full.truncated, "output at the limit is not flagged");
+        assert!(full.status.success());
+        assert_eq!(full.stdout, &text.as_bytes()[..1024]);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_capped_endless_writer_ends_early() {
+        let timeout = Duration::from_secs(10);
+        let start = Instant::now();
+        let out = run_capped(sh("while :; do echo line; done", &[]), timeout, CAPS)
+            .expect("an endless writer ends before the timeout");
+        let elapsed = start.elapsed();
+        assert!(out.truncated, "endless output is flagged");
+        assert!(elapsed < timeout / 2, "the call took {elapsed:?}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_capped_stderr_limit_is_flagged() {
+        let write = |bytes: &str| {
+            let cmd = sh(
+                r#"head -c "$1" /dev/zero >&2; echo ok"#,
+                &[OsStr::new(bytes)],
+            );
+            run_capped(cmd, Duration::from_secs(10), CAPS).expect("the child runs")
+        };
+        // The pattern names every field, so a field for stderr bytes would not compile.
+        let CappedOutput {
+            status,
+            stdout,
+            truncated,
+        } = write("1048576");
+        assert!(truncated, "stderr over its limit is flagged");
+        assert!(status.success());
+        assert_eq!(stdout, b"ok\n");
+
+        // Negative control: exactly the limit is not flagged.
+        assert!(!write("1024").truncated);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn test_capped_timeout_kills_group() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let pidfile = dir.path().join("bg.pid");
+        let cmd = sh(
+            r#"sleep 5 & echo $! > "$1"; sleep 5"#,
+            &[pidfile.as_os_str()],
+        );
+
+        let start = Instant::now();
+        let result = run_capped(cmd, Duration::from_millis(300), CAPS);
+        let elapsed = start.elapsed();
+        let grandchild = PidGuard(read_pid(&pidfile));
+
+        assert_eq!(result.err(), Some(CappedError::TimedOut));
+        assert!(elapsed < Duration::from_secs(3), "timeout took {elapsed:?}");
+        assert!(
+            dies_within(grandchild.0, Duration::from_secs(1)),
+            "background grandchild {} survived the timeout: the process group was not killed",
+            grandchild.0
+        );
+
+        // Negative control: a fast child under the same limit is not killed.
+        let out = run_capped(sh("echo ok", &[]), Duration::from_millis(300), CAPS)
+            .expect("fast child returns Ok");
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"ok\n");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_capped_missing_program_is_spawn_error() {
+        let cmd = Command::new("ude-test-no-such-program-7f3a9c");
+        let result = run_capped(cmd, Duration::from_secs(10), CAPS);
+        assert_eq!(result.err(), Some(CappedError::Spawn));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_capped_reports_exit_status() {
+        let cmd = sh("echo partial; exit 3", &[]);
+        let out = run_capped(cmd, Duration::from_secs(10), CAPS)
+            .expect("a failing command is not a runner error");
+        assert_eq!(out.status.code(), Some(3));
+        assert_eq!(out.stdout, b"partial\n");
+        assert!(!out.truncated);
     }
 }

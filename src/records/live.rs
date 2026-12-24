@@ -155,12 +155,28 @@ pub(crate) enum IdRule {
 }
 
 impl IdRule {
+    fn max_bytes(self) -> usize {
+        match self {
+            Self::Path => 1024,
+            _ => 255,
+        }
+    }
+
     fn allows(self, byte: u8) -> bool {
         byte.is_ascii_alphanumeric()
             || match self {
                 Self::Label => b"~/._-".contains(&byte),
-                _ => b"._-".contains(&byte),
+                Self::Package => b"._-+@".contains(&byte),
+                Self::Reference => b"._-+@/".contains(&byte),
+                Self::Unit => br":-_.@\".contains(&byte),
+                Self::Version => b"._+-:~^@,".contains(&byte),
+                Self::Path => byte == b' ' || byte.is_ascii_graphic(),
             }
+    }
+
+    /// A package name cannot start like a command-line flag or a hidden file.
+    fn allows_first(self, byte: u8) -> bool {
+        !matches!(self, Self::Package) || byte.is_ascii_alphanumeric() || byte == b'_'
     }
 }
 
@@ -168,6 +184,8 @@ impl IdRule {
 pub(crate) struct RawId {
     text: String,
     rule: IdRule,
+    /// Text from a provider can hold a secret. Text compiled into the program cannot.
+    from_provider: bool,
 }
 
 impl RawId {
@@ -175,13 +193,18 @@ impl RawId {
         Self {
             text: text.into(),
             rule: IdRule::Label,
+            from_provider: false,
         }
     }
 
     /// Text that came from a tool or a directory.
     #[allow(dead_code)] // No collector reads provider text yet. Plan 08-08 removes this.
     pub(crate) fn provider(text: String, rule: IdRule) -> Self {
-        Self { text, rule }
+        Self {
+            text,
+            rule,
+            from_provider: true,
+        }
     }
 }
 
@@ -190,8 +213,6 @@ impl RawId {
 pub(crate) struct SafeId(String);
 
 impl SafeId {
-    const MAX_BYTES: usize = 255;
-
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
@@ -199,10 +220,13 @@ impl SafeId {
     /// The only constructor. `screen` returns whether the bytes are free of secrets.
     fn checked(raw: &RawId, screen: &dyn Fn(&[u8]) -> bool) -> Option<Self> {
         let bytes = raw.text.as_bytes();
-        let accepted = (1..=Self::MAX_BYTES).contains(&bytes.len())
+        let accepted = bytes.len() <= raw.rule.max_bytes()
+            && bytes
+                .first()
+                .is_some_and(|&byte| raw.rule.allows_first(byte))
             && bytes.iter().any(u8::is_ascii_alphanumeric)
             && bytes.iter().all(|&byte| raw.rule.allows(byte))
-            && screen(bytes);
+            && (!raw.from_provider || screen(bytes));
         accepted.then(|| Self(raw.text.clone()))
     }
 }
@@ -243,15 +267,20 @@ pub(crate) enum Field<T> {
 impl<T> Field<T> {
     fn checked<U>(&self, check: impl FnOnce(&T) -> Option<U>) -> Field<U> {
         match self {
-            Self::Known(value) => check(value).map_or(Field::Unknown, Field::Known),
+            Self::Known(value) => check(value).map_or(Field::Withheld, Field::Known),
             Self::Unknown => Field::Unknown,
             Self::Withheld => Field::Withheld,
         }
+    }
+
+    fn withheld(&self) -> usize {
+        usize::from(matches!(self, Self::Withheld))
     }
 }
 
 /// Whether the user asked for an item, only as its provider states it.
 #[allow(dead_code)] // No collector reads request status yet. Plan 08-08 removes this.
+#[allow(clippy::enum_variant_names)] // `NotRequested` says more than `No` where it is used.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Requested {
     ByUser,
@@ -318,6 +347,8 @@ impl LiveState<RawId> {
             Self::Presence { presence } => LiveState::Presence {
                 presence: *presence,
             },
+            // A list without its unsafe versions would look like a removal, so one unsafe
+            // version withholds the list.
             Self::Package {
                 versions,
                 requested,
@@ -350,6 +381,16 @@ impl LiveState {
             Self::Presence { presence } => presence.name().into(),
             Self::Package { .. } => "package".into(),
             Self::Unit { .. } => "unit".into(),
+        }
+    }
+
+    fn withheld_values(&self) -> usize {
+        match self {
+            Self::Presence { .. } => 0,
+            Self::Package {
+                versions, origin, ..
+            } => versions.withheld() + origin.withheld(),
+            Self::Unit { state, preset, .. } => state.withheld() + preset.withheld(),
         }
     }
 }
@@ -409,13 +450,23 @@ impl Schema for Live {
 }
 
 /// Checked collector output that is ready for the shared projection.
-pub(crate) struct LiveCapture(RawCapture<Live>);
+pub(crate) struct LiveCapture {
+    raw: RawCapture<Live>,
+    omissions: BTreeMap<CollectorScope, Omissions>,
+}
+
+/// What a scope lost besides whole items with an unsafe identity.
+#[derive(Default)]
+struct Omissions {
+    values: usize,
+    duplicates: usize,
+}
 
 #[cfg(test)]
 impl LiveCapture {
     /// The input of the shared projection and comparison.
     pub(super) fn raw(&self) -> &RawCapture<Live> {
-        &self.0
+        &self.raw
     }
 }
 
@@ -427,6 +478,7 @@ pub(crate) struct ScopeOutcome {
     pub(crate) withheld_identities: usize,
     /// Unsafe values left out of items that are still reported.
     pub(crate) withheld_values: usize,
+    /// States left out because another item in the scope had the same identity.
     #[allow(dead_code)] // Plan 08-02 reads this first. Plan 08-08 removes the allowance.
     pub(crate) duplicate_identities: usize,
 }
@@ -449,39 +501,78 @@ pub(crate) struct ScanProjection {
     pub(crate) items: Vec<ScanItem>,
 }
 
-/// Checks every identifier. An item with an unsafe name or slot keeps only its scope, and
-/// the shared projection then lowers that scope from complete to partial.
+/// Checks every identifier and resolves repeated ones. An item with an unsafe name or slot
+/// keeps only its scope, and the shared projection then lowers that scope from complete to
+/// partial. A withheld value or a dropped duplicate lowers it here.
 pub(crate) fn live_capture(
     items: Vec<RawItem>,
-    coverage: BTreeMap<CollectorScope, CoverageStatus>,
+    mut coverage: BTreeMap<CollectorScope, CoverageStatus>,
     captured_at: u64,
     screen: &dyn Fn(&[u8]) -> bool,
 ) -> LiveCapture {
-    let installations = items
-        .into_iter()
-        .map(|item| RawInstallation {
-            identity: match checked_key(&item, screen) {
-                Some(key) => IdentityEvidence::Approved(key),
-                None => IdentityEvidence::Unresolved {
-                    scope: item.at,
-                    _label: None,
-                },
-            },
-            revision: RevisionEvidence::Observed(item.state.checked(screen)),
-            steps: Vec::new(),
-            settings: Vec::new(),
-        })
-        .collect();
-    LiveCapture(RawCapture {
-        contract: Live::CONTRACT,
-        installations,
-        artifacts: Vec::new(),
-        captured_at,
-        usage: None,
-        diagnostics: Vec::new(),
-        raw_diagnostic: None,
-        coverage,
-    })
+    let mut installations = Vec::with_capacity(items.len());
+    // The states of one identity, sorted by their encoding, so that input order cannot
+    // choose which one is kept. Equal states collapse.
+    let mut observed: BTreeMap<LiveKey, BTreeMap<Vec<u8>, LiveState>> = BTreeMap::new();
+    for item in items {
+        if let Some(key) = checked_key(&item, screen) {
+            let state = item.state.checked(screen);
+            let encoded = serde_json::to_vec(&state).expect("a state has only string keys");
+            observed.entry(key).or_default().insert(encoded, state);
+        } else {
+            let identity = IdentityEvidence::Unresolved {
+                scope: item.at,
+                _label: None,
+            };
+            installations.push(installation(identity, RevisionEvidence::Unknown));
+        }
+    }
+    let mut omissions: BTreeMap<CollectorScope, Omissions> = BTreeMap::new();
+    for (key, mut states) in observed {
+        let Some((_, state)) = states.pop_first() else {
+            continue;
+        };
+        let omitted = omissions.entry(key.clone().into()).or_default();
+        omitted.values += state.withheld_values();
+        omitted.duplicates += states.len();
+        installations.push(installation(
+            IdentityEvidence::Approved(key),
+            RevisionEvidence::Observed(state),
+        ));
+    }
+    for (at, omitted) in &omissions {
+        if omitted.values + omitted.duplicates > 0
+            && let Some(status) = coverage.get_mut(at)
+            && *status == CoverageStatus::Complete
+        {
+            *status = CoverageStatus::Partial;
+        }
+    }
+    LiveCapture {
+        raw: RawCapture {
+            contract: Live::CONTRACT,
+            installations,
+            artifacts: Vec::new(),
+            captured_at,
+            usage: None,
+            diagnostics: Vec::new(),
+            raw_diagnostic: None,
+            coverage,
+        },
+        omissions,
+    }
+}
+
+fn installation(
+    identity: IdentityEvidence<Live>,
+    revision: RevisionEvidence<Live>,
+) -> RawInstallation<Live> {
+    RawInstallation {
+        identity,
+        revision,
+        steps: Vec::new(),
+        settings: Vec::new(),
+    }
 }
 
 fn checked_key(item: &RawItem, screen: &dyn Fn(&[u8]) -> bool) -> Option<LiveKey> {
@@ -500,7 +591,7 @@ fn checked_key(item: &RawItem, screen: &dyn Fn(&[u8]) -> bool) -> Option<LiveKey
 }
 
 pub(super) fn project_live(capture: &LiveCapture) -> Result<ScanProjection, RecordError> {
-    let LiveCapture(raw) = capture;
+    let LiveCapture { raw, omissions } = capture;
     let observed = observe_capture(raw)?;
     let CanonicalCapture { digest, .. } = observed.canonical;
     let mut coverage: BTreeMap<_, _> = observed
@@ -508,11 +599,12 @@ pub(super) fn project_live(capture: &LiveCapture) -> Result<ScanProjection, Reco
         .coverage
         .iter()
         .map(|(&at, &status)| {
+            let omitted = omissions.get(&at);
             let outcome = ScopeOutcome {
                 status,
                 withheld_identities: 0,
-                withheld_values: 0,
-                duplicate_identities: 0,
+                withheld_values: omitted.map_or(0, |omitted| omitted.values),
+                duplicate_identities: omitted.map_or(0, |omitted| omitted.duplicates),
             };
             (at, outcome)
         })

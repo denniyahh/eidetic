@@ -19,11 +19,50 @@ const HOMEBREW_AT: CollectorScope = CollectorScope {
     scope: LiveScope::System,
 };
 
-pub(super) const SPECS: &[CollectorSpec] = &[CollectorSpec {
-    at: HOMEBREW_AT,
-    limit: Duration::from_secs(10),
-    collect: |env, _| homebrew(env),
-}];
+const RUSTUP_AT: CollectorScope = CollectorScope {
+    collector: Collector::Rustup,
+    scope: LiveScope::User,
+};
+const MISE_AT: CollectorScope = CollectorScope {
+    collector: Collector::Mise,
+    scope: LiveScope::User,
+};
+const PYTHON_AT: CollectorScope = CollectorScope {
+    collector: Collector::Python,
+    scope: LiveScope::System,
+};
+const NODE_AT: CollectorScope = CollectorScope {
+    collector: Collector::Node,
+    scope: LiveScope::System,
+};
+
+pub(super) const SPECS: &[CollectorSpec] = &[
+    CollectorSpec {
+        at: HOMEBREW_AT,
+        limit: Duration::from_secs(10),
+        collect: |env, _| homebrew(env),
+    },
+    CollectorSpec {
+        at: RUSTUP_AT,
+        limit: Duration::from_secs(10),
+        collect: |_, _| Collected::complete(Vec::new()),
+    },
+    CollectorSpec {
+        at: MISE_AT,
+        limit: Duration::from_secs(5),
+        collect: |_, _| Collected::complete(Vec::new()),
+    },
+    CollectorSpec {
+        at: PYTHON_AT,
+        limit: Duration::from_secs(5),
+        collect: |_, _| Collected::complete(Vec::new()),
+    },
+    CollectorSpec {
+        at: NODE_AT,
+        limit: Duration::from_secs(5),
+        collect: |_, _| Collected::complete(Vec::new()),
+    },
+];
 
 const RECEIPT_NAME: &str = "INSTALL_RECEIPT.json";
 const MAX_RECEIPT_BYTES: u64 = 1024 * 1024;

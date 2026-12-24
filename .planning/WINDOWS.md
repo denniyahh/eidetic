@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 0
+open_count: 2
 waived_count: 0
 fixed_count: 1
-total_count: 1
-last_updated: 2026-12-13T15:01:19.149Z
+total_count: 3
+last_updated: 2026-12-24T19:50:22.357Z
 ---
 
 # Broken Windows Ledger
@@ -16,6 +16,8 @@ last_updated: 2026-12-13T15:01:19.149Z
 | id | phase | kind | file | line | description | status | reason | recorded_at | resolved_at |
 |----|-------|------|------|------|-------------|--------|--------|-------------|-------------|
 | 1 | 05 | unrun-verify | src/taxonomy/relationships.rs |  | Mutation testing remains unverified because automatic approval review denied the Mac source transfer. | fixed |  | 2026-12-13T14:01:41.567Z | 2026-12-13T15:01:19.149Z |
+| 2 | 08 | stub | src/scan/report.rs |  | Coverage reasons are always an empty list. Plan 08-02 adds the typed reasons. | open |  | 2026-12-24T19:50:21.893Z |  |
+| 3 | 08 | stub | src/records/live.rs |  | withheld_values and duplicate_identities are always 0. Plan 08-04 fills them. | open |  | 2026-12-24T19:50:22.357Z |  |
 
 ````json
 [
@@ -30,6 +32,32 @@ last_updated: 2026-12-13T15:01:19.149Z
     "reason": "",
     "recorded_at": "2026-12-13T14:01:41.567Z",
     "resolved_at": "2026-12-13T15:01:19.149Z",
+    "milestone": "v0.1"
+  },
+  {
+    "id": 2,
+    "kind": "stub",
+    "phase": "08",
+    "file": "src/scan/report.rs",
+    "line": null,
+    "description": "Coverage reasons are always an empty list. Plan 08-02 adds the typed reasons.",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-12-24T19:50:21.893Z",
+    "resolved_at": null,
+    "milestone": "v0.1"
+  },
+  {
+    "id": 3,
+    "kind": "stub",
+    "phase": "08",
+    "file": "src/records/live.rs",
+    "line": null,
+    "description": "withheld_values and duplicate_identities are always 0. Plan 08-04 fills them.",
+    "status": "open",
+    "reason": "",
+    "recorded_at": "2026-12-24T19:50:22.357Z",
+    "resolved_at": null,
     "milestone": "v0.1"
   }
 ]

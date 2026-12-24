@@ -21,7 +21,7 @@
     {
       "number": "8",
       "name": "System discovery",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "9",
@@ -54,5 +54,5 @@
     "label": "Advance to the next step",
     "reason": "Phase 4 of 9 · 33% · executing"
   },
-  "updated_at": "2026-12-24T19:31:16.912Z"
+  "updated_at": "2026-12-24T19:50:16.722Z"
 }

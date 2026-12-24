@@ -123,6 +123,35 @@ pub(super) fn flatpak_rows(bytes: &[u8]) -> Result<Vec<FlatpakRow>, Malformed> {
         .collect()
 }
 
+/// The version in `rustc 1.90.0 (0000000 2026-01-01)`.
+pub(super) fn rustc_version(bytes: &[u8]) -> Result<String, Malformed> {
+    version_after(bytes, "rustc ")
+}
+
+/// The version in `Python 3.14.1`.
+pub(super) fn python_version(bytes: &[u8]) -> Result<String, Malformed> {
+    version_after(bytes, "Python ")
+}
+
+/// The version in `v24.2.0`.
+pub(super) fn node_version(bytes: &[u8]) -> Result<String, Malformed> {
+    version_after(bytes, "v")
+}
+
+/// The first word after `prefix` in output of exactly one line.
+fn version_after(bytes: &[u8], prefix: &str) -> Result<String, Malformed> {
+    let text = std::str::from_utf8(bytes).map_err(|_| Malformed)?;
+    let mut lines = text.lines();
+    let (Some(line), None) = (lines.next(), lines.next()) else {
+        return Err(Malformed);
+    };
+    line.strip_prefix(prefix)
+        .and_then(|rest| rest.split(' ').next())
+        .filter(|version| version.starts_with(|first: char| first.is_ascii_digit()))
+        .map(str::to_owned)
+        .ok_or(Malformed)
+}
+
 /// The approved fields of a Homebrew install receipt. Receipts often leave them out, and a
 /// field that is absent states nothing.
 #[derive(Deserialize)]

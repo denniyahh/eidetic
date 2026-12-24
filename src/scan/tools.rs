@@ -1,15 +1,20 @@
-//! Developer tools and applications from Homebrew.
+//! Developer tools and applications from Homebrew, and language runtimes.
 //!
-//! Everything comes from the files Homebrew keeps. `brew` never runs, because even its list and
-//! version commands write to disk.
+//! Homebrew, rustup and mise items come from the files and directories those tools keep. The
+//! tools never run: even the list and version commands of `brew` write to disk, rustup and its
+//! proxies can install a toolchain, and mise runs commands from its configuration.
 
-use super::host::{EntryKind, FileIssue, MAX_ENTRIES, Reasons, list_dir, read_regular};
-use super::parse::{self, HomebrewReceipt};
+use super::host::{
+    EntryKind, FileIssue, MAX_ENTRIES, Reasons, ToolCall, below_home, list_dir, read_regular,
+    resolve_tool, run_tool, user_data_dir,
+};
+use super::parse::{self, HomebrewReceipt, Malformed};
 use super::{
-    Collected, Collector, CollectorScope, CollectorSpec, CoverageReason, Field, IdRule, ItemClass,
-    LiveScope, LiveState, PresenceKind, RawId, RawItem, Requested, ScanEnv, presence,
+    Budget, Collected, Collector, CollectorScope, CollectorSpec, CoverageReason, Field, IdRule,
+    ItemClass, LiveScope, LiveState, PresenceKind, RawId, RawItem, Requested, ScanEnv, presence,
 };
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::path::Path;
 use std::time::Duration;
 
@@ -45,24 +50,32 @@ pub(super) const SPECS: &[CollectorSpec] = &[
     CollectorSpec {
         at: RUSTUP_AT,
         limit: Duration::from_secs(10),
-        collect: |_, _| Collected::complete(Vec::new()),
+        collect: rustup,
     },
     CollectorSpec {
         at: MISE_AT,
         limit: Duration::from_secs(5),
-        collect: |_, _| Collected::complete(Vec::new()),
+        collect: |env, _| mise(env),
     },
     CollectorSpec {
         at: PYTHON_AT,
-        limit: Duration::from_secs(5),
-        collect: |_, _| Collected::complete(Vec::new()),
+        limit: VERSION_LIMIT,
+        collect: |env, budget| {
+            system_runtime(env, budget, PYTHON_AT, "python3", parse::python_version)
+        },
     },
     CollectorSpec {
         at: NODE_AT,
-        limit: Duration::from_secs(5),
-        collect: |_, _| Collected::complete(Vec::new()),
+        limit: VERSION_LIMIT,
+        collect: |env, budget| system_runtime(env, budget, NODE_AT, "node", parse::node_version),
     },
 ];
+
+/// The limit of one `--version` call. A toolchain that hangs leaves time for the others.
+const VERSION_LIMIT: Duration = Duration::from_secs(5);
+
+/// The directories of mise that hold a language runtime. The others hold tools.
+const MISE_RUNTIMES: [&str; 7] = ["node", "python", "go", "java", "ruby", "deno", "bun"];
 
 const RECEIPT_NAME: &str = "INSTALL_RECEIPT.json";
 const MAX_RECEIPT_BYTES: u64 = 1024 * 1024;
@@ -97,19 +110,14 @@ fn homebrew(env: &ScanEnv) -> Collected {
         }
     }
     if readable {
-        return if reasons.is_empty() {
-            Collected::complete(items)
-        } else {
-            Collected::partial(items, reasons)
-        };
+        return with_reasons(items, reasons);
     }
     if let Some(reason) = reasons.pop_first() {
         return Collected::failed(reason);
     }
     match list_dir(&prefix, MAX_ENTRIES) {
         Ok(_) => Collected::complete(Vec::new()),
-        Err(FileIssue::Missing) => Collected::unsupported(CoverageReason::ProviderMissing),
-        Err(issue) => Collected::failed(issue.directory_reason()),
+        Err(issue) => without_directory(issue),
     }
 }
 
@@ -234,6 +242,179 @@ fn tap(receipts: &[Option<HomebrewReceipt>]) -> Field<RawId> {
     match (taps.pop_first(), taps.is_empty()) {
         (Some(tap), true) => Field::Known(RawId::provider(tap.into(), IdRule::Reference)),
         _ => Field::Unknown,
+    }
+}
+
+/// Lists the toolchains rustup installed.
+fn rustup(env: &ScanEnv, budget: &Budget) -> Collected {
+    let toolchains = match env
+        .absolute_var("RUSTUP_HOME")
+        .map_or_else(|| below_home(env, ".rustup"), Ok)
+    {
+        Ok(home) => home.join("toolchains"),
+        Err(reason) => return Collected::failed(reason),
+    };
+    let listing = match list_dir(&toolchains, MAX_ENTRIES) {
+        Ok(listing) => listing,
+        Err(issue) => return without_directory(issue),
+    };
+    let mut reasons = Reasons::new();
+    let mut items = Vec::new();
+    // A link is a custom toolchain. Its target is private, and nothing in it is run.
+    let (linked, _) = listing.names(EntryKind::Symlink, &mut reasons);
+    for name in linked {
+        items.push(toolchain(name, Field::Unknown));
+    }
+    let (installed, _) = listing.names(EntryKind::Directory, &mut reasons);
+    for name in installed {
+        let version = toolchain_version(env, budget, &toolchains.join(&name));
+        items.push(toolchain(name, known_version(version, &mut reasons)));
+    }
+    with_reasons(items, reasons)
+}
+
+fn toolchain(name: String, versions: Field<Vec<RawId>>) -> RawItem {
+    let name = RawId::provider(name, IdRule::Package);
+    runtime(RUSTUP_AT, ItemClass::LanguageRuntimes, name, versions)
+}
+
+/// Asks the compiler inside a toolchain. Links are not followed, because they can lead to the
+/// proxies of rustup.
+fn toolchain_version(
+    env: &ScanEnv,
+    budget: &Budget,
+    toolchain: &Path,
+) -> Result<String, CoverageReason> {
+    let bin = toolchain.join("bin");
+    let rustc = bin.join("rustc");
+    if presence::presence(&bin) != Some(PresenceKind::Directory)
+        || presence::presence(&rustc) != Some(PresenceKind::File)
+    {
+        return Err(CoverageReason::VersionUnavailable);
+    }
+    version(env, budget, &rustc, parse::rustc_version)
+}
+
+/// Lists the tools mise installed, with all their versions.
+fn mise(env: &ScanEnv) -> Collected {
+    let installs = match user_data_dir(env, "MISE_DATA_DIR", "mise") {
+        Ok(data) => data.join("installs"),
+        Err(reason) => return Collected::failed(reason),
+    };
+    let listing = match list_dir(&installs, MAX_ENTRIES) {
+        Ok(listing) => listing,
+        Err(issue) => return without_directory(issue),
+    };
+    let mut reasons = Reasons::new();
+    let (tools, _) = listing.names(EntryKind::Directory, &mut reasons);
+    let items = tools
+        .into_iter()
+        .filter_map(|tool| {
+            // A link is an alias such as `latest`.
+            let (versions, whole) = version_names(&installs.join(&tool), &mut reasons);
+            if versions.is_empty() && whole {
+                return None;
+            }
+            let class = if MISE_RUNTIMES.contains(&tool.as_str()) {
+                ItemClass::LanguageRuntimes
+            } else {
+                ItemClass::DevelopmentTools
+            };
+            let name = RawId::provider(tool, IdRule::Package);
+            Some(runtime(
+                MISE_AT,
+                class,
+                name,
+                known_versions(versions, whole),
+            ))
+        })
+        .collect();
+    with_reasons(items, reasons)
+}
+
+/// Reports the runtime that the system itself provides. Shims are not accepted.
+fn system_runtime(
+    env: &ScanEnv,
+    budget: &Budget,
+    at: CollectorScope,
+    program: &str,
+    parse: ParseVersion,
+) -> Collected {
+    let Some(program) = resolve_tool(env, program) else {
+        return Collected::unsupported(CoverageReason::ProviderMissing);
+    };
+    let mut reasons = Reasons::new();
+    let versions = known_version(version(env, budget, &program, parse), &mut reasons);
+    let name = RawId::label(at.collector.name());
+    let item = runtime(at, ItemClass::LanguageRuntimes, name, versions);
+    with_reasons(vec![item], reasons)
+}
+
+type ParseVersion = fn(&[u8]) -> Result<String, Malformed>;
+
+fn version(
+    env: &ScanEnv,
+    budget: &Budget,
+    program: &Path,
+    parse: ParseVersion,
+) -> Result<String, CoverageReason> {
+    let call = ToolCall {
+        program,
+        args: &[OsStr::new("--version")],
+        limit: VERSION_LIMIT,
+        extra_env: &[],
+        accepted_exits: &[0],
+    };
+    let output = run_tool(env, budget, &call)?;
+    parse(&output).map_err(|Malformed| CoverageReason::MalformedOutput)
+}
+
+/// The item is known to exist, so a failed call only makes its version unknown.
+fn known_version(
+    version: Result<String, CoverageReason>,
+    reasons: &mut Reasons,
+) -> Field<Vec<RawId>> {
+    match version {
+        Ok(version) => known_versions(vec![version], true),
+        Err(reason) => {
+            reasons.insert(reason);
+            Field::Unknown
+        }
+    }
+}
+
+/// No runtime source states who asked for an item or where it came from.
+fn runtime(
+    at: CollectorScope,
+    class: ItemClass,
+    name: RawId,
+    versions: Field<Vec<RawId>>,
+) -> RawItem {
+    RawItem {
+        at,
+        class,
+        name,
+        slot: None,
+        state: LiveState::Package {
+            versions,
+            requested: Requested::Unknown,
+            origin: Field::Unknown,
+        },
+    }
+}
+
+fn without_directory(issue: FileIssue) -> Collected {
+    match issue {
+        FileIssue::Missing => Collected::unsupported(CoverageReason::ProviderMissing),
+        issue => Collected::failed(issue.directory_reason()),
+    }
+}
+
+fn with_reasons(items: Vec<RawItem>, reasons: Reasons) -> Collected {
+    if reasons.is_empty() {
+        Collected::complete(items)
+    } else {
+        Collected::partial(items, reasons)
     }
 }
 

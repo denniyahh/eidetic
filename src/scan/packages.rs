@@ -1,13 +1,16 @@
-//! System packages that the user asked rpm-ostree to layer or remove.
+//! System packages that the user asked rpm-ostree to layer or remove, and Flatpak applications.
 
-use super::host::{ToolCall, resolve_tool, run_tool};
-use super::parse::{self, Malformed, RequestedLayers, RpmAnswer};
+use super::host::{
+    EntryKind, FileIssue, MAX_ENTRIES, Reasons, ToolCall, list_dir, resolve_tool, run_tool,
+    user_data_dir,
+};
+use super::parse::{self, FlatpakRow, Malformed, RequestedLayers, RpmAnswer};
 use super::{
     Budget, Collected, Collector, CollectorScope, CollectorSpec, CoverageReason, Field, IdRule,
     ItemClass, LiveScope, LiveState, PresenceKind, RawId, RawItem, Requested, ScanEnv, presence,
 };
-use std::collections::BTreeSet;
 use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const RPM_OSTREE_AT: CollectorScope = CollectorScope {
@@ -32,16 +35,16 @@ pub(super) const SPECS: &[CollectorSpec] = &[
     CollectorSpec {
         at: FLATPAK_SYSTEM_AT,
         limit: Duration::from_secs(10),
-        collect: |_, _| Collected::complete(Vec::new()),
+        collect: |env, budget| flatpak(env, budget, FLATPAK_SYSTEM_AT),
     },
     CollectorSpec {
         at: FLATPAK_USER_AT,
         limit: Duration::from_secs(10),
-        collect: |_, _| Collected::complete(Vec::new()),
+        collect: |env, budget| flatpak(env, budget, FLATPAK_USER_AT),
     },
 ];
 
-/// The limit of each of the two tool calls.
+/// The limit of each tool call.
 const CALL_LIMIT: Duration = Duration::from_secs(10);
 
 /// rpm itself replaces the escapes.
@@ -89,7 +92,7 @@ struct Layer {
 }
 
 fn with_versions(env: &ScanEnv, budget: &Budget, requested: RequestedLayers) -> Collected {
-    let mut reasons = BTreeSet::new();
+    let mut reasons = Reasons::new();
     let mut layers: Vec<_> = requested
         .packages
         .into_iter()
@@ -196,6 +199,186 @@ fn installed_versions(env: &ScanEnv, budget: &Budget, names: &[&str]) -> Option<
     };
     let output = run_tool(env, budget, &call).ok()?;
     parse::rpm_rows(&output).ok()
+}
+
+/// Lists the applications of one installation. The tool prints nothing and exits 0 when it
+/// cannot read the installation, so its answer is compared with the directories.
+fn flatpak(env: &ScanEnv, budget: &Budget, at: CollectorScope) -> Collected {
+    let Some(program) = resolve_tool(env, "flatpak") else {
+        return Collected::unsupported(CoverageReason::ProviderMissing);
+    };
+    let mut reasons = Reasons::new();
+    let rows = flatpak_installation(env, at.scope).and_then(|installation| {
+        let on_disk = deployed_applications(&installation, &mut reasons)?;
+        let mut rows = Vec::new();
+        if has_applications_to_list(&installation, at.scope)? {
+            rows = flatpak_list(env, budget, &program, at.scope)?;
+        }
+        let mut listed: Vec<_> = rows.iter().map(deployment).collect();
+        listed.sort_unstable();
+        if listed != on_disk {
+            reasons.insert(CoverageReason::CountMismatch);
+        }
+        Ok(rows)
+    });
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(reason) => return Collected::failed(reason),
+    };
+    if at.scope == LiveScope::System {
+        reasons.extend(extra_installations(env));
+    }
+    let items = rows.into_iter().map(|row| application(at, row)).collect();
+    if reasons.is_empty() {
+        Collected::complete(items)
+    } else {
+        Collected::partial(items, reasons)
+    }
+}
+
+fn flatpak_installation(env: &ScanEnv, scope: LiveScope) -> Result<PathBuf, CoverageReason> {
+    if scope == LiveScope::System {
+        return Ok(env
+            .absolute_var("FLATPAK_SYSTEM_DIR")
+            .unwrap_or_else(|| env.system_path("var/lib/flatpak")));
+    }
+    user_data_dir(env, "FLATPAK_USER_DIR", "flatpak")
+}
+
+/// Whether to run the tool. In a home without a repository it would create one.
+fn has_applications_to_list(installation: &Path, scope: LiveScope) -> Result<bool, CoverageReason> {
+    let needed = if scope == LiveScope::System {
+        installation.to_path_buf()
+    } else {
+        installation.join("repo")
+    };
+    match list_dir(&needed, MAX_ENTRIES) {
+        Ok(_) => Ok(true),
+        Err(FileIssue::Missing) => Ok(false),
+        Err(issue) => Err(issue.directory_reason()),
+    }
+}
+
+/// An application ID, architecture and branch.
+type Deployment = [String; 3];
+
+fn deployment(row: &FlatpakRow) -> Deployment {
+    [row.id.clone(), row.arch.clone(), row.branch.clone()]
+}
+
+/// The deployed applications in `app/ID/ARCH/BRANCH`, sorted. Links such as `current` point to
+/// one of them.
+fn deployed_applications(
+    installation: &Path,
+    reasons: &mut Reasons,
+) -> Result<Vec<Deployment>, CoverageReason> {
+    let apps = installation.join("app");
+    let ids = match list_dir(&apps, MAX_ENTRIES) {
+        Ok(listing) => listing.names(EntryKind::Directory, reasons).0,
+        // An installation without the directory never had an application.
+        Err(FileIssue::Missing) => Vec::new(),
+        Err(issue) => return Err(issue.directory_reason()),
+    };
+    let mut below = |directory: &Path| {
+        if let Ok(listing) = list_dir(directory, MAX_ENTRIES) {
+            listing.names(EntryKind::Directory, reasons).0
+        } else {
+            reasons.insert(CoverageReason::ItemsUnreadable);
+            Vec::new()
+        }
+    };
+    let mut branches = Vec::new();
+    for id in ids {
+        let archs = apps.join(&id);
+        for arch in below(&archs) {
+            for branch in below(&archs.join(&arch)) {
+                branches.push([id.clone(), arch.clone(), branch]);
+            }
+        }
+    }
+    branches.retain(|[id, arch, branch]| {
+        let active = apps.join(id).join(arch).join(branch).join("active");
+        match presence::presence(&active) {
+            Some(PresenceKind::Absent) => false,
+            Some(_) => true,
+            None => {
+                reasons.insert(CoverageReason::ItemsUnreadable);
+                false
+            }
+        }
+    });
+    branches.sort_unstable();
+    Ok(branches)
+}
+
+fn flatpak_list(
+    env: &ScanEnv,
+    budget: &Budget,
+    program: &Path,
+    scope: LiveScope,
+) -> Result<Vec<FlatpakRow>, CoverageReason> {
+    // The tool writes to its cache, and this directory is removed when the call is over.
+    let cache = tempfile::tempdir().map_err(|_| CoverageReason::CollectorError)?;
+    let directories: Vec<_> = [
+        "FLATPAK_SYSTEM_DIR",
+        "FLATPAK_USER_DIR",
+        "FLATPAK_CONFIG_DIR",
+        "XDG_DATA_HOME",
+    ]
+    .into_iter()
+    .filter_map(|name| Some((name, env.absolute_var(name)?)))
+    .collect();
+    let extra_env: Vec<_> = directories
+        .iter()
+        .map(|(name, directory)| (*name, directory.as_os_str()))
+        .chain([("XDG_CACHE_HOME", cache.path().as_os_str())])
+        .collect();
+    let installation = if scope == LiveScope::System {
+        "--system"
+    } else {
+        "--user"
+    };
+    let columns = "--columns=application,version,branch,arch,origin";
+    let call = ToolCall {
+        program,
+        args: &["list", "--app", installation, columns].map(OsStr::new),
+        limit: CALL_LIMIT,
+        extra_env: &extra_env,
+        accepted_exits: &[0],
+    };
+    let output = run_tool(env, budget, &call)?;
+    parse::flatpak_rows(&output).map_err(|Malformed| CoverageReason::MalformedOutput)
+}
+
+/// Why other system installations may be missing from the report. They are not scanned.
+fn extra_installations(env: &ScanEnv) -> Option<CoverageReason> {
+    let config = env
+        .absolute_var("FLATPAK_CONFIG_DIR")
+        .unwrap_or_else(|| env.system_path("etc/flatpak"));
+    match list_dir(&config.join("installations.d"), MAX_ENTRIES) {
+        Ok(listing) if listing.rows.is_empty() && listing.unreadable == 0 => None,
+        Ok(_) => Some(CoverageReason::ExtraInstallations),
+        Err(FileIssue::Missing) => None,
+        Err(issue) => Some(issue.directory_reason()),
+    }
+}
+
+/// Flatpak does not record who asked for an application.
+fn application(at: CollectorScope, row: FlatpakRow) -> RawItem {
+    let slot = format!("{}/{}", row.arch, row.branch);
+    let known = |text: String, rule| (!text.is_empty()).then(|| RawId::provider(text, rule));
+    RawItem {
+        at,
+        class: ItemClass::Applications,
+        name: RawId::provider(row.id, IdRule::Package),
+        slot: Some(RawId::provider(slot, IdRule::Reference)),
+        state: LiveState::Package {
+            versions: known(row.version, IdRule::Version)
+                .map_or(Field::Unknown, |version| Field::Known(vec![version])),
+            requested: Requested::Unknown,
+            origin: known(row.origin, IdRule::Reference).map_or(Field::Unknown, Field::Known),
+        },
+    }
 }
 
 #[cfg(all(test, unix))]

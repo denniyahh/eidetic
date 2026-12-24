@@ -3,7 +3,7 @@
 //! Everything comes from the files Homebrew keeps. `brew` never runs, because even its list and
 //! version commands write to disk.
 
-use super::host::{EntryKind, FileIssue, Listing, list_dir, read_regular};
+use super::host::{EntryKind, FileIssue, MAX_ENTRIES, Reasons, list_dir, read_regular};
 use super::parse::{self, HomebrewReceipt};
 use super::{
     Collected, Collector, CollectorScope, CollectorSpec, CoverageReason, Field, IdRule, ItemClass,
@@ -27,9 +27,7 @@ pub(super) const SPECS: &[CollectorSpec] = &[CollectorSpec {
 
 const RECEIPT_NAME: &str = "INSTALL_RECEIPT.json";
 const MAX_RECEIPT_BYTES: u64 = 1024 * 1024;
-const MAX_ENTRIES: usize = 20_000;
 
-type Reasons = BTreeSet<CoverageReason>;
 /// Reads one formula or cask from its directory. `None` when nothing is installed there.
 type ReadItem = fn(&Path, String, &mut Reasons) -> Option<RawItem>;
 
@@ -44,7 +42,8 @@ fn homebrew(env: &ScanEnv) -> Collected {
         match list_dir(&directory, MAX_ENTRIES) {
             Ok(listing) => {
                 readable = true;
-                let (names, _) = directory_names(listing, &mut reasons);
+                // A renamed formula leaves a link to its new name, which would count it twice.
+                let (names, _) = listing.names(EntryKind::Directory, &mut reasons);
                 items.extend(
                     names
                         .into_iter()
@@ -54,7 +53,7 @@ fn homebrew(env: &ScanEnv) -> Collected {
             // Homebrew creates each directory with the first install.
             Err(FileIssue::Missing) => {}
             Err(issue) => {
-                reasons.insert(directory_reason(issue));
+                reasons.insert(issue.directory_reason());
             }
         }
     }
@@ -71,17 +70,7 @@ fn homebrew(env: &ScanEnv) -> Collected {
     match list_dir(&prefix, MAX_ENTRIES) {
         Ok(_) => Collected::complete(Vec::new()),
         Err(FileIssue::Missing) => Collected::unsupported(CoverageReason::ProviderMissing),
-        Err(issue) => Collected::failed(directory_reason(issue)),
-    }
-}
-
-fn directory_reason(issue: FileIssue) -> CoverageReason {
-    match issue {
-        FileIssue::Denied => CoverageReason::AccessDenied,
-        FileIssue::Missing
-        | FileIssue::NotRegular
-        | FileIssue::TooLarge
-        | FileIssue::Unreadable => CoverageReason::ItemsUnreadable,
+        Err(issue) => Collected::failed(issue.directory_reason()),
     }
 }
 
@@ -135,34 +124,11 @@ fn item(
 /// The directories below a formula or cask, and whether that is all of them.
 fn version_names(rack: &Path, reasons: &mut Reasons) -> (Vec<String>, bool) {
     if let Ok(listing) = list_dir(rack, MAX_ENTRIES) {
-        directory_names(listing, reasons)
+        listing.names(EntryKind::Directory, reasons)
     } else {
         reasons.insert(CoverageReason::ItemsUnreadable);
         (Vec::new(), false)
     }
-}
-
-/// The names of real directories, and whether that is all of them. A renamed formula leaves a
-/// link to its new name, which would count it twice. Hidden directories hold metadata.
-fn directory_names(listing: Listing, reasons: &mut Reasons) -> (Vec<String>, bool) {
-    let mut whole = listing.unreadable == 0;
-    let mut names = Vec::new();
-    for row in listing.rows {
-        if row.kind == EntryKind::Directory {
-            match row.name {
-                Some(name) if name.starts_with('.') => {}
-                Some(name) => names.push(name),
-                None => whole = false,
-            }
-        }
-    }
-    if !whole {
-        reasons.insert(CoverageReason::ItemsUnreadable);
-    }
-    if listing.limit_reached {
-        reasons.insert(CoverageReason::LimitReached);
-    }
-    (names, whole && !listing.limit_reached)
 }
 
 /// A shorter list would look like a removal, so part of a list is unknown.

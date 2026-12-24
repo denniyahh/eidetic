@@ -356,7 +356,7 @@ fn extra_installations(env: &ScanEnv) -> Option<CoverageReason> {
         .absolute_var("FLATPAK_CONFIG_DIR")
         .unwrap_or_else(|| env.system_path("etc/flatpak"));
     match list_dir(&config.join("installations.d"), MAX_ENTRIES) {
-        Ok(listing) if listing.rows.is_empty() && listing.unreadable == 0 => None,
+        Ok(listing) if listing.is_empty() => None,
         Ok(_) => Some(CoverageReason::ExtraInstallations),
         Err(FileIssue::Missing) => None,
         Err(issue) => Some(issue.directory_reason()),

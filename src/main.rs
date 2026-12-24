@@ -4,9 +4,9 @@ pub mod init;
 pub mod manifest;
 pub mod process;
 mod profiles;
-#[cfg(test)]
 mod records;
 pub mod sanitizer;
+mod scan;
 pub mod semantic;
 pub mod sync;
 mod taxonomy;
@@ -79,6 +79,12 @@ fn main() {
             action: cli::TaxonomyAction::Demo { format },
         }) => {
             if let Err(error) = taxonomy::run_demo(format) {
+                eprintln!("{error}");
+                std::process::exit(EXIT_HARD_FAILURE);
+            }
+        }
+        cli::Commands::Scan(args) => {
+            if let Err(error) = scan::run(&args) {
                 eprintln!("{error}");
                 std::process::exit(EXIT_HARD_FAILURE);
             }

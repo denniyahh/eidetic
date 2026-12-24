@@ -1,0 +1,90 @@
+//! A read-only inventory of this machine. Nothing is saved, sent or scheduled.
+
+mod presence;
+mod report;
+
+use crate::cli::{ScanArgs, ScanFormat};
+use crate::records::live::{
+    Collector, CollectorScope, ItemClass, LiveScope, LiveState, PresenceKind, RawId, RawItem,
+    SafeId, ScanProjection,
+};
+use crate::records::{CoverageStatus, project_scan};
+use std::collections::BTreeMap;
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// The host values a scan depends on, read once.
+pub(super) struct ScanEnv {
+    /// `None` when the home directory is unknown. Nothing stands in for it.
+    pub(super) home: Option<PathBuf>,
+    /// Seconds since the Unix epoch.
+    pub(super) captured_at: u64,
+}
+
+impl ScanEnv {
+    fn from_host() -> Self {
+        Self {
+            home: directories::BaseDirs::new()
+                .map(|dirs| dirs.home_dir().to_path_buf())
+                .filter(|home| home.is_absolute()),
+            captured_at: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs()),
+        }
+    }
+
+    pub(super) fn home_path(&self, below_home: &str) -> Option<PathBuf> {
+        self.home.as_ref().map(|home| home.join(below_home))
+    }
+}
+
+/// One collector for one scope.
+pub(super) struct CollectorSpec {
+    pub(super) at: CollectorScope,
+    pub(super) collect: fn(&ScanEnv) -> (CoverageStatus, Vec<RawItem>),
+}
+
+/// Every known collector and scope pair.
+fn registry() -> Vec<CollectorSpec> {
+    vec![CollectorSpec {
+        at: presence::DIRECTORIES_AT,
+        collect: presence::directories,
+    }]
+}
+
+pub(crate) fn run(args: &ScanArgs) -> Result<(), &'static str> {
+    run_with(
+        args,
+        ScanEnv::from_host(),
+        &registry(),
+        &mut io::stdout().lock(),
+    )
+}
+
+/// Runs `specs` and writes one report. Failed coverage is part of the report. Errors are
+/// fixed codes without host data.
+fn run_with(
+    args: &ScanArgs,
+    env: ScanEnv,
+    specs: &[CollectorSpec],
+    writer: &mut dyn Write,
+) -> Result<(), &'static str> {
+    let mut items = Vec::new();
+    let mut coverage = BTreeMap::new();
+    for spec in specs {
+        let (status, found) = (spec.collect)(&env);
+        coverage.insert(spec.at, status);
+        items.extend(found);
+    }
+    let projection = project_scan(items, coverage, env.captured_at)?;
+    let report = report::Report::new(&projection);
+    let rendered = match args.format {
+        ScanFormat::Text => report.text(),
+        ScanFormat::Json => report.json()?,
+    };
+    writer
+        .write_all(rendered.as_bytes())
+        .and_then(|()| writer.flush())
+        .map_err(|_| "scan.output-error")
+}

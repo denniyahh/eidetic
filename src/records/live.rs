@@ -1,0 +1,390 @@
+//! The vocabulary of a live scan: contract version 2 of the shared record model.
+//!
+//! Integration tests compile this file by path, so it has no `crate::` path and no test
+//! module.
+
+use super::model::{
+    CanonicalCapture, Contract, CoverageStatus, DiagnosticCode, IdentityEvidence, RawCapture,
+    RawInstallation, RecordError, RevisionEvidence, Schema, observe_capture,
+};
+use serde::{Serialize, Serializer};
+use std::collections::BTreeMap;
+
+/// Serializes a closed enum as the same fixed name the text report prints.
+macro_rules! serialize_as_name {
+    ($($name:ty),+ $(,)?) => {$(
+        impl Serialize for $name {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.name())
+            }
+        }
+    )+};
+}
+
+serialize_as_name!(Collector, LiveScope, ItemClass, PresenceKind);
+
+/// One evidence source. The discriminants fix the record order of contract version 2.
+#[allow(dead_code)] // Later collectors construct the rest. Plan 08-08 removes this.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum Collector {
+    RpmOstree = 0,
+    Flatpak = 1,
+    Homebrew = 2,
+    Rustup = 3,
+    Mise = 4,
+    Python = 5,
+    Node = 6,
+    UserServices = 7,
+    Config = 8,
+    Directories = 9,
+    Projects = 10,
+}
+
+impl Collector {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::RpmOstree => "rpm-ostree",
+            Self::Flatpak => "flatpak",
+            Self::Homebrew => "homebrew",
+            Self::Rustup => "rustup",
+            Self::Mise => "mise",
+            Self::Python => "python",
+            Self::Node => "node",
+            Self::UserServices => "user-services",
+            Self::Config => "config",
+            Self::Directories => "directories",
+            Self::Projects => "projects",
+        }
+    }
+
+    /// Where the collector's facts come from. The label is fixed, so it cannot carry a
+    /// path from the host.
+    pub(crate) fn evidence_source(self) -> &'static str {
+        match self {
+            Self::RpmOstree => "rpm-ostree status",
+            Self::Flatpak => "flatpak list",
+            Self::Homebrew => "homebrew install receipts",
+            Self::Rustup => "rustup toolchain directories",
+            Self::Mise => "mise install directories",
+            Self::Python => "python3 --version",
+            Self::Node => "node --version",
+            Self::UserServices => "systemctl list-unit-files",
+            Self::Config | Self::Directories => "path metadata",
+            Self::Projects => "manifest file names",
+        }
+    }
+}
+
+#[allow(dead_code)] // Later collectors construct the rest. Plan 08-08 removes this.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum LiveScope {
+    System = 0,
+    User = 1,
+    Project = 2,
+}
+
+impl LiveScope {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::User => "user",
+            Self::Project => "project",
+        }
+    }
+}
+
+/// The unit of selection and coverage.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub(crate) struct CollectorScope {
+    pub(crate) collector: Collector,
+    pub(crate) scope: LiveScope,
+}
+
+/// The taxonomy class of an item, under the taxonomy's own names.
+#[allow(dead_code)] // Later collectors construct the rest. Plan 08-08 removes this.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum ItemClass {
+    Packages,
+    Applications,
+    LanguageRuntimes,
+    DevelopmentTools,
+    Configuration,
+    Services,
+    Projects,
+    Unclassified,
+}
+
+impl ItemClass {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Packages => "packages",
+            Self::Applications => "applications",
+            Self::LanguageRuntimes => "language-runtimes",
+            Self::DevelopmentTools => "development-tools",
+            Self::Configuration => "configuration",
+            Self::Services => "services",
+            Self::Projects => "projects",
+            Self::Unclassified => "unclassified",
+        }
+    }
+}
+
+/// The characters an identifier may contain besides ASCII letters and digits.
+#[derive(Clone, Copy)]
+pub(crate) enum IdRule {
+    /// Text compiled into the program, such as `~/.config`.
+    Label,
+}
+
+impl IdRule {
+    fn allows(self, byte: u8) -> bool {
+        byte.is_ascii_alphanumeric()
+            || match self {
+                Self::Label => b"~/._-".contains(&byte),
+            }
+    }
+}
+
+/// An unchecked identifier. It has no `Debug`, so raw text cannot reach a message.
+pub(crate) struct RawId {
+    text: String,
+    rule: IdRule,
+}
+
+impl RawId {
+    pub(crate) fn label(text: &'static str) -> Self {
+        Self {
+            text: text.into(),
+            rule: IdRule::Label,
+        }
+    }
+}
+
+/// An identifier that may be stored, hashed and printed.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub(crate) struct SafeId(String);
+
+impl SafeId {
+    const MAX_BYTES: usize = 255;
+
+    /// The only constructor. `screen` returns whether the bytes are free of secrets.
+    fn checked(raw: &RawId, screen: &dyn Fn(&[u8]) -> bool) -> Option<Self> {
+        let bytes = raw.text.as_bytes();
+        let accepted = (1..=Self::MAX_BYTES).contains(&bytes.len())
+            && bytes.iter().any(u8::is_ascii_alphanumeric)
+            && bytes.iter().all(|&byte| raw.rule.allows(byte))
+            && screen(bytes);
+        accepted.then(|| Self(raw.text.clone()))
+    }
+}
+
+/// What a path is, without following links.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PresenceKind {
+    Absent,
+    File,
+    Directory,
+    Symlink,
+    Other,
+}
+
+impl PresenceKind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Absent => "absent",
+            Self::File => "file",
+            Self::Directory => "directory",
+            Self::Symlink => "symlink",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// The facts about an item that can change without changing its identity.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub(crate) enum LiveState {
+    Presence { presence: PresenceKind },
+}
+
+/// One observation from a collector, before any check.
+pub(crate) struct RawItem {
+    pub(crate) at: CollectorScope,
+    pub(crate) class: ItemClass,
+    pub(crate) name: RawId,
+    pub(crate) slot: Option<RawId>,
+    pub(crate) state: LiveState,
+}
+
+/// The scanned machine. Its host name is never recorded.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum LiveTarget {
+    ThisMachine,
+}
+
+/// The identity of a live item. The field order is part of contract version 2.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub(crate) struct LiveKey {
+    pub(crate) target: LiveTarget,
+    pub(crate) collector: Collector,
+    pub(crate) scope: LiveScope,
+    pub(crate) class: ItemClass,
+    pub(crate) name: SafeId,
+    pub(crate) slot: Option<SafeId>,
+}
+
+impl From<LiveKey> for CollectorScope {
+    fn from(key: LiveKey) -> Self {
+        Self {
+            collector: key.collector,
+            scope: key.scope,
+        }
+    }
+}
+
+/// Live records have no ordered steps.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub(crate) enum LiveStep {}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum Live {}
+
+impl Schema for Live {
+    const CONTRACT: Contract = Contract {
+        representation_version: 2,
+        normalization_version: 2,
+    };
+    type Key = LiveKey;
+    type Coverage = CollectorScope;
+    type Revision = LiveState;
+    type Step = LiveStep;
+}
+
+/// Checked collector output that is ready for the shared projection.
+pub(crate) struct LiveCapture(RawCapture<Live>);
+
+/// The coverage of one scope after projection.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ScopeOutcome {
+    pub(crate) status: CoverageStatus,
+    /// Items left out because their name or slot is unsafe.
+    pub(crate) withheld_identities: usize,
+    /// Unsafe values left out of items that are still reported.
+    pub(crate) withheld_values: usize,
+    #[allow(dead_code)] // Plan 08-02 reads this first. Plan 08-08 removes the allowance.
+    pub(crate) duplicate_identities: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ScanItem {
+    pub(crate) key: LiveKey,
+    pub(crate) state: LiveState,
+}
+
+/// Everything a report may show. It holds no unchecked text.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ScanProjection {
+    pub(crate) representation_version: u16,
+    pub(crate) normalization_version: u16,
+    pub(crate) captured_at: u64,
+    pub(crate) digest: [u8; 32],
+    pub(crate) coverage: BTreeMap<CollectorScope, ScopeOutcome>,
+    /// Sorted by key, in the order of the canonical records.
+    pub(crate) items: Vec<ScanItem>,
+}
+
+/// Checks every identifier. An item with an unsafe name or slot keeps only its scope, and
+/// the shared projection then lowers that scope from complete to partial.
+pub(crate) fn live_capture(
+    items: Vec<RawItem>,
+    coverage: BTreeMap<CollectorScope, CoverageStatus>,
+    captured_at: u64,
+    screen: &dyn Fn(&[u8]) -> bool,
+) -> LiveCapture {
+    let installations = items
+        .into_iter()
+        .map(|item| RawInstallation {
+            identity: match checked_key(&item, screen) {
+                Some(key) => IdentityEvidence::Approved(key),
+                None => IdentityEvidence::Unresolved {
+                    scope: item.at,
+                    _label: None,
+                },
+            },
+            revision: RevisionEvidence::Observed(item.state),
+            steps: Vec::new(),
+            settings: Vec::new(),
+        })
+        .collect();
+    LiveCapture(RawCapture {
+        contract: Live::CONTRACT,
+        installations,
+        artifacts: Vec::new(),
+        captured_at,
+        usage: None,
+        diagnostics: Vec::new(),
+        raw_diagnostic: None,
+        coverage,
+    })
+}
+
+fn checked_key(item: &RawItem, screen: &dyn Fn(&[u8]) -> bool) -> Option<LiveKey> {
+    let slot = match &item.slot {
+        Some(raw) => Some(SafeId::checked(raw, screen)?),
+        None => None,
+    };
+    Some(LiveKey {
+        target: LiveTarget::ThisMachine,
+        collector: item.at.collector,
+        scope: item.at.scope,
+        class: item.class,
+        name: SafeId::checked(&item.name, screen)?,
+        slot,
+    })
+}
+
+pub(super) fn project_live(capture: &LiveCapture) -> Result<ScanProjection, RecordError> {
+    let LiveCapture(raw) = capture;
+    let observed = observe_capture(raw)?;
+    let CanonicalCapture { digest, .. } = observed.canonical;
+    let mut coverage: BTreeMap<_, _> = observed
+        .envelope
+        .coverage
+        .iter()
+        .map(|(&at, &status)| {
+            let outcome = ScopeOutcome {
+                status,
+                withheld_identities: 0,
+                withheld_values: 0,
+                duplicate_identities: 0,
+            };
+            (at, outcome)
+        })
+        .collect();
+    for diagnostic in &observed.envelope.diagnostics {
+        if let DiagnosticCode::UnresolvedIdentity(at) = diagnostic
+            && let Some(outcome) = coverage.get_mut(at)
+        {
+            outcome.withheld_identities += 1;
+        }
+    }
+    let items = observed
+        .records
+        .iter()
+        .filter_map(|record| {
+            Some(ScanItem {
+                key: record.key().clone(),
+                state: record.revision()?.clone(),
+            })
+        })
+        .collect();
+    Ok(ScanProjection {
+        representation_version: raw.contract.representation_version,
+        normalization_version: raw.contract.normalization_version,
+        captured_at: observed.envelope.captured_at,
+        digest,
+        coverage,
+        items,
+    })
+}

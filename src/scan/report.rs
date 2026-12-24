@@ -53,6 +53,20 @@ struct CoverageRow {
     exclude: String,
 }
 
+impl CoverageRow {
+    /// Writes each reason with its hint.
+    fn write_reasons(&self, text: &mut String) -> std::fmt::Result {
+        for (index, reason) in self.reasons.iter().enumerate() {
+            let separator = if index == 0 { "" } else { ", " };
+            write!(text, "{separator}{}", reason.label())?;
+            if let Some(hint) = reason.hint() {
+                write!(text, " ({hint})")?;
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Serialize)]
 struct ItemRow<'a> {
     collector: Collector,
@@ -198,6 +212,20 @@ impl<'a> Report<'a> {
                 "Complete"
             },
         )?;
+        // What is missing comes first, so a long report does not hide it.
+        for row in &self.coverage {
+            if matches!(row.status, "partial" | "failed") {
+                write!(
+                    text,
+                    "  {} {} {}: ",
+                    row.collector.name(),
+                    row.scope.name(),
+                    row.status
+                )?;
+                row.write_reasons(text)?;
+                writeln!(text)?;
+            }
+        }
         writeln!(text, "Digest: {}", self.digest)?;
         writeln!(text, "\nCoverage")?;
         for row in &self.coverage {
@@ -213,12 +241,9 @@ impl<'a> Report<'a> {
                 write!(text, ", {} withheld", row.withheld)?;
             }
             write!(text, ", source {}", row.source)?;
-            for (index, reason) in row.reasons.iter().enumerate() {
-                let separator = if index == 0 { ", reasons: " } else { ", " };
-                write!(text, "{separator}{}", reason.label())?;
-                if let Some(hint) = reason.hint() {
-                    write!(text, " ({hint})")?;
-                }
+            if !row.reasons.is_empty() {
+                write!(text, ", reasons: ")?;
+                row.write_reasons(text)?;
             }
             writeln!(text)?;
         }

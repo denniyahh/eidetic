@@ -70,6 +70,81 @@ fn taxonomy_command(root: &Path) -> Command {
     command
 }
 
+/// A `ude scan` command that can see only paths under `root`.
+#[cfg(unix)]
+fn scan_command(root: &Path) -> Command {
+    let mut command = taxonomy_command(root);
+    command
+        .current_dir(root.join("work"))
+        .env("HOME", root.join("private-marker-home"))
+        .env("PATH", root.join("stub_bin"))
+        .env("XDG_RUNTIME_DIR", root.join("runtime"))
+        .env("HOMEBREW_PREFIX", root.join("homebrew"))
+        .env("RUSTUP_HOME", root.join("rustup"))
+        .env("MISE_DATA_DIR", root.join("mise"))
+        .env("FLATPAK_SYSTEM_DIR", root.join("flatpak-system"))
+        .env("FLATPAK_USER_DIR", root.join("flatpak-user"))
+        .env("FLATPAK_CONFIG_DIR", root.join("flatpak-config"))
+        .arg("scan");
+    command
+}
+
+/// An isolated root whose home has two directories and a link among the reported paths.
+#[cfg(unix)]
+fn scan_root() -> tempfile::TempDir {
+    let root = tempdir().expect("create isolated scan root");
+    let home = root.path().join("private-marker-home");
+    for directory in [
+        root.path().join("work"),
+        root.path().join("stub_bin"),
+        home.join(".config"),
+        home.join(".local/bin"),
+    ] {
+        fs::create_dir_all(directory).unwrap();
+    }
+    std::os::unix::fs::symlink(".local/bin", home.join("bin")).unwrap();
+    root
+}
+
+/// Runs a scan that must succeed silently and returns its stdout.
+#[cfg(unix)]
+fn scan_stdout(root: &Path, args: &[&str]) -> String {
+    let mut command = scan_command(root);
+    command.args(args);
+    let output = bounded_fixture_output(command);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "ude scan exits 0 for an isolated home\n{}",
+        outputs(&output)
+    );
+    assert!(output.stderr.is_empty(), "{}", outputs(&output));
+    String::from_utf8(output.stdout).expect("UTF-8 scan report")
+}
+
+#[cfg(unix)]
+fn scan_json(root: &Path) -> (String, serde_json::Value) {
+    let json = scan_stdout(root, &["--format", "json"]);
+    assert_eq!(json.lines().count(), 1, "JSON must be compact");
+    let report = serde_json::from_str(&json).expect("JSON scan report");
+    (json, report)
+}
+
+/// The rows of one report section that belong to `collector`.
+#[cfg(unix)]
+fn scan_rows<'a>(
+    report: &'a serde_json::Value,
+    section: &str,
+    collector: &str,
+) -> Vec<&'a serde_json::Value> {
+    report[section]
+        .as_array()
+        .unwrap_or_else(|| panic!("{section} is a list"))
+        .iter()
+        .filter(|row| row["collector"] == collector)
+        .collect()
+}
+
 fn profiles_resolve(root: &Path, input: &Path, profile: &str, revision: &str) -> Command {
     let mut command = taxonomy_command(root);
     command.args(["profiles", "resolve", "--input"]).arg(input);
@@ -1196,6 +1271,118 @@ fn system_viewer<'a>(report: &'a serde_json::Value, batch: &str) -> &'a serde_js
         .unwrap_or_else(|| panic!("missing system viewer in {batch}"))
 }
 
+#[cfg(unix)]
+#[test]
+fn test_scan_cli_directories_round_trip() {
+    let root = scan_root();
+    let home = root.path().join("private-marker-home");
+    let work = root.path().join("work");
+    let before = (snapshot_tree(&home), snapshot_tree(&work));
+
+    let (json, report) = scan_json(root.path());
+    assert_eq!(report["schema_revision"], 1);
+    assert_eq!(report["stability"], "provisional");
+    assert_eq!(
+        report["contract"],
+        serde_json::json!({"representation_version": 2, "normalization_version": 2}),
+    );
+    let digest = report["digest"].as_str().expect("digest is text");
+    assert_eq!(digest.len(), 64);
+    assert!(
+        digest
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')),
+        "digest is lowercase hex: {digest}"
+    );
+
+    let items = scan_rows(&report, "items", "directories");
+    let presence: std::collections::BTreeMap<_, _> = items
+        .iter()
+        .map(|item| {
+            (
+                item["name"].as_str().unwrap(),
+                item["state"]["presence"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(items.len(), 9, "each directory label is listed once");
+    assert_eq!(
+        presence,
+        std::collections::BTreeMap::from([
+            ("~/.config", "directory"),
+            ("~/.local/bin", "directory"),
+            ("~/bin", "symlink"),
+            ("~/.local/share/applications", "absent"),
+            ("~/.config/systemd/user", "absent"),
+            ("~/.local/share/chezmoi", "absent"),
+            ("~/.cargo", "absent"),
+            ("~/.rustup", "absent"),
+            ("~/.local/share/mise", "absent"),
+        ]),
+    );
+    for item in items {
+        assert_eq!(item["scope"], "user");
+        assert_eq!(item["class"], "unclassified");
+        assert_eq!(item["slot"], serde_json::Value::Null);
+        assert!(!item["source"].as_str().unwrap().is_empty());
+        assert_eq!(item["exclude"], "--exclude directories");
+    }
+
+    let coverage = scan_rows(&report, "coverage", "directories");
+    assert_eq!(coverage.len(), 1);
+    assert_eq!(coverage[0]["scope"], "user");
+    assert_eq!(coverage[0]["status"], "complete");
+    assert_eq!(coverage[0]["reasons"], serde_json::json!([]));
+    assert_eq!(coverage[0]["items"], 9);
+    assert_eq!(coverage[0]["withheld"], 0);
+
+    let text = scan_stdout(root.path(), &[]);
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines[0], "Eidetic scan (schema 1, provisional)");
+    let summary = &report["summary"];
+    let headline = if report["incomplete"] == true {
+        "Incomplete"
+    } else {
+        "Complete"
+    };
+    assert_eq!(
+        lines[1],
+        format!(
+            "{headline}: {} complete, {} partial, {} unsupported, {} excluded, {} failed",
+            summary["complete"],
+            summary["partial"],
+            summary["unsupported"],
+            summary["excluded"],
+            summary["failed"],
+        ),
+    );
+    assert!(
+        lines.contains(&format!("Digest: {digest}").as_str()),
+        "{text}"
+    );
+    let source = coverage[0]["source"].as_str().unwrap();
+    assert!(
+        lines.contains(&format!("  directories user complete, 9 items, source {source}").as_str()),
+        "{text}"
+    );
+
+    for private in [
+        "private-marker-home",
+        root.path().to_str().unwrap(),
+        root.path().canonicalize().unwrap().to_str().unwrap(),
+    ] {
+        assert!(!json.contains(private), "JSON omits the home path: {json}");
+        assert!(!text.contains(private), "text omits the home path: {text}");
+    }
+    let (_, second) = scan_json(root.path());
+    assert_eq!(second["digest"], report["digest"]);
+    assert_eq!(
+        (snapshot_tree(&home), snapshot_tree(&work)),
+        before,
+        "a scan leaves the home and working directories unchanged"
+    );
+}
+
 #[test]
 fn test_taxonomy_demo_reports_fedora() {
     let root = tempdir().expect("create empty demo working directory");
@@ -1205,7 +1392,7 @@ fn test_taxonomy_demo_reports_fedora() {
         .expect("run ude help");
     assert!(help.status.success(), "ude help failed");
     let help = String::from_utf8(help.stdout).expect("UTF-8 help");
-    for command in ["doctor", "init", "project", "sync", "taxonomy"] {
+    for command in ["doctor", "init", "project", "scan", "sync", "taxonomy"] {
         assert!(
             help.lines()
                 .any(|line| line.split_whitespace().next() == Some(command)),

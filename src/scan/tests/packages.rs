@@ -153,6 +153,183 @@ fn rpm_ostree_local_package_upgrade_keeps_identity() {
     }
 }
 
+/// The status of a deployment that also has these keys. Older versions do not write them.
+fn status_with(requested: &[&str], more: Value) -> String {
+    let mut status: Value = serde_json::from_str(&status(requested, &[], &[])).unwrap();
+    let Value::Object(more) = more else {
+        panic!("the keys of a deployment");
+    };
+    status["deployments"][1]
+        .as_object_mut()
+        .unwrap()
+        .extend(more);
+    status.to_string()
+}
+
+#[test]
+fn rpm_ostree_reports_overrides() {
+    let rows = "example-file\t0:1.0-1\tx86_64\nexample-swap\t0:2.0-1\tx86_64\n\
+                example-remote\t0:3.0-1\tx86_64\nexample-extra\t0:4.0-1\tx86_64";
+    let status = status_with(
+        &[],
+        json!({
+            "requested-local-fileoverride-packages": ["example-file-1.0-1.x86_64"],
+            "requested-base-local-replacements": ["example-swap-2.0-1.x86_64"],
+            "requested-base-remote-replacements": [
+                ["repo=private marker", ["example-remote", "example-extra"]],
+            ],
+            "base-remote-replacements": {"repo=private marker": [["private marker"]]},
+            "requested-modules": [],
+            "requested-modules-enabled": [],
+        }),
+    );
+    let scan = host(&status, &print(rows)).scan(Collector::RpmOstree);
+    let found: Vec<_> = scan
+        .rows("items")
+        .iter()
+        .map(|item| {
+            assert_eq!(item["state"]["requested"], "by-user");
+            let known = |field: &str| item["state"][field]["known"].clone();
+            json!([
+                item["name"],
+                item["slot"],
+                known("origin"),
+                known("versions")
+            ])
+        })
+        .collect();
+    let remote = "base-remote-replacement";
+    assert_eq!(
+        json!(found),
+        json!([
+            ["example-extra", remote, remote, ["0:4.0-1"]],
+            [
+                "example-file",
+                "local-fileoverride",
+                "local-fileoverride",
+                ["0:1.0-1"]
+            ],
+            ["example-remote", remote, remote, ["0:3.0-1"]],
+            [
+                "example-swap",
+                "base-local-replacement",
+                "base-local-replacement",
+                ["0:2.0-1"]
+            ],
+        ]),
+        "every requested override is listed"
+    );
+    assert_coverage(&scan, "complete", &[]);
+}
+
+/// Two requests for one package are two items, and rpm is asked once.
+#[test]
+fn rpm_ostree_requests_for_one_package_stay_apart() {
+    let package = "example-tool-2.0.1-3.x86_64";
+    let mut status: Value = serde_json::from_str(&status_with(
+        &["example-tool"],
+        json!({
+            "requested-local-fileoverride-packages": [package],
+            "requested-base-local-replacements": [package],
+            "requested-base-remote-replacements": [["example-source", ["example-tool"]]],
+        }),
+    ))
+    .unwrap();
+    status["deployments"][1]["requested-base-removals"] = json!(["example-tool"]);
+    let host = host(&status.to_string(), "");
+    host.script(
+        "bin/rpm",
+        &format!("{}; {}", record(&host, "rpm"), print(RPM_ROWS)),
+    );
+    let scan = host.scan(Collector::RpmOstree);
+    let slots: Vec<_> = scan
+        .rows("items")
+        .iter()
+        .map(|item| {
+            assert_eq!(item["name"], "example-tool");
+            item["slot"].as_str()
+        })
+        .collect();
+    assert_eq!(
+        slots,
+        [
+            None,
+            Some("base-local-replacement"),
+            Some("base-remote-replacement"),
+            Some("base-removal"),
+            Some("local-fileoverride"),
+        ],
+        "each request has its own identity"
+    );
+    assert_coverage(&scan, "complete", &[]);
+    let calls = host.calls("rpm").expect("rpm ran");
+    let names: Vec<_> = calls.lines().skip_while(|arg| *arg != "--").collect();
+    assert_eq!(names, ["--", "example-tool"], "rpm is asked once");
+}
+
+/// Modules are not reported, and a replacement can be in effect without its request.
+#[test]
+fn rpm_ostree_unlisted_changes_are_partial() {
+    let applied = json!({"example-source": [["example-remote"]]});
+    for more in [
+        json!({"requested-modules": ["private marker"]}),
+        json!({"requested-modules-enabled": ["private marker"]}),
+        json!({"base-remote-replacements": applied}),
+        json!({"base-remote-replacements": applied, "requested-base-remote-replacements": []}),
+        // A source without a name says as little as no source.
+        json!({
+            "base-remote-replacements": applied,
+            "requested-base-remote-replacements": [["example-source", []]],
+        }),
+    ] {
+        let status = status_with(&["example-tool"], more.clone());
+        let scan = host(&status, &print(RPM_ROWS)).scan(Collector::RpmOstree);
+        assert_eq!(
+            scan.coverage()["status"],
+            "partial",
+            "a change that is not listed lowers the coverage: {more}"
+        );
+        assert_coverage(&scan, "partial", &["items-unreadable"]);
+        assert_eq!(scan.rows("items").len(), 1, "{}", scan.text);
+    }
+    let empty = json!({
+        "requested-local-fileoverride-packages": [],
+        "requested-base-local-replacements": [],
+        "requested-base-remote-replacements": [],
+        "base-remote-replacements": {},
+        "requested-modules": [],
+        "requested-modules-enabled": [],
+    });
+    let scan = host(&status_with(&["example-tool"], empty), &print(RPM_ROWS));
+    assert_coverage(&scan.scan(Collector::RpmOstree), "complete", &[]);
+}
+
+#[test]
+fn rpm_ostree_misshapen_optional_key_is_malformed() {
+    for more in [
+        json!({"requested-local-fileoverride-packages": null}),
+        json!({"requested-local-fileoverride-packages": "private marker"}),
+        json!({"requested-base-local-replacements": [["private marker"]]}),
+        json!({"requested-base-remote-replacements": ["private marker"]}),
+        json!({"requested-base-remote-replacements": [["example-source"]]}),
+        json!({"requested-base-remote-replacements": [[7, ["example-remote"]]]}),
+        json!({"requested-base-remote-replacements": {"example-source": ["example-remote"]}}),
+        json!({"base-remote-replacements": []}),
+        json!({"base-remote-replacements": null}),
+        json!({"requested-modules": [7]}),
+        json!({"requested-modules-enabled": {}}),
+    ] {
+        let status = status_with(&["example-tool"], more.clone());
+        let scan = host(&status, &print(RPM_ROWS)).scan(Collector::RpmOstree);
+        assert_eq!(
+            scan.coverage()["reasons"],
+            json!(["malformed-output"]),
+            "an unexpected shape is not an empty list: {more}"
+        );
+        assert_coverage(&scan, "failed", &["malformed-output"]);
+    }
+}
+
 /// Splitting such an entry anyway would invent a name.
 #[test]
 fn rpm_ostree_unsplittable_local_package_is_partial() {

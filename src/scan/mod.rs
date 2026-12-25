@@ -7,6 +7,7 @@ mod packages;
 mod parse;
 mod plan;
 mod presence;
+mod projects;
 mod report;
 mod services;
 #[cfg(test)]
@@ -55,6 +56,8 @@ pub(super) struct ScanEnv {
     pub(super) captured_at: u64,
     /// The directory that holds the operating system. It is `/` outside tests.
     pub(super) system_root: PathBuf,
+    /// Where to look for projects: the working directory or the values of `--root`.
+    roots: Result<Vec<PathBuf>, CoverageReason>,
     /// The values of `HOST_VARS` that are set.
     vars: BTreeMap<&'static str, OsString>,
 }
@@ -69,6 +72,9 @@ impl ScanEnv {
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |elapsed| elapsed.as_secs()),
             system_root: PathBuf::from("/"),
+            roots: env::current_dir()
+                .map(|directory| vec![directory])
+                .map_err(|_| CoverageReason::AccessDenied),
             vars: HOST_VARS
                 .into_iter()
                 .filter_map(|name| Some((name, env::var_os(name)?)))
@@ -76,16 +82,25 @@ impl ScanEnv {
         }
     }
 
-    /// A host below `root` with `home`, `system` as the system root and `bin` as the only PATH
-    /// entry. Tests change fields on this value and never build the struct themselves.
+    /// A host below `root` with `home`, `system` as the system root, `work` as the working
+    /// directory and `bin` as the only PATH entry. Tests change fields on this value and never build the struct themselves.
     #[cfg(test)]
     pub(super) fn for_tests(root: &Path) -> Self {
         Self {
             home: Some(root.join("home")),
             captured_at: 1_700_000_000,
             system_root: root.join("system"),
+            roots: Ok(vec![root.join("work")]),
             vars: BTreeMap::from([("PATH", root.join("bin").into())]),
         }
+    }
+
+    /// Uses the values of `--root`, if there are any, in place of the working directory.
+    fn with_roots(mut self, roots: &[PathBuf]) -> Result<Self, &'static str> {
+        if !roots.is_empty() {
+            self.roots = Ok(projects::validate_roots(roots)?);
+        }
+        Ok(self)
     }
 
     pub(super) fn home_path(&self, below_home: &str) -> Option<PathBuf> {
@@ -140,7 +155,14 @@ fn registry() -> Vec<CollectorSpec> {
             collect: |env, _| presence::directories(env),
         },
     ];
-    [packages::SPECS, tools::SPECS, services::SPECS, &presence].concat()
+    [
+        packages::SPECS,
+        tools::SPECS,
+        services::SPECS,
+        projects::SPECS,
+        &presence,
+    ]
+    .concat()
 }
 
 /// Parses a value of `--include` or `--exclude` against the registry.
@@ -150,12 +172,8 @@ pub(crate) fn parse_selector(raw: &str) -> Result<Selector, String> {
 }
 
 pub(crate) fn run(args: &ScanArgs) -> Result<(), &'static str> {
-    run_with(
-        args,
-        ScanEnv::from_host(),
-        &registry(),
-        &mut io::stdout().lock(),
-    )
+    let env = ScanEnv::from_host().with_roots(&args.root)?;
+    run_with(args, env, &registry(), &mut io::stdout().lock())
 }
 
 /// Runs the selected `specs` and writes one report with a coverage row for every spec. Failed

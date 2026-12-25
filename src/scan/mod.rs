@@ -48,6 +48,11 @@ const HOST_VARS: [&str; 9] = [
     "FLATPAK_CONFIG_DIR",
 ];
 
+/// How long a scan waits for the check of `--root`.
+const ROOT_LIMIT: Duration = Duration::from_secs(5);
+
+type ResolveRoots = fn(&[PathBuf]) -> Result<Vec<PathBuf>, &'static str>;
+
 /// The host values a scan depends on, read once.
 pub(super) struct ScanEnv {
     /// `None` when the home directory is unknown. Nothing stands in for it.
@@ -96,9 +101,19 @@ impl ScanEnv {
     }
 
     /// Uses the values of `--root`, if there are any, in place of the working directory.
-    fn with_roots(mut self, roots: &[PathBuf]) -> Result<Self, &'static str> {
+    fn with_roots(self, roots: &[PathBuf]) -> Result<Self, &'static str> {
+        self.with_roots_by(roots, ROOT_LIMIT, projects::validate_roots)
+    }
+
+    /// [`Self::with_roots`] with another limit and another way to resolve the roots.
+    fn with_roots_by(
+        mut self,
+        roots: &[PathBuf],
+        _limit: Duration,
+        resolve: ResolveRoots,
+    ) -> Result<Self, &'static str> {
         if !roots.is_empty() {
-            self.roots = Ok(projects::validate_roots(roots)?);
+            self.roots = Ok(resolve(roots)?);
         }
         Ok(self)
     }

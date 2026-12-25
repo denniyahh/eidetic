@@ -33,7 +33,7 @@ use live::{
 use model::{ChangeSummary, CoverageStatus, compare_captures, observe_capture};
 use proptest::collection::vec;
 use proptest::prelude::*;
-use proptest::sample::{Index, select};
+use proptest::sample::{Index, select, subsequence};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -503,6 +503,94 @@ fn observed_with_rejected_text() -> impl Strategy<Value = Vec<Observation>> {
     })
 }
 
+/// Some of the pairs that can exist, in any order.
+fn known_pairs() -> impl Strategy<Value = Vec<CollectorScope>> {
+    let collectors = [
+        Collector::RpmOstree,
+        Collector::Flatpak,
+        Collector::Homebrew,
+        Collector::UserServices,
+        Collector::Projects,
+    ];
+    let scopes = [LiveScope::System, LiveScope::User, LiveScope::Project];
+    let pairs: Vec<_> = collectors
+        .into_iter()
+        .flat_map(|collector| scopes.map(|scope| pair(collector, scope)))
+        .collect();
+    let count = pairs.len();
+    subsequence(pairs, 1..=count).prop_shuffle()
+}
+
+/// Selected pairs, and whether each one is named with its scope.
+fn named_pairs() -> impl Strategy<Value = Vec<(Index, bool)>> {
+    vec((any::<Index>(), any::<bool>()), 0..4)
+}
+
+/// Valid provider output. Each parser accepts at least one of them.
+const DOCUMENTS: [&str; 9] = [
+    concat!(
+        r#"{"deployments":[{"booted":true,"requested-packages":["example-tool"],"#,
+        r#""requested-local-packages":["example-local-1.2.3-1.x86_64"],"requested-base-removals":[]}]}"#
+    ),
+    "example-tool\t1.2.0-1\tx86_64\npackage example-lib is not installed\n",
+    "org.example.Editor\t1.2.0\tstable\tx86_64\texample-remote\norg.example.Viewer\t\tbeta\tx86_64\texample-remote\n",
+    "rustc 1.90.0 (0000000 2026-01-01)\n",
+    "Python 3.14.1\n",
+    "v24.2.0\n",
+    r#"{"installed_on_request":true,"installed_as_dependency":false,"source":{"tap":"example/tap"}}"#,
+    r#"[{"unit_file":"example-sync@work.service","state":"enabled","preset":null}]"#,
+    "example-sync@work.service",
+];
+
+/// Without this check, a document that no parser accepts would test only the error paths.
+fn check_documents() {
+    let [
+        layers,
+        rpm,
+        flatpak,
+        rustc,
+        python,
+        node,
+        receipt,
+        units,
+        unit,
+    ] = DOCUMENTS;
+    assert!(parse::rpm_ostree_status(layers.as_bytes()).is_ok());
+    let answer = parse::rpm_rows(rpm.as_bytes()).ok();
+    assert!(answer.is_some_and(|rows| rows.versions.len() == 1 && rows.not_installed.len() == 1));
+    let rows = parse::flatpak_rows(flatpak.as_bytes()).ok();
+    assert!(rows.is_some_and(|rows| rows.len() == 2));
+    assert!(parse::rustc_version(rustc.as_bytes()).is_ok());
+    assert!(parse::python_version(python.as_bytes()).is_ok());
+    assert!(parse::node_version(node.as_bytes()).is_ok());
+    assert!(
+        parse::homebrew_receipt(receipt.as_bytes()).is_ok_and(|receipt| receipt.tap().is_some())
+    );
+    assert!(units::unit_rows(units.as_bytes()).is_some_and(|rows| rows.len() == 1));
+    assert!(units::unit_name(unit).is_some());
+}
+
+/// Any bytes, or a valid document with one byte changed, removed or added.
+fn provider_bytes() -> impl Strategy<Value = Vec<u8>> {
+    // Half of the new bytes are separators, which change the shape of a document.
+    let byte = prop_oneof![any::<u8>(), select(&b"\t\n\"-.@"[..])];
+    let edited = (select(&DOCUMENTS[..]), any::<Index>(), 0u8..3, byte).prop_map(
+        |(document, at, edit, byte)| {
+            let mut bytes = document.as_bytes().to_vec();
+            let at = at.index(bytes.len());
+            match edit {
+                0 => bytes[at] = byte,
+                1 => {
+                    bytes.remove(at);
+                }
+                _ => bytes.insert(at, byte),
+            }
+            bytes
+        },
+    );
+    prop_oneof![vec(any::<u8>(), 0..256), edited]
+}
+
 proptest! {
     #![proptest_config(ProptestConfig {
         failure_persistence: None,
@@ -659,5 +747,115 @@ proptest! {
         }
         prop_assert_eq!(&json["summary"]["withheld"], total);
         check_text_against_json(&outputs.text, &json)?;
+    }
+
+    #[test]
+    fn phase08_prop_selection(
+        known in known_pairs(),
+        include in named_pairs(),
+        exclude in named_pairs(),
+    ) {
+        let choose = |named: &[(Index, bool)]| -> Vec<(CollectorScope, bool)> {
+            named.iter().map(|(index, scoped)| (known[index.index(known.len())], *scoped)).collect()
+        };
+        let (include, exclude) = (choose(&include), choose(&exclude));
+        let parsed = |named: &[(CollectorScope, bool)]| -> Vec<plan::Selector> {
+            named
+                .iter()
+                .map(|(at, scoped)| {
+                    let mut raw = at.collector.name().to_owned();
+                    if *scoped {
+                        raw = format!("{raw}/{}", at.scope.name());
+                    }
+                    plan::parse(&raw, &known).expect("a known name")
+                })
+                .collect()
+        };
+        let is_named = |named: &[(CollectorScope, bool)], at: CollectorScope| {
+            named.iter().any(|(selected, scoped)| {
+                selected.collector == at.collector && (!scoped || selected.scope == at.scope)
+            })
+        };
+
+        let selection = plan::select(&known, &parsed(&include), &parsed(&exclude));
+        let expected: BTreeMap<_, _> = known
+            .iter()
+            .map(|&at| {
+                let decision = if is_named(&exclude, at) {
+                    plan::Selection::ExcludedByRequest
+                } else if include.is_empty() || is_named(&include, at) {
+                    plan::Selection::Run
+                } else {
+                    plan::Selection::NotSelected
+                };
+                (at, decision)
+            })
+            .collect();
+        prop_assert_eq!(selection.len(), known.len(), "every known pair has one decision");
+        prop_assert_eq!(&selection, &expected, "exclusion wins over selection");
+
+        let repeated = |named: &[(CollectorScope, bool)]| {
+            let mut twice: Vec<_> = named.iter().rev().copied().collect();
+            twice.extend(named);
+            parsed(&twice)
+        };
+        let reversed: Vec<_> = known.iter().rev().copied().collect();
+        let again = plan::select(&reversed, &repeated(&include), &repeated(&exclude));
+        prop_assert_eq!(again, selection, "order and repeats change nothing");
+    }
+
+    #[test]
+    fn phase08_prop_parsers(
+        bytes in provider_bytes(),
+        table in vec(vec("[a-z.]{0,3}", 3..8), 0..3),
+        prefix in "[a-z]{0,6}",
+        instance in "[A-Z@.:-]{0,6}",
+        unit_type in select(vec!["service", "timer", "path", "socket"]),
+    ) {
+        check_documents();
+        let text = String::from_utf8_lossy(&bytes);
+        let _ = parse::rpm_ostree_status(&bytes);
+        let _ = parse::local_package_name(&text);
+        let _ = parse::rpm_rows(&bytes);
+        let _ = parse::rustc_version(&bytes);
+        let _ = parse::python_version(&bytes);
+        let _ = parse::node_version(&bytes);
+        if let Ok(receipt) = parse::homebrew_receipt(&bytes) {
+            let _ = receipt.tap();
+        }
+        if let Ok(rows) = parse::flatpak_rows(&bytes) {
+            let rows: Vec<_> = rows
+                .into_iter()
+                .map(|row| [row.id, row.version, row.branch, row.arch, row.origin].join("\t"))
+                .collect();
+            let lines: Vec<_> = text.lines().collect();
+            prop_assert_eq!(&rows, &lines, "an accepted line has exactly five fields");
+        }
+
+        let lines: Vec<_> = table.iter().map(|fields| fields.join("\t")).collect();
+        prop_assert_eq!(
+            parse::flatpak_rows(lines.join("\n").as_bytes()).is_ok(),
+            table.iter().all(|fields| fields.len() == 5),
+            "only rows of five fields are accepted"
+        );
+
+        let mut names = vec![text.to_string()];
+        names.extend(units::unit_rows(&bytes).into_iter().flatten().map(|row| row.unit_file));
+        for name in names {
+            if let Some(units::UnitName::Instance { template }) = units::unit_name(&name) {
+                let (prefix, rest) = name.split_once('@').expect("an instance has a separator");
+                let (_, unit_type) = rest.rsplit_once('.').expect("a unit has a type");
+                prop_assert_eq!(template, format!("{prefix}@.{unit_type}"));
+            }
+        }
+
+        let instance = format!("{MARKER}{instance}");
+        let Some(units::UnitName::Instance { template }) =
+            units::unit_name(&format!("{prefix}@{instance}.{unit_type}"))
+        else {
+            return Err(TestCaseError::fail("a unit with an instance"));
+        };
+        prop_assert!(!template.contains(&instance), "no instance text in the template");
+        prop_assert_eq!(template, format!("{prefix}@.{unit_type}"));
     }
 }

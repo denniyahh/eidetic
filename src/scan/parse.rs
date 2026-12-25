@@ -4,7 +4,7 @@
 //! test module.
 
 use serde::Deserialize;
-use serde::de::IgnoredAny;
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The input is not what the provider writes. It holds no text from the input.
@@ -50,7 +50,7 @@ struct Deployment {
     requested_base_remote_replacements: Vec<(String, Vec<String>)>,
     /// The replacements in effect, by source.
     #[serde(default)]
-    base_remote_replacements: BTreeMap<String, Vec<IgnoredAny>>,
+    base_remote_replacements: BTreeMap<String, Vec<Value>>,
     #[serde(default)]
     requested_modules: Vec<String>,
     #[serde(default)]
@@ -66,19 +66,31 @@ pub(super) fn rpm_ostree_status(bytes: &[u8]) -> Result<RequestedLayers, Malform
         .into_iter()
         .find(|deployment| deployment.booted)
         .ok_or(Malformed)?;
-    let mut base_remote_replacements = Vec::new();
-    let mut requested_from: BTreeMap<_, usize> = BTreeMap::new();
-    for (source, names) in booted.requested_base_remote_replacements {
-        *requested_from.entry(source).or_default() += names.len();
-        base_remote_replacements.extend(names);
-    }
     // Both keys name a source in the same way. A request without an effect is normal.
-    let is_unlisted = |(source, applied): (&String, &Vec<_>)| {
-        applied.len() > requested_from.get(source).copied().unwrap_or_default()
+    let requests = &booted.requested_base_remote_replacements;
+    let is_requested = |source: &String, name: &str| {
+        requests
+            .iter()
+            .any(|(from, names)| from == source && names.iter().any(|requested| requested == name))
     };
+    let has_unrequested = booted
+        .base_remote_replacements
+        .iter()
+        .flat_map(|(source, applied)| applied.iter().map(move |entry| (source, entry)))
+        // An entry is the new and the old package. Each starts with its full string and its name.
+        .any(|(source, entry)| {
+            !entry[0][1]
+                .as_str()
+                .is_some_and(|name| is_requested(source, name))
+        });
     let has_unlisted = !booted.requested_modules.is_empty()
         || !booted.requested_modules_enabled.is_empty()
-        || booted.base_remote_replacements.iter().any(is_unlisted);
+        || has_unrequested;
+    let base_remote_replacements = booted
+        .requested_base_remote_replacements
+        .into_iter()
+        .flat_map(|(_, names)| names)
+        .collect();
     Ok(RequestedLayers {
         packages: booted.requested_packages.ok_or(Malformed)?,
         local_packages: booted.requested_local_packages.ok_or(Malformed)?,

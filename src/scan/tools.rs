@@ -280,18 +280,14 @@ fn requested(receipts: &[Option<HomebrewReceipt>]) -> Requested {
     .unwrap_or(Requested::Unknown)
 }
 
-/// The tap, when all receipts were read and name exactly one.
+/// The tap, when all receipts name the same one.
 fn tap(receipts: &[Option<HomebrewReceipt>]) -> Field<RawId> {
-    if receipts.iter().any(Option::is_none) {
-        return Field::Unknown;
-    }
     let mut taps: BTreeSet<_> = receipts
         .iter()
-        .flatten()
-        .filter_map(HomebrewReceipt::tap)
+        .map(|receipt| receipt.as_ref().and_then(HomebrewReceipt::tap))
         .collect();
     match (taps.pop_first(), taps.is_empty()) {
-        (Some(tap), true) => Field::Known(RawId::provider(tap.into(), IdRule::Reference)),
+        (Some(Some(tap)), true) => Field::Known(RawId::provider(tap.into(), IdRule::Reference)),
         _ => Field::Unknown,
     }
 }

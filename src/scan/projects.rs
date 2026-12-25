@@ -56,13 +56,16 @@ pub(super) const SPECS: &[CollectorSpec] = &[CollectorSpec {
     collect: |env, budget| projects(env, budget, MAX_WALK_ENTRIES),
 }];
 
-/// Resolves the values of `--root`. The error does not repeat the path.
+/// The error for a wrong value of `--root`. It does not repeat the path.
+pub(super) const INVALID_ROOT: &str = "scan.invalid-root";
+
+/// Resolves the values of `--root`.
 pub(super) fn validate_roots(roots: &[PathBuf]) -> Result<Vec<PathBuf>, &'static str> {
     roots
         .iter()
         .map(|root| fs::canonicalize(root).ok().filter(|root| root.is_dir()))
         .collect::<Option<_>>()
-        .ok_or("scan.invalid-root")
+        .ok_or(INVALID_ROOT)
 }
 
 fn projects(env: &ScanEnv, budget: &Budget, max_entries: usize) -> Collected {

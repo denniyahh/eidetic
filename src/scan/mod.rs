@@ -31,8 +31,9 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 #[cfg(test)]
 use std::path::Path;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{self, PathBuf};
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The environment variables a scan reads.
@@ -101,6 +102,9 @@ impl ScanEnv {
     }
 
     /// Uses the values of `--root`, if there are any, in place of the working directory.
+    ///
+    /// They are checked on another thread, because a stalled mount would hold up the whole scan.
+    /// Without an answer they stay as given, and only the projects collector waits for them.
     fn with_roots(self, roots: &[PathBuf]) -> Result<Self, &'static str> {
         self.with_roots_by(roots, ROOT_LIMIT, projects::validate_roots)
     }
@@ -109,12 +113,26 @@ impl ScanEnv {
     fn with_roots_by(
         mut self,
         roots: &[PathBuf],
-        _limit: Duration,
+        limit: Duration,
         resolve: ResolveRoots,
     ) -> Result<Self, &'static str> {
-        if !roots.is_empty() {
-            self.roots = Ok(resolve(roots)?);
+        if roots.is_empty() {
+            return Ok(self);
         }
+        let given = roots
+            .iter()
+            .map(path::absolute)
+            .collect::<io::Result<Vec<_>>>()
+            .map_err(|_| projects::INVALID_ROOT)?;
+        let (sender, receiver) = mpsc::channel();
+        let unresolved = given.clone();
+        // A thread that does not start drops its sender, which ends the wait below. The projects
+        // collector resolves the roots again.
+        let _ = thread::Builder::new().spawn(move || sender.send(resolve(&unresolved)));
+        self.roots = Ok(match receiver.recv_timeout(limit) {
+            Ok(resolved) => resolved?,
+            Err(_) => given,
+        });
         Ok(self)
     }
 

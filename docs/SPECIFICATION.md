@@ -223,7 +223,7 @@ All collectors run at the same time. Each has its own time limit, and a failure 
 
 A scan never runs `brew`, `mise`, `rustup` or their shims, because they can write to disk, install software or run configuration. The other tools are looked up on `PATH` outside the home directory and the Homebrew prefix. Programs below `/home`, `/var/home` and `/root` are always refused, also when `HOME` or `HOMEBREW_PREFIX` points elsewhere. The tools run without a shell, with fixed arguments and only the environment values they need. A scan does not ask for a password. `flatpak` gets a temporary cache directory, which is removed after the call.
 
-**Links of Homebrew and mise:** a link to another entry of the same directory is an alias, such as `latest` or the old name of a renamed formula, and is skipped. Any other link, also a broken one, is not listed either, but it makes the row `partial` with `items-unreadable`. If it stands for a version, the versions of that item are unknown.
+**Links of Homebrew and mise:** a link to another entry of the same directory is an alias, such as `latest` or the old name of a renamed formula, and is skipped, also when that entry was removed. Any other link is not listed either, but it makes the row `partial` with `items-unreadable`. If it stands for a version, the versions of that item are unknown.
 
 **Configuration paths:** `~/.bashrc`, `~/.bash_profile`, `~/.zshrc`, `~/.profile`, `~/.config/fish/config.fish`, `~/.gitconfig`, `~/.config/git/config`, `~/.config/mise/config.toml`, `~/.cargo/config.toml`, `~/.config/starship.toml`, `~/.tmux.conf`, `~/.config/nvim`, `~/.config/Code/User/settings.json`.
 

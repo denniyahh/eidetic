@@ -194,7 +194,7 @@ fn directory_names(
         let target = fs::canonicalize(directory.join(link)).ok();
         real.as_ref()
             .zip(target)
-            .is_some_and(|(real, target)| target != *real && target.starts_with(real))
+            .is_some_and(|(real, target)| target.starts_with(real))
     };
     let only_aliases = links.iter().all(is_alias);
     if !only_aliases {

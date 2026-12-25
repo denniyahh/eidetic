@@ -5,6 +5,7 @@ use crate::scan::ScanEnv;
 use crate::scan::coverage::CoverageReason;
 use crate::scan::presence::{CONFIG, DIRECTORIES};
 use crate::scan::projects::{MANIFESTS, SKIPPED};
+use serde_json::Value;
 use std::path::Path;
 
 const SPECIFICATION: &str = include_str!("../../../docs/SPECIFICATION.md");
@@ -56,6 +57,17 @@ fn undocumented<'a>(section: &str, names: impl IntoIterator<Item = &'a str>) -> 
         .collect()
 }
 
+/// The entries without a table row of their own. The text around a table repeats some names.
+fn without_row<'a>(section: &str, names: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+    names
+        .into_iter()
+        .filter(|name| {
+            let row = format!("| `{name}` | ");
+            !section.lines().any(|line| line.starts_with(&row))
+        })
+        .collect()
+}
+
 #[test]
 fn specification_lists_what_the_scan_reads() {
     let section = scan_section();
@@ -94,20 +106,31 @@ fn specification_lists_what_the_scan_reads() {
 
     let first = CoverageReason::ProviderMissing;
     let reasons = std::iter::successors(Some(first), |&reason| next(reason));
-    let missing = undocumented(&section, reasons.map(CoverageReason::label));
+    let missing = without_row(&section, reasons.map(CoverageReason::label));
     assert!(
         missing.is_empty(),
         "the specification names every coverage reason: {missing:?}"
     );
 
-    // The summary has one key for each coverage status, and the item and withheld totals.
     let report = Scan::of(&[], || ScanEnv::for_tests(Path::new("/nonexistent"))).json;
-    for object in [&report, &report["summary"]] {
-        let keys = object.as_object().expect("an object").keys();
-        let missing = undocumented(&section, keys.map(String::as_str));
-        assert!(
-            missing.is_empty(),
-            "the specification names every coverage status and report key: {missing:?}"
-        );
-    }
+    let keys = |object: &Value| -> Vec<String> {
+        let object = object.as_object().expect("an object");
+        object.keys().cloned().collect()
+    };
+    // The summary has two totals and one count for each coverage status.
+    let (totals, statuses): (Vec<_>, Vec<_>) = keys(&report["summary"])
+        .into_iter()
+        .partition(|key| ["items", "withheld"].contains(&key.as_str()));
+    assert_eq!(statuses.len(), 5, "the coverage statuses: {statuses:?}");
+    let missing = without_row(&section, statuses.iter().map(String::as_str));
+    assert!(
+        missing.is_empty(),
+        "the specification names every coverage status: {missing:?}"
+    );
+    let keys = [keys(&report), totals].concat();
+    let missing = undocumented(&section, keys.iter().map(String::as_str));
+    assert!(
+        missing.is_empty(),
+        "the specification names every report key: {missing:?}"
+    );
 }

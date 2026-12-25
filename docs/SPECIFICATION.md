@@ -320,7 +320,7 @@ Automation should use `--format json` and read `incomplete` and `coverage`. The 
 - **Other systems:** system units and macOS are not covered.
 - **Extra Flatpak installations:** they are only flagged, with `extra-installations`.
 - **Flatpak without a repository:** if the user installation has applications on disk but no `repo` directory, `flatpak` is not run, because it would create one. The applications are not listed and the row is `partial` with `count-mismatch`.
-- **Unit instances:** a host with instantiated units reports `user-services` as `partial` with both `identifier-withheld` and `instance-withheld`.
+- **Unit instances:** if `systemctl` lists a unit file for an instance, `user-services` is `partial` with both `identifier-withheld` and `instance-withheld`. A running instance without a unit file of its own is not listed.
 - **Project search:** directories on another file system and everything below level 4 are skipped without a coverage reason. Links are not followed.
 - **mise links:** a link in the mise directory is treated as an alias. A version that is linked to a directory outside it is therefore not listed, and the row can still say `complete`.
 - **Root labels:** they depend on the roots passed, so compare only scans with the same roots. A root inside the home directory also takes a number, although its paths start with `~/`. The first visible label can therefore be `<root-2>`.

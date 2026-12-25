@@ -28,8 +28,9 @@ pub(super) struct ToolCall<'a> {
 }
 
 /// Finds `name` on PATH, without links. Version managers and Homebrew put shims there that
-/// install software or run configuration, so a program in the home or in the Homebrew prefix is
-/// skipped, and so is a link to a program with another name.
+/// install software or run configuration, so a program in the Homebrew prefix or in any home is
+/// skipped, and so is a link to a program with another name. HOME can be unset or point elsewhere,
+/// so the usual places of a home are refused too. The default Homebrew prefix is in one of them.
 pub(super) fn resolve_tool(env: &ScanEnv, name: &str) -> Option<PathBuf> {
     // A relative entry depends on the working directory.
     let entries = env::split_paths(env.vars.get("PATH")?).filter(|entry| entry.is_absolute());
@@ -41,6 +42,7 @@ pub(super) fn resolve_tool(env: &ScanEnv, name: &str) -> Option<PathBuf> {
         .clone()
         .into_iter()
         .chain([env.homebrew_prefix()])
+        .chain(["home", "var/home", "root"].map(|directory| env.system_path(directory)))
         .map(|directory| fs::canonicalize(&directory).unwrap_or(directory))
         .collect();
     which::which_in_all(name, Some(search), "/")

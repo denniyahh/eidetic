@@ -77,6 +77,15 @@ pub(super) fn run_tool(
     budget: &Budget,
     call: &ToolCall,
 ) -> Result<Vec<u8>, CoverageReason> {
+    run_tool_with_exit(env, budget, call).map(|(stdout, _)| stdout)
+}
+
+/// [`run_tool`] for a caller that treats the accepted exit codes differently.
+pub(super) fn run_tool_with_exit(
+    env: &ScanEnv,
+    budget: &Budget,
+    call: &ToolCall,
+) -> Result<(Vec<u8>, i32), CoverageReason> {
     let limit = budget.allow(call.limit)?;
     let mut command = Command::new(call.program);
     command
@@ -102,7 +111,7 @@ pub(super) fn run_tool(
         return Err(CoverageReason::OutputLimit);
     }
     match output.status.code() {
-        Some(code) if call.accepted_exits.contains(&code) => Ok(output.stdout),
+        Some(code) if call.accepted_exits.contains(&code) => Ok((output.stdout, code)),
         _ => Err(CoverageReason::ProviderError),
     }
 }

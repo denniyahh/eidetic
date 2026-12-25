@@ -5,16 +5,16 @@ milestone_name: Discovery and Version Control
 current_phase: 08
 current_phase_name: System discovery
 status: executing
-stopped_at: Completed 08-07-PLAN.md
-last_updated: "2026-12-25T01:18:36.336Z"
+stopped_at: Completed 08-08-PLAN.md
+last_updated: "2026-12-25T01:51:25.738Z"
 last_activity: 2026-12-24
 last_activity_desc: Phase 08 execution started
-state_head: da17f9da5ba78cdd9a2cedea320daf66ce95d574
+state_head: d40543c1defcd2bfed6ca70c1f45eecc8e9c4f29
 progress:
   total_phases: 9
   completed_phases: 3
   total_plans: 19
-  completed_plans: 16
+  completed_plans: 17
   percent: 33
 ---
 
@@ -31,7 +31,7 @@ See [PROJECT.md](PROJECT.md), updated 2026-12-23, and the [milestone strategy](M
 ## Current Position
 
 Phase: 08 (System discovery) — EXECUTING
-Plan: 8 of 10
+Plan: 9 of 10
 Status: Ready to execute
 Last activity: 2026-12-24 — Phase 08 execution started
 Progress: [████████████████████] 9/9 plans ([███░░░░░░░] 33% of phases)
@@ -93,6 +93,9 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 08]: [auto] Walk a root inside another root too and label its files by the outer root — The inner root reaches deeper, and each file must appear once.
 - [Phase 08]: [auto] Leave refused roots out of the root numbers — Numbering them would let a label repeat part of an absolute path.
 - [Phase 08]: [auto] Check --root even when the projects collector is excluded — A wrong path is then always an error.
+- [Phase 08]: [auto] Key the fault matrix by collector and scope pair — A fault in one Flatpak scope must leave the other scope unchanged.
+- [Phase 08]: [auto] Add an unsafe package name as a ninth private input of the marker test — No other listed input reaches the raw labels that the report control prints.
+- [Phase 08]: [auto] Count an unsafe directory name as malformed and too many entries as oversized for the mise and projects collectors — These sources have names and entries but no file format.
 
 ### Quick Tasks Completed
 
@@ -102,8 +105,8 @@ Progress: [████████████████████] 9/9 pla
 
 ## Session Continuity
 
-Last session: 2026-12-25T01:18:35.804Z
-Stopped at: Completed 08-07-PLAN.md
+Last session: 2026-12-25T01:51:25.445Z
+Stopped at: Completed 08-08-PLAN.md
 Resume file: None
 
 The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEOUT.md) records the merged implementation and verification. The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) retains the earlier DevFlow history.
@@ -125,3 +128,4 @@ The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEO
 | Phase 08 P05 | 81min | 2 tasks | 12 files |
 | Phase 08 P06 | 48min | 2 tasks | 7 files |
 | Phase 08 P07 | 54min | 2 tasks | 8 files |
+| Phase 08 P08 | 23min | 2 tasks | 7 files |

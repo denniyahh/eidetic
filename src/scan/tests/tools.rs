@@ -758,6 +758,24 @@ fn runtime_mise_alias_of_a_removed_version_is_ignored() {
     assert_coverage(&scan, "partial", &["items-unreadable"]);
 }
 
+/// Hidden entries are not listed, so a link to one is no second name for something listed.
+#[test]
+fn homebrew_link_to_a_hidden_entry_is_partial() {
+    let host = FakeHost::new();
+    formula(&host, "example-tool", "1.0", &requested());
+    formula(&host, ".example-hidden", "1.0", &requested());
+    let link = host.path(PREFIX).join("Cellar/example-moved");
+    symlink(".example-hidden", link).unwrap();
+    let scan = scan(&host);
+    assert_eq!(
+        scan.coverage()["status"],
+        "partial",
+        "a link to an entry that is not listed lowers the coverage"
+    );
+    assert_coverage(&scan, "partial", &["items-unreadable"]);
+    assert_eq!(names(&scan), ["example-tool"]);
+}
+
 #[test]
 fn runtime_mise_unreadable_tool_is_partial() {
     let host = FakeHost::new();

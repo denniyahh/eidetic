@@ -1,18 +1,14 @@
 ---
-status: testing
+status: complete
 phase: 08-system-discovery
 source: [08-VERIFICATION.md]
 started: 2026-12-25T04:19:07.093Z
-updated: 2026-12-25T11:10:52.000Z
+updated: 2026-12-25T11:49:38.806Z
 ---
 
 ## Current Test
 
-number: 3
-name: Resolve the nine unresolved prohibitions
-expected: |
-  The operator confirms each row of the Prohibitions table, or names the one that needs enforcement.
-awaiting: user response
+[testing complete]
 
 ## Tests
 
@@ -28,7 +24,8 @@ note: "PR 14 at 8a2f110: all checks passed. The property-tests job took 88 s of 
 
 ### 3. Resolve the nine unresolved prohibitions
 expected: The operator confirms each row of the Prohibitions table, or names the one that needs enforcement.
-result: [pending]
+result: pass
+note: "The operator confirmed all nine rules in the session chat on 2026-12-25."
 
 ### 4. Decide on threat T-08-20
 expected: The operator accepts that a scan runs bin/rustc --version of each real rustup toolchain in the home, or asks for the version to be left out.
@@ -38,9 +35,9 @@ note: "accepted by the operator on 2026-12-25 and recorded in 08-SECURITY.md."
 ## Summary
 
 total: 4
-passed: 3
+passed: 4
 issues: 0
-pending: 1
+pending: 0
 skipped: 0
 blocked: 0
 

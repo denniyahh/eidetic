@@ -30,7 +30,7 @@ The parser reads the lists for local file overrides, local base replacements and
 
 **Commits:** `92942e3`, `531b1a2` and `9b29b41`, with tests in `8fca59a` and `9f6b33c`
 
-A link out of its directory now makes the Homebrew or mise row partial. This replaces the documented mise gap. The first version also lowered the row for aliases that stay behind when a version is removed. The host check showed this, and `9b29b41` narrowed the rule.
+A link out of its directory now makes the Homebrew or mise row partial. This replaces the documented mise gap. The first version also lowered the row for aliases that stay behind when a version is removed. The host check showed this, and `9b29b41` narrowed the rule. The verifier then found that a link to a hidden entry still counted as an alias, which `8d9195b` fixed, with the test in `4ea0155`.
 
 ### WR-02: `resolve_tool` accepts home executables when the home is unknown or `HOME` is different
 
@@ -85,5 +85,7 @@ The Phase 8 property target has its own step, which fails when the file is renam
 At `9b29b41` the full locked suite passed on the Linux host: 997 passed, 0 failed, 1 skipped. Formatting and locked Clippy over all targets passed. The six Phase 08 properties passed with 1,024 cases at `531b1a2`, before the last change to the link rule, which they do not cover.
 
 Mutation testing of the changed lines did not run, because the permission check blocked it. Eight single-line control edits replaced it, and each failed its test. One earlier full run during the fixes failed with its output cut off, so the failing test of that run is unknown. The runs after it passed, apart from one failure of the known loopback fixture in issue #12.
+
+At `8450644` the same code was replayed onto `origin/develop` as `8a2f110` on the local branch `feature/phase-08-code`. The full locked suite passed there: 998 passed, 0 failed, 1 skipped. The six properties passed with 1,024 cases. Formatting, Clippy, cargo-machete and cargo-deny passed.
 
 No independent second review of the fixes has been done. The external review before the pull request is marked ready covers them.

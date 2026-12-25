@@ -8,9 +8,11 @@ mod parse;
 mod plan;
 mod presence;
 mod report;
+mod services;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod units;
 
 use self::coverage::{Collected, CoverageReason};
 use self::engine::{Budget, SETTLE_GRACE};
@@ -18,8 +20,8 @@ use self::plan::Selection;
 pub(crate) use self::plan::Selector;
 use crate::cli::{ScanArgs, ScanFormat};
 use crate::records::live::{
-    Collector, CollectorScope, Field, IdRule, ItemClass, LiveScope, LiveState, PresenceKind, RawId,
-    RawItem, Requested, SafeId, ScanProjection,
+    Collector, CollectorScope, Field, IdRule, ItemClass, LiveScope, LiveState, Locality,
+    PresenceKind, RawId, RawItem, Requested, SafeId, ScanProjection,
 };
 use crate::records::{CoverageStatus, project_scan};
 use std::collections::BTreeMap;
@@ -138,7 +140,7 @@ fn registry() -> Vec<CollectorSpec> {
             collect: |env, _| presence::directories(env),
         },
     ];
-    [packages::SPECS, tools::SPECS, &presence].concat()
+    [packages::SPECS, tools::SPECS, services::SPECS, &presence].concat()
 }
 
 /// Parses a value of `--include` or `--exclude` against the registry.

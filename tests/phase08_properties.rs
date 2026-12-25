@@ -530,7 +530,12 @@ fn named_pairs() -> impl Strategy<Value = Vec<(Index, bool)>> {
 const DOCUMENTS: [&str; 9] = [
     concat!(
         r#"{"deployments":[{"booted":true,"requested-packages":["example-tool"],"#,
-        r#""requested-local-packages":["example-local-1.2.3-1.x86_64"],"requested-base-removals":[]}]}"#
+        r#""requested-local-packages":["example-local-1.2.3-1.x86_64"],"requested-base-removals":[],"#,
+        r#""requested-local-fileoverride-packages":["example-file-1.0-1.x86_64"],"#,
+        r#""requested-base-local-replacements":["example-swap-2.0-1.x86_64"],"#,
+        r#""requested-base-remote-replacements":[["example-source",["example-remote"]]],"#,
+        r#""base-remote-replacements":{"example-source":[]},"requested-modules":["example:1"],"#,
+        r#""requested-modules-enabled":[]}]}"#
     ),
     "example-tool\t1.2.0-1\tx86_64\npackage example-lib is not installed\n",
     "org.example.Editor\t1.2.0\tstable\tx86_64\texample-remote\norg.example.Viewer\t\tbeta\tx86_64\texample-remote\n",
@@ -555,7 +560,13 @@ fn check_documents() {
         units,
         unit,
     ] = DOCUMENTS;
-    assert!(parse::rpm_ostree_status(layers.as_bytes()).is_ok());
+    assert!(
+        parse::rpm_ostree_status(layers.as_bytes()).is_ok_and(|layers| layers
+            .base_remote_replacements
+            .len()
+            == 1
+            && layers.has_unlisted)
+    );
     let answer = parse::rpm_rows(rpm.as_bytes()).ok();
     assert!(answer.is_some_and(|rows| rows.versions.len() == 1 && rows.not_installed.len() == 1));
     let rows = parse::flatpak_rows(flatpak.as_bytes()).ok();
@@ -569,6 +580,17 @@ fn check_documents() {
     assert!(units::unit_rows(units.as_bytes()).is_some_and(|rows| rows.len() == 1));
     assert!(units::unit_name(unit).is_some());
 }
+
+/// The keys of a deployment that hold a list of strings. Only the first three must be there.
+const STRING_LISTS: [&str; 7] = [
+    "requested-packages",
+    "requested-local-packages",
+    "requested-base-removals",
+    "requested-local-fileoverride-packages",
+    "requested-base-local-replacements",
+    "requested-modules",
+    "requested-modules-enabled",
+];
 
 /// Any bytes, or a valid document with one byte changed, removed or added.
 fn provider_bytes() -> impl Strategy<Value = Vec<u8>> {
@@ -802,6 +824,70 @@ proptest! {
         let reversed: Vec<_> = known.iter().rev().copied().collect();
         let again = plan::select(&reversed, &repeated(&include), &repeated(&exclude));
         prop_assert_eq!(again, selection, "order and repeats change nothing");
+    }
+
+    #[test]
+    fn phase08_prop_rpm_ostree_requests(
+        lists in vec(proptest::option::of(vec("[a-z:.-]{0,6}", 0..3)), STRING_LISTS.len()),
+        remote in proptest::option::of(vec(("[a-z=]{0,6}", vec("[a-z]{1,6}", 0..3)), 0..3)),
+        applied in proptest::option::of(proptest::collection::btree_map("[a-z=]{0,6}", 0u8..3, 0..3)),
+        misshapen in (0..STRING_LISTS.len() + 2, 0usize..4),
+    ) {
+        let mut deployment = serde_json::json!({"booted": true});
+        for (key, list) in STRING_LISTS.iter().zip(&lists) {
+            if let Some(list) = list {
+                deployment[key] = serde_json::json!(list);
+            }
+        }
+        if let Some(remote) = &remote {
+            deployment["requested-base-remote-replacements"] = serde_json::json!(remote);
+        }
+        if let Some(applied) = &applied {
+            deployment["base-remote-replacements"] = serde_json::json!(applied);
+        }
+        let parse = |deployment: &Value| {
+            let status = serde_json::json!({"deployments": [deployment]});
+            parse::rpm_ostree_status(status.to_string().as_bytes()).ok()
+        };
+
+        let parsed = parse(&deployment);
+        prop_assert_eq!(parsed.is_some(), lists[..3].iter().all(Option::is_some),
+            "only the first three lists are required");
+        if let Some(parsed) = parsed {
+            let list = |index: usize| lists[index].clone().unwrap_or_default();
+            let names: Vec<_> = remote.into_iter().flatten().flat_map(|(_, names)| names).collect();
+            let unlisted = !list(5).is_empty()
+                || !list(6).is_empty()
+                || (names.is_empty() && applied.is_some_and(|applied| !applied.is_empty()));
+            prop_assert_eq!(parsed.has_unlisted, unlisted, "a change without a name is flagged");
+            prop_assert_eq!(
+                [
+                    parsed.packages,
+                    parsed.local_packages,
+                    parsed.base_removals,
+                    parsed.local_fileoverrides,
+                    parsed.base_local_replacements,
+                    parsed.base_remote_replacements,
+                ],
+                [list(0), list(1), list(2), list(3), list(4), names],
+                "every requested name is kept in its own list"
+            );
+        }
+
+        // An optional key with another shape is an error and not an empty list.
+        for key in &STRING_LISTS[..3] {
+            deployment[key] = serde_json::json!([]);
+        }
+        prop_assert!(parse(&deployment).is_some());
+        let (key, shape) = misshapen;
+        let key = STRING_LISTS.get(key).copied().unwrap_or(if key == STRING_LISTS.len() {
+            "requested-base-remote-replacements"
+        } else {
+            "base-remote-replacements"
+        });
+        let shapes = [Value::Null, true.into(), "example".into(), serde_json::json!([7])];
+        deployment[key] = shapes[shape].clone();
+        prop_assert!(parse(&deployment).is_none(), "{} has an unexpected shape", key);
     }
 
     #[test]

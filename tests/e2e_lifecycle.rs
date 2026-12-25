@@ -145,6 +145,294 @@ fn scan_rows<'a>(
         .collect()
 }
 
+/// Writes a fake program that logs its name and arguments to `calls`, outside the home, and
+/// then runs `body`. `body` uses shell built-ins only, because PATH holds nothing but fakes.
+/// Write every fake before the first command starts.
+#[cfg(unix)]
+fn scan_fake(root: &Path, below_root: &str, name: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let program = root.join(below_root).join(name);
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    let log = root.join("calls");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"{name} $*\" >> '{}'\n{body}\n",
+        log.display()
+    );
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A shell command that prints `text`, which holds no single quote.
+#[cfg(unix)]
+fn scan_print(text: &str) -> String {
+    assert!(!text.contains('\''));
+    format!("printf '%s\\n' '{text}'")
+}
+
+/// The calls of all fakes since the last look, one line each.
+#[cfg(unix)]
+fn scan_calls(root: &Path) -> Vec<String> {
+    let log = root.join("calls");
+    let calls = fs::read_to_string(&log).unwrap_or_default();
+    let _ = fs::remove_file(log);
+    calls.lines().map(str::to_owned).collect()
+}
+
+/// Writes a file and its parent directories.
+#[cfg(unix)]
+fn scan_file(root: &Path, below_root: &str, content: &str) {
+    let path = root.join(below_root);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, content).unwrap();
+}
+
+/// A [`scan_root`] with something to report, and nothing to complain about, for every collector.
+#[cfg(unix)]
+fn scan_host() -> tempfile::TempDir {
+    use serde_json::json;
+    use std::os::unix::fs::symlink;
+
+    let host = scan_root();
+    let root = host.path();
+    let deployments = json!({"deployments": [{
+        "booted": true,
+        "requested-packages": ["example-tool"],
+        "requested-local-packages": ["example-local-1.2.3-1.x86_64"],
+        "requested-base-removals": ["example-base"],
+    }]});
+    scan_fake(
+        root,
+        "stub_bin",
+        "rpm-ostree",
+        &scan_print(&deployments.to_string()),
+    );
+    let versions = "example-tool\t0:2.0.1-3\tx86_64\nexample-local\t1:1.2.3-1\tx86_64";
+    scan_fake(root, "stub_bin", "rpm", &scan_print(versions));
+
+    for (installation, id) in [
+        ("flatpak-system", "org.example.Editor"),
+        ("flatpak-user", "org.example.Viewer"),
+    ] {
+        let installation = root.join(installation);
+        let branch = installation.join("app").join(id).join("x86_64/stable");
+        fs::create_dir_all(branch.join("example-commit")).unwrap();
+        symlink("example-commit", branch.join("active")).unwrap();
+        fs::create_dir(installation.join("repo")).unwrap();
+    }
+    let flatpak = format!(
+        "case \"$*\" in\n*--system*) {} ;;\n*) {} ;;\nesac",
+        scan_print("org.example.Editor\t1.2.0\tstable\tx86_64\texample-remote"),
+        scan_print("org.example.Viewer\t3.0\tstable\tx86_64\texample-remote"),
+    );
+    scan_fake(root, "stub_bin", "flatpak", &flatpak);
+
+    for (item, tap) in [
+        ("Cellar/example-tool@1.2/1.2.0", "example/tap"),
+        ("Caskroom/example-app/.metadata", "example/cask"),
+    ] {
+        let receipt = json!({"installed_on_request": true, "source": {"tap": tap}});
+        let path = format!("homebrew/{item}/INSTALL_RECEIPT.json");
+        scan_file(root, &path, &receipt.to_string());
+    }
+    fs::create_dir(root.join("homebrew/Caskroom/example-app/7.0")).unwrap();
+
+    scan_fake(
+        root,
+        "rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin",
+        "rustc",
+        &scan_print("rustc 1.90.0 (0000000 2026-01-01)"),
+    );
+    fs::create_dir_all(root.join("mise/installs/go/1.25.1")).unwrap();
+    scan_fake(root, "stub_bin", "python3", &scan_print("Python 3.14.1"));
+    scan_fake(root, "stub_bin", "node", &scan_print("v24.2.0"));
+
+    let units = json!([
+        {"unit_file": "example-sync.timer", "state": "enabled", "preset": "disabled"},
+        {"unit_file": "example-job.service", "state": "static", "preset": null},
+    ]);
+    scan_fake(
+        root,
+        "stub_bin",
+        "systemctl",
+        &scan_print(&units.to_string()),
+    );
+    for path in [
+        "private-marker-home/.config/systemd/user/example-sync.timer",
+        "private-marker-home/.bashrc",
+        "private-marker-home/.gitconfig",
+        "work/Cargo.toml",
+    ] {
+        scan_file(root, path, "");
+    }
+    host
+}
+
+/// Every known collector and scope pair, in report order.
+#[cfg(unix)]
+const SCAN_PAIRS: [&str; 12] = [
+    "rpm-ostree/system",
+    "flatpak/system",
+    "flatpak/user",
+    "homebrew/system",
+    "rustup/user",
+    "mise/user",
+    "python/system",
+    "node/system",
+    "user-services/user",
+    "config/user",
+    "directories/user",
+    "projects/project",
+];
+
+/// The pair of a coverage or item row.
+#[cfg(unix)]
+fn scan_pair(row: &serde_json::Value) -> String {
+    let field = |name: &str| {
+        row[name]
+            .as_str()
+            .unwrap_or_else(|| panic!("{name}: {row}"))
+    };
+    format!("{}/{}", field("collector"), field("scope"))
+}
+
+/// The indented rows below a heading of the text report.
+#[cfg(unix)]
+fn scan_text_rows<'a>(text: &'a str, heading: &str) -> Vec<&'a str> {
+    let mut lines = text.lines();
+    assert!(
+        lines.by_ref().any(|line| line == heading),
+        "text has the heading {heading}\n{text}"
+    );
+    lines.take_while(|line| !line.is_empty()).collect()
+}
+
+/// Checks that both formats have the same digest, totals, coverage rows and items.
+#[cfg(unix)]
+fn assert_scan_formats_agree(text: &str, report: &serde_json::Value) {
+    let lines: Vec<_> = text.lines().collect();
+    let summary = &report["summary"];
+    let headline = if report["incomplete"] == true {
+        "Incomplete"
+    } else {
+        "Complete"
+    };
+    assert_eq!(
+        lines[1],
+        format!(
+            "{headline}: {} complete, {} partial, {} unsupported, {} excluded, {} failed",
+            summary["complete"],
+            summary["partial"],
+            summary["unsupported"],
+            summary["excluded"],
+            summary["failed"],
+        ),
+    );
+    let digest = format!("Digest: {}", report["digest"].as_str().unwrap());
+    assert!(lines.contains(&digest.as_str()), "{text}");
+
+    let coverage: Vec<_> = report["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            let field = |name: &str| row[name].as_str().unwrap();
+            let withheld = match row["withheld"].as_u64().unwrap() {
+                0 => String::new(),
+                count => format!(", {count} withheld"),
+            };
+            let reasons: Vec<_> = row["reasons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|reason| reason.as_str().unwrap())
+                .collect();
+            let reasons = if reasons.is_empty() {
+                String::new()
+            } else {
+                format!(", reasons: {}", reasons.join(", "))
+            };
+            format!(
+                "  {} {} {}, {} items{withheld}, source {}{reasons}",
+                field("collector"),
+                field("scope"),
+                field("status"),
+                row["items"],
+                field("source"),
+            )
+        })
+        .collect();
+    assert_eq!(scan_text_rows(text, "Coverage"), coverage);
+    assert_scan_item_rows(text, report);
+}
+
+/// Checks that text has one row with a state for each JSON item, in the same order.
+#[cfg(unix)]
+fn assert_scan_item_rows(text: &str, report: &serde_json::Value) {
+    let items = report["items"].as_array().unwrap();
+    assert_eq!(report["summary"]["items"], items.len());
+    let rows = scan_text_rows(text, &format!("Items ({})", items.len()));
+    assert_eq!(rows.len(), items.len(), "one row for each item\n{text}");
+    for (row, item) in rows.iter().zip(items) {
+        let field = |name: &str| item[name].as_str().unwrap();
+        let slot = item["slot"]
+            .as_str()
+            .map_or(String::new(), |slot| format!(" [{slot}]"));
+        let identity = format!(
+            "  {} {} {} {}{slot}: ",
+            field("collector"),
+            field("scope"),
+            field("class"),
+            field("name"),
+        );
+        let hint = item["exclude"]
+            .as_str()
+            .map_or(String::new(), |hint| format!(" (exclude with {hint})"));
+        let state = row
+            .strip_prefix(&identity)
+            .and_then(|rest| rest.strip_suffix(&hint))
+            .unwrap_or_else(|| panic!("row {row:?} matches {item}"));
+        assert!(!state.is_empty(), "row {row:?} has a state");
+        assert!(
+            !state.contains("exclude with"),
+            "row {row:?} matches {item}"
+        );
+        if let Some(presence) = item["state"]["presence"].as_str() {
+            assert_eq!(state, presence, "row {row:?} shows the state of {item}");
+        }
+    }
+}
+
+/// A directory without any permission until this is dropped. Drop it before the host, or the
+/// cleanup fails.
+#[cfg(unix)]
+struct ScanDenied(PathBuf);
+
+#[cfg(unix)]
+impl ScanDenied {
+    /// `None` when the current user can read the directory anyway, as root can.
+    fn new(path: PathBuf) -> Option<Self> {
+        let denied = Self(path);
+        denied.set_mode(0o000);
+        if fs::read_dir(&denied.0).is_ok() {
+            eprintln!("skipped: this user can read a directory with mode 000");
+            return None;
+        }
+        Some(denied)
+    }
+
+    fn set_mode(&self, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&self.0, fs::Permissions::from_mode(mode)).unwrap();
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ScanDenied {
+    fn drop(&mut self) {
+        self.set_mode(0o700);
+    }
+}
+
 fn profiles_resolve(root: &Path, input: &Path, profile: &str, revision: &str) -> Command {
     let mut command = taxonomy_command(root);
     command.args(["profiles", "resolve", "--input"]).arg(input);
@@ -1348,27 +1636,7 @@ fn test_scan_cli_directories_round_trip() {
 
     let lines: Vec<_> = text.lines().collect();
     assert_eq!(lines[0], "Eidetic scan (schema 1, provisional)");
-    let summary = &report["summary"];
-    let headline = if report["incomplete"] == true {
-        "Incomplete"
-    } else {
-        "Complete"
-    };
-    assert_eq!(
-        lines[1],
-        format!(
-            "{headline}: {} complete, {} partial, {} unsupported, {} excluded, {} failed",
-            summary["complete"],
-            summary["partial"],
-            summary["unsupported"],
-            summary["excluded"],
-            summary["failed"],
-        ),
-    );
-    assert!(
-        lines.contains(&format!("Digest: {digest}").as_str()),
-        "{text}"
-    );
+    assert_scan_formats_agree(&text, &report);
     let source = coverage[0]["source"].as_str().unwrap();
     assert!(
         lines.contains(&format!("  directories user complete, 9 items, source {source}").as_str()),
@@ -1405,43 +1673,438 @@ fn test_scan_cli_text_lists_each_item() {
     }
 
     let (_, report) = scan_json(root.path());
-    let items = report["items"].as_array().unwrap();
-    assert_eq!(report["summary"]["items"], items.len());
-    let heading = format!("Items ({})", items.len());
-    let start = lines
-        .iter()
-        .position(|line| *line == heading)
-        .unwrap_or_else(|| panic!("text has the heading {heading}\n{text}"));
-    let rows = &lines[start + 1..];
-    assert_eq!(rows.len(), items.len(), "one row for each item\n{text}");
-    for (row, item) in rows.iter().zip(items) {
-        let field = |name: &str| item[name].as_str().unwrap();
-        let slot = item["slot"]
-            .as_str()
-            .map_or(String::new(), |slot| format!(" [{slot}]"));
-        let identity = format!(
-            "  {} {} {} {}{slot}: ",
-            field("collector"),
-            field("scope"),
-            field("class"),
-            field("name"),
-        );
-        let hint = item["exclude"]
-            .as_str()
-            .map_or(String::new(), |hint| format!(" (exclude with {hint})"));
-        let state = row
-            .strip_prefix(&identity)
-            .and_then(|rest| rest.strip_suffix(&hint))
-            .unwrap_or_else(|| panic!("row {row:?} matches {item}"));
-        assert!(!state.is_empty(), "row {row:?} has a state");
+    assert_scan_item_rows(&text, &report);
+}
+
+#[cfg(unix)]
+#[test]
+fn test_scan_cli_full_inventory() {
+    use std::collections::BTreeSet;
+
+    let host = scan_host();
+    let root = host.path();
+    let home = root.join("private-marker-home");
+    let before = (snapshot_tree(&home), snapshot_tree(&root.join("work")));
+    let text = scan_stdout(root, &[]);
+    let (_, report) = scan_json(root);
+
+    // Written out in full, so that a wrong state cannot match itself.
+    let rows = scan_text_rows(&text, &format!("Items ({})", report["summary"]["items"]));
+    for expected in [
+        "  rpm-ostree system packages example-tool: version 0:2.0.1-3; requested by-user; origin layered",
+        "  flatpak system applications org.example.Editor [x86_64/stable]: version 1.2.0; requested unknown; origin example-remote",
+        "  flatpak user applications org.example.Viewer [x86_64/stable]: version 3.0; requested unknown; origin example-remote",
+        "  homebrew system development-tools example-tool@1.2: version 1.2.0; requested by-user; origin example/tap",
+        "  rustup user language-runtimes stable-x86_64-unknown-linux-gnu: version 1.90.0; requested unknown; origin unknown",
+        "  mise user language-runtimes go: version 1.25.1; requested unknown; origin unknown",
+        "  python system language-runtimes python: version 3.14.1; requested unknown; origin unknown",
+        "  node system language-runtimes node: version 24.2.0; requested unknown; origin unknown",
+        "  user-services user services example-sync.timer: state enabled; preset disabled; definition local-file",
+        "  config user configuration ~/.gitconfig: file",
+        "  directories user unclassified ~/.config: directory (exclude with --exclude directories)",
+        "  projects project projects <root-1>/Cargo.toml: manifest Cargo.toml",
+    ] {
         assert!(
-            !state.contains("exclude with"),
-            "row {row:?} matches {item}"
+            rows.contains(&expected),
+            "text has the row {expected:?}\n{text}"
         );
-        if let Some(presence) = item["state"]["presence"].as_str() {
-            assert_eq!(state, presence, "row {row:?} shows the state of {item}");
+    }
+    assert_scan_formats_agree(&text, &report);
+
+    let coverage = report["coverage"].as_array().unwrap();
+    let pairs: Vec<_> = coverage.iter().map(scan_pair).collect();
+    assert_eq!(pairs, SCAN_PAIRS);
+    for row in coverage {
+        assert_eq!(row["status"], "complete", "{row}");
+        assert_eq!(row["reasons"], serde_json::json!([]), "{row}");
+        assert_eq!(row["withheld"], 0, "{row}");
+    }
+    assert_eq!(report["incomplete"], false);
+
+    let items = report["items"].as_array().unwrap();
+    let with_items: BTreeSet<_> = items.iter().map(scan_pair).collect();
+    assert_eq!(with_items, SCAN_PAIRS.map(String::from).into());
+    let classes: BTreeSet<_> = items
+        .iter()
+        .map(|item| {
+            assert!(!item["source"].as_str().unwrap().is_empty(), "{item}");
+            item["class"].as_str().unwrap()
+        })
+        .collect();
+    let expected = [
+        "applications",
+        "configuration",
+        "development-tools",
+        "language-runtimes",
+        "packages",
+        "projects",
+        "services",
+        "unclassified",
+    ];
+    assert_eq!(classes, expected.into());
+
+    let (_, second) = scan_json(root);
+    assert_eq!(second["digest"], report["digest"]);
+    assert_eq!(
+        (snapshot_tree(&home), snapshot_tree(&root.join("work"))),
+        before,
+        "a scan leaves the home and working directories unchanged"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_scan_cli_failures_keep_other_results() {
+    use serde_json::{Value, json};
+    use std::collections::BTreeMap;
+
+    let healthy_host = scan_host();
+    let healthy_text = scan_stdout(healthy_host.path(), &[]);
+    let (_, healthy) = scan_json(healthy_host.path());
+
+    let host = scan_host();
+    let root = host.path();
+    scan_fake(root, "stub_bin", "rpm-ostree", "echo '{\"deployments\": ['");
+    fs::remove_file(root.join("stub_bin/systemctl")).unwrap();
+    // One byte more than a tool may print, after an answer that is valid on its own.
+    scan_fake(
+        root,
+        "stub_bin",
+        "node",
+        &format!("{}; printf '%4194304s' ''", scan_print("v24.2.0")),
+    );
+    let mut broken = BTreeMap::from([
+        ("rpm-ostree/system", ("failed", "malformed-output")),
+        ("user-services/user", ("unsupported", "provider-missing")),
+        ("node/system", ("partial", "output-limit")),
+    ]);
+    let denied = ScanDenied::new(root.join("flatpak-system"));
+    if denied.is_some() {
+        broken.insert("flatpak/system", ("failed", "access-denied"));
+    }
+    let text = scan_stdout(root, &[]);
+    let (_, report) = scan_json(root);
+    drop(denied);
+
+    assert!(
+        text.lines().nth(1).unwrap().starts_with("Incomplete: "),
+        "{text}"
+    );
+    assert_eq!(report["incomplete"], true);
+    assert_scan_formats_agree(&text, &report);
+    for row in report["coverage"].as_array().unwrap() {
+        if let Some((status, reason)) = broken.get(&*scan_pair(row)) {
+            assert_eq!(row["status"], *status, "{row}");
+            assert_eq!(row["reasons"], json!([reason]), "{row}");
         }
     }
+
+    let other_rows = |report: &Value, section: &str| -> Vec<Value> {
+        let mut rows = report[section].as_array().unwrap().clone();
+        rows.retain(|row| !broken.contains_key(&*scan_pair(row)));
+        rows
+    };
+    let other_lines = |text: &str, report: &Value, section: &str| -> Vec<String> {
+        let heading = match section {
+            "coverage" => "Coverage".into(),
+            _ => format!("Items ({})", report["summary"]["items"]),
+        };
+        let mut rows = scan_text_rows(text, &heading);
+        rows.retain(|row| {
+            let words: Vec<_> = row.split_whitespace().take(2).collect();
+            !broken.contains_key(&*words.join("/"))
+        });
+        rows.into_iter().map(str::to_owned).collect()
+    };
+    for section in ["coverage", "items"] {
+        let expected = other_rows(&healthy, section);
+        assert!(!expected.is_empty());
+        assert_eq!(other_rows(&report, section), expected);
+        assert_eq!(
+            other_lines(&text, &report, section),
+            other_lines(&healthy_text, &healthy, section)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_scan_cli_private_marker_is_absent() {
+    use serde_json::json;
+    use std::os::unix::fs::symlink;
+
+    let host = scan_host();
+    let root = host.path();
+    // The name of the home holds the marker already.
+    let complain = "echo 'private-marker in stderr' >&2";
+    scan_fake(root, "stub_bin", "node", &format!("{complain}; exit 1"));
+    let units = json!([
+        {"unit_file": "example-sync@private-marker.service", "state": "enabled", "preset": null},
+    ]);
+    let units = format!("{complain}; {}", scan_print(&units.to_string()));
+    scan_fake(root, "stub_bin", "systemctl", &units);
+    // A name that is not a package name is withheld.
+    let deployments = json!({"deployments": [{
+        "booted": true,
+        "requested-packages": ["--private-marker"],
+        "requested-local-packages": [],
+        "requested-base-removals": [],
+    }]});
+    let deployments = scan_print(&deployments.to_string());
+    scan_fake(root, "stub_bin", "rpm-ostree", &deployments);
+    let receipt = json!({
+        "installed_on_request": true,
+        "homebrew_version": "private-marker",
+        "source": {"tap": "example/tap", "path": "private-marker"},
+    });
+    scan_file(
+        root,
+        "homebrew/Cellar/example-tool@1.2/1.2.0/INSTALL_RECEIPT.json",
+        &receipt.to_string(),
+    );
+    scan_file(root, "private-marker-home/.gitconfig", "private-marker");
+    scan_file(root, "work/Cargo.toml", "private-marker");
+    fs::create_dir(root.join("private-marker-toolchain")).unwrap();
+    let link = root.join("rustup/toolchains/example-linked");
+    symlink(root.join("private-marker-toolchain"), link).unwrap();
+
+    for format in ["text", "json"] {
+        let mut command = scan_command(root);
+        command
+            .env("EXAMPLE_TOKEN", "private-marker")
+            .args(["--format", format]);
+        let output = bounded_fixture_output(command);
+        assert_eq!(output.status.code(), Some(0), "{}", outputs(&output));
+        for (name, bytes) in [("stdout", &output.stdout), ("stderr", &output.stderr)] {
+            let shown = String::from_utf8_lossy(bytes);
+            assert!(
+                !shown.contains("private-marker"),
+                "{name} of the {format} report has no marker\n{shown}"
+            );
+            assert!(!shown.contains(root.to_str().unwrap()), "{shown}");
+        }
+    }
+
+    // Each input was read, or the search above would prove nothing.
+    let (_, report) = scan_json(root);
+    for (pair, status, reasons) in [
+        (
+            "rpm-ostree/system",
+            "partial",
+            json!(["identifier-withheld"]),
+        ),
+        ("homebrew/system", "complete", json!([])),
+        ("node/system", "partial", json!(["provider-error"])),
+        (
+            "user-services/user",
+            "partial",
+            json!(["identifier-withheld", "instance-withheld"]),
+        ),
+    ] {
+        let rows = report["coverage"].as_array().unwrap();
+        let row = rows.iter().find(|row| scan_pair(row) == pair).unwrap();
+        assert_eq!(row["status"], status, "{row}");
+        assert_eq!(row["reasons"], reasons, "{row}");
+    }
+    for (collector, name) in [
+        ("homebrew", "example-tool@1.2"),
+        ("rustup", "example-linked"),
+        ("user-services", "example-sync@.service"),
+        ("config", "~/.gitconfig"),
+        ("projects", "<root-1>/Cargo.toml"),
+    ] {
+        let items = scan_rows(&report, "items", collector);
+        assert!(
+            items.iter().any(|item| item["name"] == name),
+            "{collector} lists {name}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_scan_cli_selection() {
+    use std::collections::BTreeSet;
+
+    /// The pair whose collector makes this call.
+    fn caller(call: &str) -> &'static str {
+        match call.split(' ').next().unwrap() {
+            "rpm-ostree" | "rpm" => "rpm-ostree/system",
+            "flatpak" if call.contains("--system") => "flatpak/system",
+            "flatpak" => "flatpak/user",
+            "rustc" => "rustup/user",
+            "python3" => "python/system",
+            "node" => "node/system",
+            "systemctl" => "user-services/user",
+            _ => panic!("an unexpected call: {call}"),
+        }
+    }
+
+    let host = scan_host();
+    let root = host.path();
+    scan_stdout(root, &[]);
+    let callers: BTreeSet<_> = scan_calls(root).iter().map(|call| caller(call)).collect();
+    assert_eq!(
+        callers.len(),
+        7,
+        "every fake runs in a full scan: {callers:?}"
+    );
+
+    let exclude_all: Vec<_> = SCAN_PAIRS
+        .iter()
+        .flat_map(|pair| ["--exclude", pair])
+        .collect();
+    let every: BTreeSet<_> = SCAN_PAIRS.into();
+    let without = |pairs: &[&str]| -> BTreeSet<&str> {
+        let kept = every.iter().filter(|pair| !pairs.contains(pair));
+        kept.copied().collect()
+    };
+    for (flags, included, excluded) in [
+        (
+            &["--include", "flatpak", "--include", "config"][..],
+            BTreeSet::from(["flatpak/system", "flatpak/user", "config/user"]),
+            BTreeSet::new(),
+        ),
+        (
+            &["--exclude", "rpm-ostree", "--exclude", "node"],
+            without(&["rpm-ostree/system", "node/system"]),
+            BTreeSet::from(["rpm-ostree/system", "node/system"]),
+        ),
+        (
+            &[
+                "--include",
+                "python",
+                "--include",
+                "node",
+                "--exclude",
+                "node",
+            ],
+            BTreeSet::from(["python/system"]),
+            BTreeSet::from(["node/system"]),
+        ),
+        (
+            &["--exclude", "flatpak/system"],
+            without(&["flatpak/system"]),
+            BTreeSet::from(["flatpak/system"]),
+        ),
+        (&exclude_all, BTreeSet::new(), every.clone()),
+    ] {
+        let text = scan_stdout(root, flags);
+        let mut json_flags = vec!["--format", "json"];
+        json_flags.extend(flags);
+        let json = scan_stdout(root, &json_flags);
+        let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_scan_formats_agree(&text, &report);
+
+        let coverage = report["coverage"].as_array().unwrap();
+        let pairs: Vec<_> = coverage.iter().map(scan_pair).collect();
+        assert_eq!(pairs, SCAN_PAIRS, "{flags:?} keeps one row for each pair");
+        for (pair, row) in SCAN_PAIRS.iter().zip(coverage) {
+            let (status, reasons) = if excluded.contains(pair) {
+                ("excluded", serde_json::json!(["excluded-by-request"]))
+            } else if included.contains(pair) {
+                ("complete", serde_json::json!([]))
+            } else {
+                ("excluded", serde_json::json!(["not-selected"]))
+            };
+            assert_eq!(row["status"], status, "{flags:?}: {row}");
+            assert_eq!(row["reasons"], reasons, "{flags:?}: {row}");
+        }
+        assert_eq!(report["incomplete"], false, "{flags:?}");
+        let with_items: BTreeSet<_> = report["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(scan_pair)
+            .collect();
+        assert!(with_items.iter().eq(&included), "{flags:?}: {with_items:?}");
+
+        let expected: BTreeSet<_> = callers.intersection(&included).copied().collect();
+        let ran: BTreeSet<_> = scan_calls(root).iter().map(|call| caller(call)).collect();
+        assert_eq!(ran, expected, "{flags:?} runs only what it selects");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_scan_cli_invalid_input() {
+    let host = scan_host();
+    let root = host.path();
+    let missing = root.join("private-marker-missing");
+    let file = root.join("private-marker-file");
+    fs::write(&file, "").unwrap();
+    for (flags, message) in [
+        (["--include", "example"], "expected NAME or NAME/SCOPE from"),
+        (["--exclude", "example"], "expected NAME or NAME/SCOPE from"),
+        (
+            ["--exclude", "homebrew/user"],
+            "expected NAME or NAME/SCOPE from",
+        ),
+        (["--root", missing.to_str().unwrap()], "scan.invalid-root"),
+        (["--root", file.to_str().unwrap()], "scan.invalid-root"),
+    ] {
+        let mut command = scan_command(root);
+        command.args(flags);
+        let output = bounded_fixture_output(command);
+        assert_eq!(output.status.code(), Some(2), "{}", outputs(&output));
+        assert!(output.stdout.is_empty(), "{}", outputs(&output));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(message), "{stderr}");
+        assert!(!stderr.contains("private-marker"), "{stderr}");
+        assert_eq!(scan_calls(root), [] as [String; 0], "nothing ran");
+    }
+}
+
+/// Every write to this device fails.
+#[cfg(target_os = "linux")]
+#[test]
+fn test_scan_cli_output_error() {
+    let host = scan_host();
+    for format in ["text", "json"] {
+        let full = fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let output = scan_command(host.path())
+            .args(["--format", format])
+            .stdout(full)
+            .output()
+            .expect("run ude scan");
+        assert_eq!(output.status.code(), Some(2), "{}", outputs(&output));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.starts_with("scan.output-error"), "{stderr}");
+        assert!(!stderr.contains("private-marker"), "{stderr}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_scan_cli_never_runs_managers() {
+    let host = scan_host();
+    let root = host.path();
+    let managers = [
+        "brew", "mise", "rustup", "cargo", "rustc", "sudo", "dnf", "curl",
+    ];
+    for name in managers {
+        // The compiler inside a toolchain logs as rustc too.
+        scan_fake(root, "stub_bin", name, "echo manager >> \"$0.ran\"");
+    }
+    let ran = || -> Vec<_> {
+        let marks = managers.map(|name| (name, root.join("stub_bin").join(format!("{name}.ran"))));
+        let marks = marks.into_iter().filter(|(_, mark)| mark.exists());
+        marks.map(|(name, _)| name).collect()
+    };
+    let (_, report) = scan_json(root);
+    scan_stdout(root, &[]);
+    assert_eq!(ran(), [] as [&str; 0], "a scan runs no manager");
+    assert_eq!(report["summary"]["complete"], SCAN_PAIRS.len());
+
+    // The fakes do record a call.
+    for name in managers {
+        let status = Command::new(root.join("stub_bin").join(name)).status();
+        assert!(status.unwrap().success());
+    }
+    assert_eq!(ran(), managers);
 }
 
 #[test]

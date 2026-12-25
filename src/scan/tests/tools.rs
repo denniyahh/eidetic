@@ -793,7 +793,7 @@ fn homebrew_link_that_is_no_second_name_is_partial() {
     }
 }
 
-/// The receipt that could not be read may name another tap.
+/// A receipt that names no tap, or could not be read, may belong to another one.
 #[test]
 fn homebrew_unread_receipt_leaves_the_origin_unknown() {
     let host = FakeHost::new();
@@ -803,7 +803,12 @@ fn homebrew_unread_receipt_leaves_the_origin_unknown() {
         state(&scan(&host), "example-tool")["origin"],
         json!({"known": "example/core"})
     );
-    host.file(&format!("{PREFIX}/Cellar/example-tool/2.0/{RECEIPT}"), "{");
+    let receipt = format!("{PREFIX}/Cellar/example-tool/2.0/{RECEIPT}");
+    host.file(&receipt, "{}");
+    let silent = scan(&host);
+    assert_eq!(state(&silent, "example-tool")["origin"], "unknown");
+    assert_coverage(&silent, "complete", &[]);
+    host.file(&receipt, "{");
     let scan = scan(&host);
     assert_eq!(state(&scan, "example-tool")["origin"], "unknown");
     assert_coverage(&scan, "partial", &["items-unreadable"]);

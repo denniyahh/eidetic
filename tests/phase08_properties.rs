@@ -534,7 +534,7 @@ const DOCUMENTS: [&str; 9] = [
         r#""requested-local-fileoverride-packages":["example-file-1.0-1.x86_64"],"#,
         r#""requested-base-local-replacements":["example-swap-2.0-1.x86_64"],"#,
         r#""requested-base-remote-replacements":[["example-source",["example-remote"]]],"#,
-        r#""base-remote-replacements":{"example-source":[]},"requested-modules":["example:1"],"#,
+        r#""base-remote-replacements":{"example-source":[[["","example-remote"],[]]]},"requested-modules":["example:1"],"#,
         r#""requested-modules-enabled":[]}]}"#
     ),
     "example-tool\t1.2.0-1\tx86_64\npackage example-lib is not installed\n",
@@ -838,8 +838,8 @@ proptest! {
     #[test]
     fn phase08_prop_rpm_ostree_requests(
         lists in vec(proptest::option::of(vec("[a-z:.-]{0,6}", 0..3)), STRING_LISTS.len()),
-        remote in proptest::option::of(vec(("[a-c]", vec("[a-z]{1,6}", 0..3)), 0..3)),
-        applied in proptest::option::of(proptest::collection::btree_map("[a-c]", 0usize..3, 0..3)),
+        remote in proptest::option::of(vec(("[a-c]", vec("[a-c]", 0..3)), 0..3)),
+        applied in proptest::option::of(proptest::collection::btree_map("[a-c]", vec("[a-c]", 0..3), 0..3)),
         misshapen in (0..STRING_LISTS.len() + 2, 0usize..4),
     ) {
         let mut deployment = serde_json::json!({"booted": true});
@@ -853,7 +853,10 @@ proptest! {
         }
         if let Some(applied) = &applied {
             let applied: BTreeMap<_, _> =
-                applied.iter().map(|(source, count)| (source, vec![[["example"]]; *count])).collect();
+                applied.iter().map(|(source, names)| {
+                    let entry = |name| serde_json::json!([["example", name, 0], ["example", name, 0]]);
+                    (source, names.iter().map(entry).collect::<Vec<_>>())
+                }).collect();
             deployment["base-remote-replacements"] = serde_json::json!(applied);
         }
         let parse = |deployment: &Value| {
@@ -866,11 +869,12 @@ proptest! {
             "only the first three lists are required");
         if let Some(parsed) = parsed {
             let list = |index: usize| lists[index].clone().unwrap_or_default();
-            let requested = |source: &String| -> usize {
-                let remote = remote.iter().flatten();
-                remote.filter(|(from, _)| from == source).map(|(_, names)| names.len()).sum()
+            let is_requested = |source: &String, name: &String| {
+                remote.iter().flatten().any(|(from, names)| from == source && names.contains(name))
             };
-            let unexplained = applied.iter().flatten().any(|(source, count)| *count > requested(source));
+            let unexplained = applied.iter().flatten().any(|(source, names)| {
+                names.iter().any(|name| !is_requested(source, name))
+            });
             let names: Vec<_> = remote.iter().flatten().cloned().flat_map(|(_, names)| names).collect();
             let unlisted = !list(5).is_empty()
                 || !list(6).is_empty()

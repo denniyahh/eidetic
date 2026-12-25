@@ -21,7 +21,7 @@ const PROJECTS_AT: CollectorScope = CollectorScope {
 };
 
 /// The exact file names a scan looks for.
-const MANIFESTS: [&str; 17] = [
+pub(super) const MANIFESTS: [&str; 17] = [
     "Cargo.toml",
     "package.json",
     "pyproject.toml",
@@ -42,7 +42,7 @@ const MANIFESTS: [&str; 17] = [
 ];
 
 /// Directories that hold dependencies, build output or metadata, not projects of the user.
-const SKIPPED: [&str; 5] = [".git", "node_modules", "target", "vendor", ".venv"];
+pub(super) const SKIPPED: [&str; 5] = [".git", "node_modules", "target", "vendor", ".venv"];
 
 /// A manifest in a root has depth 1.
 const MAX_DEPTH: usize = 4;

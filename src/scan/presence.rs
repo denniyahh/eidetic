@@ -10,7 +10,7 @@ use std::path::Path;
 
 /// The directories a scan looks for, as the labels it reports. Only the kind of each path
 /// is read: no size, time, link target or content.
-const DIRECTORIES: [&str; 9] = [
+pub(super) const DIRECTORIES: [&str; 9] = [
     "~/.config",
     "~/.local/bin",
     "~/bin",
@@ -24,7 +24,7 @@ const DIRECTORIES: [&str; 9] = [
 
 /// The configuration a scan looks for, as the labels it reports. Only the kind of each path
 /// is read and no file is opened, so a scan does not detect an edited preference.
-const CONFIG: [&str; 13] = [
+pub(super) const CONFIG: [&str; 13] = [
     "~/.bashrc",
     "~/.bash_profile",
     "~/.zshrc",

@@ -153,6 +153,12 @@ fn rpm_ostree_local_package_upgrade_keeps_identity() {
     }
 }
 
+/// A replacement in effect: the new and the old package, each with its full string and its name.
+fn applied(name: &str) -> Value {
+    let package = json!(["private marker", name, 0, "1.0", "1", "x86_64"]);
+    json!([package, package])
+}
+
 /// The status of a deployment that also has these keys. Older versions do not write them.
 fn status_with(requested: &[&str], more: Value) -> String {
     let mut status: Value = serde_json::from_str(&status(requested, &[], &[])).unwrap();
@@ -178,7 +184,13 @@ fn rpm_ostree_reports_overrides() {
             "requested-base-remote-replacements": [
                 ["repo=private marker", ["example-remote", "example-extra"]],
             ],
-            "base-remote-replacements": {"repo=private marker": [["private marker"]]},
+            "base-remote-replacements": {
+                "repo=private marker": [
+                    applied("example-remote"),
+                    applied("example-remote"),
+                    applied("example-extra"),
+                ],
+            },
             "requested-modules": [],
             "requested-modules-enabled": [],
         }),
@@ -272,25 +284,28 @@ fn rpm_ostree_requests_for_one_package_stay_apart() {
 /// Modules are not reported, and a replacement can be in effect without its request.
 #[test]
 fn rpm_ostree_unlisted_changes_are_partial() {
-    let applied = json!({"example-source": [["example-remote"]]});
+    let one = json!({"example-source": [applied("example-remote")]});
+    let requests = json!([["example-source", ["example-tool", "example-tool"]]]);
     for more in [
         json!({"requested-modules": ["private marker"]}),
         json!({"requested-modules-enabled": ["private marker"]}),
-        json!({"base-remote-replacements": applied}),
-        json!({"base-remote-replacements": applied, "requested-base-remote-replacements": []}),
+        json!({"base-remote-replacements": one}),
+        json!({"base-remote-replacements": one, "requested-base-remote-replacements": []}),
         // A source without a name says as little as no source.
         json!({
-            "base-remote-replacements": applied,
+            "base-remote-replacements": one,
             "requested-base-remote-replacements": [["example-source", []]],
         }),
-        // Another request does not explain them.
+        // A request for another package or from another source does not explain them.
+        json!({"base-remote-replacements": one, "requested-base-remote-replacements": requests}),
         json!({
-            "base-remote-replacements": {"example-source": [["a"]], "example-other": [["b"]]},
-            "requested-base-remote-replacements": [["example-source", ["example-tool"]]],
+            "base-remote-replacements": {"example-other": [applied("example-tool")]},
+            "requested-base-remote-replacements": requests,
         }),
+        // An entry of an unknown form has no name to look for.
         json!({
-            "base-remote-replacements": {"example-source": [["a"], ["b"]]},
-            "requested-base-remote-replacements": [["example-source", ["example-tool"]]],
+            "base-remote-replacements": {"example-source": [["example-tool"]]},
+            "requested-base-remote-replacements": requests,
         }),
     ] {
         let status = status_with(&["example-tool"], more.clone());
@@ -402,10 +417,10 @@ fn rpm_ostree_missing_rpm_is_partial() {
     assert_coverage(&scan, "partial", &["version-unavailable"]);
 }
 
-/// rpm exits with the number of unknown names, so that number alone is no failure.
+/// rpm exits with the number of unknown names, up to 254.
 #[test]
 fn rpm_ostree_many_unknown_names_keep_the_versions() {
-    for unknown in [2, 3, 200] {
+    for (unknown, exit) in [(2, 2), (254, 254), (300, 254)] {
         let unknown: Vec<_> = (0..unknown)
             .map(|n| format!("example-capability{n}"))
             .collect();
@@ -416,7 +431,7 @@ fn rpm_ostree_many_unknown_names_keep_the_versions() {
                 print(&format!("package {name} is not installed"))
             );
         }
-        let rpm = format!("{rpm}; exit {}", unknown.len());
+        let rpm = format!("{rpm}; exit {exit}");
         let mut requested: Vec<_> = unknown.iter().map(String::as_str).collect();
         requested.push("example-tool");
         let scan = host(&status(&requested, &[], &[]), &rpm).scan(Collector::RpmOstree);
@@ -460,17 +475,22 @@ fn rpm_ostree_failed_rpm_names_its_reason() {
 /// version is missing.
 #[test]
 fn rpm_ostree_unexplained_missing_version_is_partial() {
-    for rpm in [
-        "echo 'private marker' >&2; exit 1".to_owned(),
-        "echo 'private marker'".to_owned(),
-        format!(
-            "{}; exit 2",
-            print("package example-other is not installed")
+    let unavailable = "version-unavailable";
+    for (rpm, reasons) in [
+        ("echo 'private marker'".to_owned(), &[unavailable][..]),
+        (
+            "echo 'private marker' >&2; exit 1".to_owned(),
+            &["provider-error", unavailable],
+        ),
+        // The number does not match, so rpm failed and may have left out rows.
+        (
+            format!("{}; exit 2", print(RPM_ROWS)),
+            &["provider-error", unavailable],
         ),
     ] {
         let scan = host(&status(&["example-tool"], &[], &[]), &rpm).scan(Collector::RpmOstree);
         assert_eq!(item(&scan, "example-tool")["state"]["versions"], "unknown");
-        assert_coverage(&scan, "partial", &["version-unavailable"]);
+        assert_coverage(&scan, "partial", reasons);
     }
 }
 

@@ -1,8 +1,9 @@
-//! Bounded subprocess runner for every `git` / `gh` spawn in UDE (SYNC-03).
+//! Bounded subprocess runner for every `git` / `gh` spawn in UDE (SYNC-03), and a capped one
+//! for commands whose output is not trusted.
 
 use process_wrap::std::{ChildWrapper, CommandWrap};
 use regex::Regex;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::LazyLock;
 use std::thread::{self, JoinHandle};
@@ -125,7 +126,7 @@ pub fn prepare_command(cmd: &mut Command) {
 pub fn run_bounded(cmd: Command, label: &str, timeout: Duration) -> Result<RunOutput, String> {
     let mut cmd = cmd;
     prepare_command(&mut cmd);
-    spawn_prepared(cmd, label, timeout, None)
+    run_uncapped(cmd, label, timeout, None)
 }
 
 /// [`run_bounded`] with `input` fed to the child's stdin, which is a pipe instead of the
@@ -143,7 +144,7 @@ pub fn run_bounded_with_input(
     let mut cmd = cmd;
     prepare_command(&mut cmd);
     cmd.stdin(Stdio::piped());
-    spawn_prepared(cmd, label, timeout, Some(input))
+    run_uncapped(cmd, label, timeout, Some(input))
 }
 
 /// [`run_bounded`] for a `git push` only: the child sees `GIT_GRAFT_FILE` at
@@ -158,34 +159,161 @@ pub fn run_bounded_ignoring_grafts(
     let mut cmd = cmd;
     prepare_command(&mut cmd);
     cmd.env("GIT_GRAFT_FILE", NULL_DEVICE);
-    spawn_prepared(cmd, label, timeout, None)
+    run_uncapped(cmd, label, timeout, None)
 }
 
-/// Spawns `cmd`, already prepared with [`prepare_command`], and waits as [`run_bounded`]
-/// describes. With `input`, `cmd`'s stdin must be piped; the bytes are written as
-/// [`run_bounded_with_input`] describes.
-fn spawn_prepared(
+/// The most bytes a child run through [`run_capped`] may write to each stream.
+#[derive(Clone, Copy)]
+pub struct OutputCaps {
+    pub stdout: u64,
+    pub stderr: u64,
+}
+
+/// Exit status and stdout of a child run through [`run_capped`]. What the child wrote to
+/// stderr is never kept.
+pub struct CappedOutput {
+    /// Exit status of the child process. A child can pass a limit and still exit 0.
+    pub status: ExitStatus,
+    /// What the child wrote to stdout, up to the limit.
+    pub stdout: Vec<u8>,
+    /// Whether either stream passed its limit or could not be read to its end.
+    pub truncated: bool,
+}
+
+/// Why [`run_capped`] has no output. It holds no text, so no message from the system or
+/// the child can travel with it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CappedError {
+    /// The child could not be started.
+    Spawn,
+    /// The child was still running at the time limit. Its process group was killed.
+    TimedOut,
+    /// The child or its output could not be waited for.
+    Wait,
+    /// A process outside the killed group still holds the output pipes.
+    OutputHeld,
+}
+
+/// Runs `cmd` within `timeout` and the output limits in `caps`.
+///
+/// It spawns, waits and cleans up as [`run_bounded`] does, so the worst case is also
+/// `timeout + KILL_GRACE` plus the time to reap the killed group. A stream that passes its
+/// limit is closed, which ends a child that keeps writing to it.
+///
+/// Check `truncated` before parsing stdout. The start of a list looks like a complete
+/// shorter list, and the exit status can still be 0.
+///
+/// [`prepare_command`] sets its three prompt-disabling variables after the caller has built
+/// the environment, so the child sees them even when the caller cleared it.
+pub fn run_capped(
+    cmd: Command,
+    timeout: Duration,
+    caps: OutputCaps,
+) -> Result<CappedOutput, CappedError> {
+    let mut cmd = cmd;
+    prepare_command(&mut cmd);
+    match spawn_prepared(cmd, timeout, None, Some(caps)) {
+        Ok(finished) => Ok(CappedOutput {
+            status: finished.status,
+            stdout: finished.stdout.bytes,
+            truncated: finished.stdout.truncated || finished.stderr.truncated,
+        }),
+        Err(RunFailure::Spawn(_)) => Err(CappedError::Spawn),
+        Err(RunFailure::TimedOut) => Err(CappedError::TimedOut),
+        Err(RunFailure::OutputHeld) => Err(CappedError::OutputHeld),
+        Err(RunFailure::NoStdin | RunFailure::Wait(_) | RunFailure::ReaderPanicked) => {
+            Err(CappedError::Wait)
+        }
+    }
+}
+
+/// Why [`spawn_prepared`] has no result.
+enum RunFailure {
+    Spawn(io::Error),
+    NoStdin,
+    TimedOut,
+    Wait(io::Error),
+    ReaderPanicked,
+    OutputHeld,
+}
+
+impl RunFailure {
+    /// The message for a person who ran a git or gh command.
+    fn message(&self, label: &str, timeout: Duration) -> String {
+        match self {
+            Self::Spawn(e) => format!("Failed to spawn {label}: {e}"),
+            Self::NoStdin => format!("{label}: the child has no stdin pipe to write to"),
+            Self::TimedOut => format!(
+                "{label} timed out after {secs:.1}s and was terminated (UDE runs git/gh non-interactively: cache your credentials or load your SSH key into ssh-agent)",
+                secs = timeout.as_secs_f64()
+            ),
+            Self::Wait(e) => format!("{label}: failed to wait for child: {e}"),
+            Self::ReaderPanicked => format!("{label}: output reader panicked"),
+            Self::OutputHeld => format!(
+                "{label}: output pipes still held open {grace:.1}s after its process group was killed (a descendant left the process group); output discarded",
+                grace = KILL_GRACE.as_secs_f64()
+            ),
+        }
+    }
+}
+
+/// [`spawn_prepared`] without output limits, with every failure as a message.
+fn run_uncapped(
     cmd: Command,
     label: &str,
     timeout: Duration,
     input: Option<Vec<u8>>,
 ) -> Result<RunOutput, String> {
+    let finished = spawn_prepared(cmd, timeout, input, None)
+        .map_err(|failure| failure.message(label, timeout))?;
+    Ok(RunOutput {
+        status: finished.status,
+        stdout: finished.stdout.bytes,
+        stderr: finished.stderr.bytes,
+    })
+}
+
+/// A child that exited, and what its readers got.
+struct Finished {
+    status: ExitStatus,
+    stdout: Stream,
+    stderr: Stream,
+}
+
+/// What was read from one output pipe.
+struct Stream {
+    bytes: Vec<u8>,
+    /// Always false without a limit.
+    truncated: bool,
+}
+
+/// Spawns `cmd`, already prepared with [`prepare_command`], and waits as [`run_bounded`]
+/// describes. With `input`, `cmd`'s stdin must be piped; the bytes are written as
+/// [`run_bounded_with_input`] describes. With `caps`, each stream is read up to its limit
+/// and the stderr bytes are dropped.
+fn spawn_prepared(
+    cmd: Command,
+    timeout: Duration,
+    input: Option<Vec<u8>>,
+    caps: Option<OutputCaps>,
+) -> Result<Finished, RunFailure> {
     let mut wrapped = CommandWrap::from(cmd);
     #[cfg(unix)]
     wrapped.wrap(process_wrap::std::ProcessGroup::leader());
     #[cfg(windows)]
     wrapped.wrap(process_wrap::std::JobObject);
-    let mut child = wrapped
-        .spawn()
-        .map_err(|e| format!("Failed to spawn {label}: {e}"))?;
+    let mut child = wrapped.spawn().map_err(RunFailure::Spawn)?;
     let readers = Readers {
-        stdout: spawn_reader(child.stdout().take()),
-        stderr: spawn_reader(child.stderr().take()),
+        stdout: spawn_reader(child.stdout().take(), caps.map(|caps| caps.stdout)),
+        stderr: match caps {
+            Some(caps) => spawn_counter(child.stderr().take(), caps.stderr),
+            None => spawn_reader(child.stderr().take(), None),
+        },
     };
     if let Some(input) = input {
         let Some(mut stdin) = child.stdin().take() else {
             terminate(child.as_mut(), readers);
-            return Err(format!("{label}: the child has no stdin pipe to write to"));
+            return Err(RunFailure::NoStdin);
         };
         // Not joined: a child that never reads cannot hold the call past its deadline.
         // A write error (a broken pipe from a child that exited without reading) is
@@ -197,18 +325,15 @@ fn spawn_prepared(
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return finish_after_exit(child, readers, status, label, deadline),
+            Ok(Some(status)) => return finish_after_exit(child, readers, status, deadline),
             Ok(None) if Instant::now() >= deadline => {
                 terminate(child.as_mut(), readers);
-                return Err(format!(
-                    "{label} timed out after {secs:.1}s and was terminated (UDE runs git/gh non-interactively: cache your credentials or load your SSH key into ssh-agent)",
-                    secs = timeout.as_secs_f64()
-                ));
+                return Err(RunFailure::TimedOut);
             }
             Ok(None) => thread::sleep(POLL_INTERVAL),
             Err(e) => {
                 terminate(child.as_mut(), readers);
-                return Err(format!("{label}: failed to wait for child: {e}"));
+                return Err(RunFailure::Wait(e));
             }
         }
     }
@@ -216,8 +341,8 @@ fn spawn_prepared(
 
 /// The two output reader threads of one child.
 struct Readers {
-    stdout: JoinHandle<Vec<u8>>,
-    stderr: JoinHandle<Vec<u8>>,
+    stdout: JoinHandle<Stream>,
+    stderr: JoinHandle<Stream>,
 }
 
 impl Readers {
@@ -236,22 +361,46 @@ impl Readers {
 
     /// Joins both readers. Call only after [`Readers::finish_by`] returned true,
     /// so the join never blocks.
-    fn collect(self, label: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
-        let panicked = |_| format!("{label}: output reader panicked");
+    fn collect(self) -> Result<(Stream, Stream), RunFailure> {
+        let panicked = |_| RunFailure::ReaderPanicked;
         let stdout = self.stdout.join().map_err(panicked)?;
         let stderr = self.stderr.join().map_err(panicked)?;
         Ok((stdout, stderr))
     }
 }
 
-/// Reads `pipe` to EOF on a new thread and returns everything it read.
-fn spawn_reader<R: Read + Send + 'static>(pipe: Option<R>) -> JoinHandle<Vec<u8>> {
+/// Reads `pipe` on a new thread, to EOF or up to `limit` bytes. Reading one byte past the
+/// limit shows that there is more. The pipe is then dropped, so the writer cannot go on.
+fn spawn_reader<R: Read + Send + 'static>(
+    pipe: Option<R>,
+    limit: Option<u64>,
+) -> JoinHandle<Stream> {
     thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_end(&mut buf);
+        let mut bytes = Vec::new();
+        let mut truncated = false;
+        match (pipe, limit) {
+            (Some(pipe), Some(limit)) => {
+                let read = pipe.take(limit.saturating_add(1)).read_to_end(&mut bytes);
+                truncated = read.is_err() || bytes.len() as u64 > limit;
+                bytes.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+            }
+            (Some(mut pipe), None) => {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            (None, _) => {}
         }
-        buf
+        Stream { bytes, truncated }
+    })
+}
+
+/// [`spawn_reader`] with a limit, but the bytes are dropped as they arrive.
+fn spawn_counter<R: Read + Send + 'static>(pipe: Option<R>, limit: u64) -> JoinHandle<Stream> {
+    thread::spawn(move || Stream {
+        bytes: Vec::new(),
+        truncated: pipe.is_some_and(|pipe| {
+            let read = io::copy(&mut pipe.take(limit.saturating_add(1)), &mut io::sink());
+            read.map_or(true, |bytes| bytes > limit)
+        }),
     })
 }
 
@@ -262,22 +411,18 @@ fn finish_after_exit(
     mut child: Box<dyn ChildWrapper>,
     readers: Readers,
     status: ExitStatus,
-    label: &str,
     deadline: Instant,
-) -> Result<RunOutput, String> {
+) -> Result<Finished, RunFailure> {
     if !readers.finish_by(deadline) {
         // Fails with ESRCH when no group member is left; the grace poll still applies.
         let _ = child.start_kill();
         if !readers.finish_by(Instant::now() + KILL_GRACE) {
             // Dropping the handles detaches the readers; they exit once the pipes close.
-            return Err(format!(
-                "{label}: output pipes still held open {grace:.1}s after its process group was killed (a descendant left the process group); output discarded",
-                grace = KILL_GRACE.as_secs_f64()
-            ));
+            return Err(RunFailure::OutputHeld);
         }
     }
-    let (stdout, stderr) = readers.collect(label)?;
-    Ok(RunOutput {
+    let (stdout, stderr) = readers.collect()?;
+    Ok(Finished {
         status,
         stdout,
         stderr,
@@ -783,5 +928,134 @@ mod tests {
         assert!(elapsed < Duration::from_secs(5), "call took {elapsed:?}");
         // Negative control: the holder is alive, so it was outside the group.
         assert!(is_alive(holder.0), "outside holder {} is dead", holder.0);
+    }
+
+    #[cfg(unix)]
+    const CAPS: OutputCaps = OutputCaps {
+        stdout: 1024,
+        stderr: 1024,
+    };
+
+    #[test]
+    #[cfg(unix)]
+    fn test_capped_over_limit_is_flagged() {
+        let text: String = ('a'..='z').cycle().take(1025).collect();
+        let write = |bytes: usize| {
+            let cmd = sh(r#"printf %s "$1""#, &[OsStr::new(&text[..bytes])]);
+            run_capped(cmd, Duration::from_secs(10), CAPS).expect("the child runs")
+        };
+        let over = write(1025);
+        assert!(over.truncated, "one byte over the limit is flagged");
+        assert!(over.status.success(), "the child still exits 0");
+        assert!(over.stdout.len() <= 1024, "no more than the limit is kept");
+
+        // Negative control: exactly the limit is complete output.
+        let full = write(1024);
+        assert!(!full.truncated, "output at the limit is not flagged");
+        assert!(full.status.success());
+        assert_eq!(full.stdout, &text.as_bytes()[..1024]);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_capped_endless_writer_ends_early() {
+        let timeout = Duration::from_secs(10);
+        let start = Instant::now();
+        let out = run_capped(sh("while :; do echo line; done", &[]), timeout, CAPS)
+            .expect("an endless writer ends before the timeout");
+        let elapsed = start.elapsed();
+        assert!(out.truncated, "endless output is flagged");
+        assert!(elapsed < timeout / 2, "the call took {elapsed:?}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_capped_stderr_limit_is_flagged() {
+        let write = |bytes: &str| {
+            let cmd = sh(
+                r#"head -c "$1" /dev/zero >&2; echo ok"#,
+                &[OsStr::new(bytes)],
+            );
+            run_capped(cmd, Duration::from_secs(10), CAPS).expect("the child runs")
+        };
+        // The pattern names every field, so a field for stderr bytes would not compile.
+        let CappedOutput {
+            status,
+            stdout,
+            truncated,
+        } = write("1048576");
+        assert!(truncated, "stderr over its limit is flagged");
+        assert!(status.success());
+        assert_eq!(stdout, b"ok\n");
+
+        // Negative control: exactly the limit is not flagged.
+        assert!(!write("1024").truncated);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn test_capped_timeout_kills_group() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let pidfile = dir.path().join("bg.pid");
+        let cmd = sh(
+            r#"sleep 5 & echo $! > "$1"; sleep 5"#,
+            &[pidfile.as_os_str()],
+        );
+
+        let start = Instant::now();
+        let result = run_capped(cmd, Duration::from_millis(300), CAPS);
+        let elapsed = start.elapsed();
+        let grandchild = PidGuard(read_pid(&pidfile));
+
+        assert_eq!(result.err(), Some(CappedError::TimedOut));
+        assert!(elapsed < Duration::from_secs(3), "timeout took {elapsed:?}");
+        assert!(
+            dies_within(grandchild.0, Duration::from_secs(1)),
+            "background grandchild {} survived the timeout: the process group was not killed",
+            grandchild.0
+        );
+
+        // Negative control: a fast child under the same limit is not killed.
+        let out = run_capped(sh("echo ok", &[]), Duration::from_millis(300), CAPS)
+            .expect("fast child returns Ok");
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"ok\n");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_capped_missing_program_is_spawn_error() {
+        let cmd = Command::new("ude-test-no-such-program-7f3a9c");
+        let result = run_capped(cmd, Duration::from_secs(10), CAPS);
+        assert_eq!(result.err(), Some(CappedError::Spawn));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_capped_reports_exit_status() {
+        let cmd = sh("echo partial; exit 3", &[]);
+        let out = run_capped(cmd, Duration::from_secs(10), CAPS)
+            .expect("a failing command is not a runner error");
+        assert_eq!(out.status.code(), Some(3));
+        assert_eq!(out.stdout, b"partial\n");
+        assert!(!out.truncated);
+    }
+
+    /// Output that could not be read to its end is not complete output.
+    #[test]
+    fn test_capped_read_error_is_flagged() {
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("read failed"))
+            }
+        }
+        for reader in [
+            spawn_reader(Some(Broken), Some(1024)),
+            spawn_counter(Some(Broken), 1024),
+        ] {
+            let stream = reader.join().expect("the reader does not panic");
+            assert!(stream.truncated, "a failed read is flagged");
+        }
     }
 }

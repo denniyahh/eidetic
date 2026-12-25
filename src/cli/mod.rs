@@ -1,3 +1,4 @@
+use crate::scan::Selector;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
@@ -28,6 +29,33 @@ pub enum Commands {
     Taxonomy(TaxonomyCommands),
     /// Inspect declared profile intent
     Profiles(ProfilesCommands),
+    /// Inventory this machine without changing it
+    Scan(ScanArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct ScanArgs {
+    /// Scan only this collector, or one scope of it. Repeat the flag to add more
+    #[arg(long, value_name = "NAME[/SCOPE]", value_parser = crate::scan::parse_selector)]
+    pub include: Vec<Selector>,
+    /// Leave out this collector, or one scope of it, even if it is included. Repeat the flag
+    /// to leave out more
+    #[arg(long, value_name = "NAME[/SCOPE]", value_parser = crate::scan::parse_selector)]
+    pub exclude: Vec<Selector>,
+    /// Look for project manifests below this directory and not below the current one. Repeat
+    /// the flag to add more. Projects outside the home are labeled <root-1>, <root-2> and so
+    /// on. The labels depend on the set of roots, so compare only scans with the same roots
+    #[arg(long, value_name = "PATH")]
+    pub root: Vec<PathBuf>,
+    /// Output format
+    #[arg(long, value_enum, default_value = "text")]
+    pub format: ScanFormat,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum ScanFormat {
+    Text,
+    Json,
 }
 
 #[derive(Args, Debug)]

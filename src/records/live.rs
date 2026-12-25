@@ -31,7 +31,6 @@ serialize_as_name!(
 );
 
 /// One evidence source. The discriminants fix the record order of contract version 2.
-#[allow(dead_code)] // Later collectors construct the rest. Plan 08-08 removes this.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Collector {
     RpmOstree = 0,
@@ -83,7 +82,6 @@ impl Collector {
 }
 
 /// The discriminants fix the record order of contract version 2.
-#[allow(dead_code)] // Later collectors construct the rest. Plan 08-08 removes this.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum LiveScope {
     System = 0,
@@ -110,7 +108,6 @@ pub(crate) struct CollectorScope {
 
 /// The taxonomy class of an item, under the taxonomy's own names. The discriminants fix the
 /// record order of contract version 2.
-#[allow(dead_code)] // Later collectors construct the rest. Plan 08-08 removes this.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum ItemClass {
     Packages = 0,
@@ -139,7 +136,6 @@ impl ItemClass {
 }
 
 /// The characters an identifier may contain besides ASCII letters and digits.
-#[allow(dead_code)] // Later collectors construct the rest. Plan 08-08 removes this.
 #[derive(Clone, Copy)]
 pub(crate) enum IdRule {
     /// Text compiled into the program, such as `~/.config`.
@@ -209,7 +205,6 @@ impl RawId {
     }
 
     /// Text that came from a tool or a directory.
-    #[allow(dead_code)] // No collector reads provider text yet. Plan 08-08 removes this.
     pub(crate) fn provider(text: String, rule: IdRule) -> Self {
         Self {
             text,
@@ -259,7 +254,6 @@ impl PresenceKind {
 }
 
 /// One fact from a provider.
-#[allow(dead_code)] // No collector reads provider facts yet. Plan 08-08 removes this.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Field<T> {
@@ -293,7 +287,6 @@ impl<T> Field<T> {
 }
 
 /// Whether the user asked for an item, only as its provider states it.
-#[allow(dead_code)] // No collector reads request status yet. Plan 08-08 removes this.
 #[allow(clippy::enum_variant_names)] // `NotRequested` says more than `No` where it is used.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Requested {
@@ -315,7 +308,6 @@ impl Requested {
 }
 
 /// Whether a unit is defined by a file of this user.
-#[allow(dead_code)] // No collector reads units yet. Plan 08-08 removes this.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Locality {
     LocalFile,
@@ -333,7 +325,6 @@ impl Locality {
 
 /// The facts about an item that can change without changing its identity. Collectors build
 /// it with `RawId`. Only a state with `SafeId` can be stored or printed.
-#[allow(dead_code)] // Later collectors construct the rest. Plan 08-08 removes this.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub(crate) enum LiveState<T = SafeId> {
@@ -544,7 +535,6 @@ pub(crate) struct ScopeOutcome {
     /// Unsafe values left out of items that are still reported.
     pub(crate) withheld_values: usize,
     /// States left out because another item in the scope had the same identity.
-    #[allow(dead_code)] // Plan 08-02 reads this first. Plan 08-08 removes the allowance.
     pub(crate) duplicate_identities: usize,
 }
 

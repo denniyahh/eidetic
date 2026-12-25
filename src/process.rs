@@ -163,7 +163,6 @@ pub fn run_bounded_ignoring_grafts(
 }
 
 /// The most bytes a child run through [`run_capped`] may write to each stream.
-#[allow(dead_code)] // Plan 08-05 is the first caller. Plan 08-08 removes this.
 #[derive(Clone, Copy)]
 pub struct OutputCaps {
     pub stdout: u64,
@@ -172,7 +171,6 @@ pub struct OutputCaps {
 
 /// Exit status and stdout of a child run through [`run_capped`]. What the child wrote to
 /// stderr is never kept.
-#[allow(dead_code)] // Plan 08-05 is the first caller. Plan 08-08 removes this.
 pub struct CappedOutput {
     /// Exit status of the child process. A child can pass a limit and still exit 0.
     pub status: ExitStatus,
@@ -184,7 +182,6 @@ pub struct CappedOutput {
 
 /// Why [`run_capped`] has no output. It holds no text, so no message from the system or
 /// the child can travel with it.
-#[allow(dead_code)] // Plan 08-05 is the first caller. Plan 08-08 removes this.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CappedError {
     /// The child could not be started.
@@ -208,7 +205,6 @@ pub enum CappedError {
 ///
 /// [`prepare_command`] sets its three prompt-disabling variables after the caller has built
 /// the environment, so the child sees them even when the caller cleared it.
-#[allow(dead_code)] // Plan 08-05 is the first caller. Plan 08-08 removes this.
 pub fn run_capped(
     cmd: Command,
     timeout: Duration,

@@ -34,7 +34,6 @@ impl Budget {
     }
 
     /// The time limit for the next step: `cap`, or the time left when that is less.
-    #[allow(dead_code)] // Plan 08-05 calls this first. Plan 08-08 removes the allowance.
     pub(super) fn allow(&self, cap: Duration) -> Result<Duration, CoverageReason> {
         let left = self.deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {

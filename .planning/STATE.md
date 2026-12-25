@@ -5,16 +5,16 @@ milestone_name: Discovery and Version Control
 current_phase: 08
 current_phase_name: System discovery
 status: executing
-stopped_at: Completed 08-05-PLAN.md
-last_updated: "2026-12-24T22:54:14.606Z"
+stopped_at: Completed 08-06-PLAN.md
+last_updated: "2026-12-25T00:03:15.632Z"
 last_activity: 2026-12-24
 last_activity_desc: Phase 08 execution started
-state_head: e1f29299fb3fa6d830f9926aee1457fbb23c7c8d
+state_head: edcaaab6858fcc1ed58e6dacfe7938024b2a5462
 progress:
   total_phases: 9
   completed_phases: 3
   total_plans: 19
-  completed_plans: 14
+  completed_plans: 15
   percent: 33
 ---
 
@@ -31,7 +31,7 @@ See [PROJECT.md](PROJECT.md), updated 2026-12-23, and the [milestone strategy](M
 ## Current Position
 
 Phase: 08 (System discovery) — EXECUTING
-Plan: 6 of 10
+Plan: 7 of 10
 Status: Ready to execute
 Last activity: 2026-12-24 — Phase 08 execution started
 Progress: [████████████████████] 9/9 plans ([███░░░░░░░] 33% of phases)
@@ -84,6 +84,10 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 08]: [auto] Make rpm-ostree partial when rpm neither gives a version nor says a name is not installed — rpm also exits 1 when its database is broken.
 - [Phase 08]: [auto] Report a Homebrew request as unknown when a receipt is missing or silent and no other receipt states a request — A scan must not claim or rule out a request that the provider did not state.
 - [Phase 08]: [auto] Resolve the real home path inside each tool lookup — A stalled home must cost only the collectors that use it, not the whole scan.
+- [Phase 08]: [auto] Compare Flatpak rows with the deployed applications by ID, architecture and branch and not only by number — Equal numbers can hide a missing application.
+- [Phase 08]: [auto] Report applications on disk without a Flatpak repository as partial with count-mismatch — The scope is not empty, and the tool would create a repository if it ran.
+- [Phase 08]: [auto] Keep the rustup scope complete when a linked toolchain has an unknown version — It was seen and is left unrun on purpose.
+- [Phase 08]: [auto] Report the Flatpak user scope, rustup and mise as failed when they depend on a home that cannot be examined — Nothing below such a home can be called missing.
 
 ### Quick Tasks Completed
 
@@ -93,8 +97,8 @@ Progress: [████████████████████] 9/9 pla
 
 ## Session Continuity
 
-Last session: 2026-12-24T22:54:14.276Z
-Stopped at: Completed 08-05-PLAN.md
+Last session: 2026-12-25T00:03:14.188Z
+Stopped at: Completed 08-06-PLAN.md
 Resume file: None
 
 The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEOUT.md) records the merged implementation and verification. The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) retains the earlier DevFlow history.
@@ -114,3 +118,4 @@ The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEO
 | Phase 08 P04 | 23min | 2 tasks | 3 files |
 | Phase 08 P03 | 28min | 2 tasks | 7 files |
 | Phase 08 P05 | 81min | 2 tasks | 12 files |
+| Phase 08 P06 | 48min | 2 tasks | 7 files |

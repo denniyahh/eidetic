@@ -247,14 +247,14 @@ Every collector and scope has a coverage row with one status:
 | `complete` | The source was read in full, apart from the gaps listed below. Only here does a missing item mean that it is absent. |
 | `partial` | The items are real, but some may be missing or lack a value. |
 | `failed` | The source could not be read. No item is listed. |
-| `unsupported` | The tool or its directory is not on this machine. |
+| `unsupported` | The tool or its directory is not on this machine, or the scan does not use it. The reason is `provider-missing`. |
 | `excluded` | It did not run because of `--include` or `--exclude`. |
 
 A row that is not `complete` has at least one reason:
 
 | Reason | Meaning |
 | --- | --- |
-| `provider-missing` | The tool or its directory does not exist, or the system does not use it |
+| `provider-missing` | The tool or its directory does not exist, the tool is only in a place where the scan refuses it, or the system does not use it |
 | `access-denied` | Permission was denied for the source or for one of its directories |
 | `timed-out` | The time limit was reached |
 | `provider-error` | The tool did not start or ended with an error |

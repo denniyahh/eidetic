@@ -4,6 +4,7 @@
 //! test module.
 
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The input is not what the provider writes. It holds no text from the input.
@@ -16,6 +17,14 @@ pub(super) struct RequestedLayers {
     /// Full package strings, such as `example-local-1.2.3-1.x86_64`.
     pub(super) local_packages: Vec<String>,
     pub(super) base_removals: Vec<String>,
+    /// Full package strings of local packages that may replace files of other packages.
+    pub(super) local_fileoverrides: Vec<String>,
+    /// Full package strings of local packages that replace a package of the base image.
+    pub(super) base_local_replacements: Vec<String>,
+    /// Names of packages that replace a package of the base image with one from a repository.
+    pub(super) base_remote_replacements: Vec<String>,
+    /// Whether there are changes that none of these lists names.
+    pub(super) has_unlisted: bool,
 }
 
 #[derive(Deserialize)]
@@ -31,9 +40,25 @@ struct Deployment {
     requested_packages: Option<Vec<String>>,
     requested_local_packages: Option<Vec<String>>,
     requested_base_removals: Option<Vec<String>>,
+    // Older versions may not write the keys below, so an absent one is empty.
+    #[serde(default)]
+    requested_local_fileoverride_packages: Vec<String>,
+    #[serde(default)]
+    requested_base_local_replacements: Vec<String>,
+    /// Each source with its package names.
+    #[serde(default)]
+    requested_base_remote_replacements: Vec<(String, Vec<String>)>,
+    /// The replacements in effect.
+    #[serde(default)]
+    base_remote_replacements: BTreeMap<String, IgnoredAny>,
+    #[serde(default)]
+    requested_modules: Vec<String>,
+    #[serde(default)]
+    requested_modules_enabled: Vec<String>,
 }
 
-/// Parses `rpm-ostree status --json`. An absent list is missing evidence and not an empty list.
+/// Parses `rpm-ostree status --json`. Every version writes the first three lists, so without one
+/// of them evidence is missing.
 pub(super) fn rpm_ostree_status(bytes: &[u8]) -> Result<RequestedLayers, Malformed> {
     let status: Status = serde_json::from_slice(bytes).map_err(|_| Malformed)?;
     let booted = status
@@ -41,10 +66,22 @@ pub(super) fn rpm_ostree_status(bytes: &[u8]) -> Result<RequestedLayers, Malform
         .into_iter()
         .find(|deployment| deployment.booted)
         .ok_or(Malformed)?;
+    let base_remote_replacements: Vec<_> = booted
+        .requested_base_remote_replacements
+        .into_iter()
+        .flat_map(|(_, names)| names)
+        .collect();
+    let has_unlisted = !booted.requested_modules.is_empty()
+        || !booted.requested_modules_enabled.is_empty()
+        || (base_remote_replacements.is_empty() && !booted.base_remote_replacements.is_empty());
     Ok(RequestedLayers {
         packages: booted.requested_packages.ok_or(Malformed)?,
         local_packages: booted.requested_local_packages.ok_or(Malformed)?,
         base_removals: booted.requested_base_removals.ok_or(Malformed)?,
+        local_fileoverrides: booted.requested_local_fileoverride_packages,
+        base_local_replacements: booted.requested_base_local_replacements,
+        base_remote_replacements,
+        has_unlisted,
     })
 }
 

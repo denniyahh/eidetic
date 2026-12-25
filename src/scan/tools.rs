@@ -5,8 +5,8 @@
 //! proxies can install a toolchain, and mise runs commands from its configuration.
 
 use super::host::{
-    EntryKind, FileIssue, MAX_ENTRIES, Reasons, ToolCall, below_home, list_dir, read_regular,
-    resolve_tool, run_tool, user_data_dir,
+    EntryKind, FileIssue, Listing, MAX_ENTRIES, Reasons, ToolCall, below_home, list_dir,
+    read_regular, resolve_tool, run_tool, user_data_dir,
 };
 use super::parse::{self, HomebrewReceipt, Malformed};
 use super::{
@@ -15,6 +15,7 @@ use super::{
 };
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
+use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
@@ -94,8 +95,7 @@ fn homebrew(env: &ScanEnv) -> Collected {
         match list_dir(&directory, MAX_ENTRIES) {
             Ok(listing) => {
                 readable = true;
-                // A renamed formula leaves a link to its new name, which would count it twice.
-                let (names, _) = listing.names(EntryKind::Directory, &mut reasons);
+                let (names, _) = directory_names(&directory, &listing, &mut reasons);
                 items.extend(
                     names
                         .into_iter()
@@ -168,14 +168,39 @@ fn item(
     }
 }
 
-/// The directories below a formula or cask, and whether that is all of them.
+/// The version directories of a formula, cask or tool, and whether that is all of them.
 fn version_names(rack: &Path, reasons: &mut Reasons) -> (Vec<String>, bool) {
     if let Ok(listing) = list_dir(rack, MAX_ENTRIES) {
-        listing.names(EntryKind::Directory, reasons)
+        directory_names(rack, &listing, reasons)
     } else {
         reasons.insert(CoverageReason::ItemsUnreadable);
         (Vec::new(), false)
     }
+}
+
+/// The names of the directories in a listing of `directory`, and whether that is all of them.
+///
+/// A link into the same directory is an alias, such as `latest` or the old name of a renamed
+/// formula. Its target is listed already. Any other link stands for something that is not listed.
+fn directory_names(
+    directory: &Path,
+    listing: &Listing,
+    reasons: &mut Reasons,
+) -> (Vec<String>, bool) {
+    let (names, all_names) = listing.names(EntryKind::Directory, reasons);
+    let (links, all_links) = listing.names(EntryKind::Symlink, reasons);
+    let real = fs::canonicalize(directory).ok();
+    let is_alias = |link: &String| {
+        let target = fs::canonicalize(directory.join(link)).ok();
+        real.as_ref()
+            .zip(target)
+            .is_some_and(|(real, target)| target != *real && target.starts_with(real))
+    };
+    let only_aliases = links.iter().all(is_alias);
+    if !only_aliases {
+        reasons.insert(CoverageReason::ItemsUnreadable);
+    }
+    (names, all_names && all_links && only_aliases)
 }
 
 /// A shorter list would look like a removal, so part of a list is unknown.
@@ -306,11 +331,10 @@ fn mise(env: &ScanEnv) -> Collected {
         Err(issue) => return without_directory(issue),
     };
     let mut reasons = Reasons::new();
-    let (tools, _) = listing.names(EntryKind::Directory, &mut reasons);
+    let (tools, _) = directory_names(&installs, &listing, &mut reasons);
     let items = tools
         .into_iter()
         .filter_map(|tool| {
-            // A link is an alias such as `latest`.
             let (versions, whole) = version_names(&installs.join(&tool), &mut reasons);
             if versions.is_empty() && whole {
                 return None;

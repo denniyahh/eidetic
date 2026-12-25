@@ -1,4 +1,4 @@
-//! System packages that the user asked rpm-ostree to layer or remove, and Flatpak applications.
+//! System packages that the user asked rpm-ostree to layer, replace or remove, and Flatpak applications.
 
 use super::host::{
     EntryKind, FileIssue, MAX_ENTRIES, Reasons, ToolCall, list_dir, resolve_tool, run_tool,
@@ -9,6 +9,7 @@ use super::{
     Budget, Collected, Collector, CollectorScope, CollectorSpec, CoverageReason, Field, IdRule,
     ItemClass, LiveScope, LiveState, PresenceKind, RawId, RawItem, Requested, ScanEnv, presence,
 };
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -86,6 +87,8 @@ fn requested_layers(env: &ScanEnv, budget: &Budget) -> Result<RequestedLayers, C
 /// One package in the request, before rpm was asked about it.
 struct Layer {
     name: String,
+    /// Keeps two requests for the same package apart.
+    slot: Option<&'static str>,
     origin: &'static str,
     /// Whether `name` is only a name, so that rpm can look it up.
     is_name: bool,
@@ -93,33 +96,60 @@ struct Layer {
 
 fn with_versions(env: &ScanEnv, budget: &Budget, requested: RequestedLayers) -> Collected {
     let mut reasons = Reasons::new();
-    let mut layers: Vec<_> = requested
-        .packages
-        .into_iter()
-        .map(|name| Layer {
+    if requested.has_unlisted {
+        reasons.insert(CoverageReason::ItemsUnreadable);
+    }
+    let mut layers = Vec::new();
+    let remote = "base-remote-replacement";
+    for (names, slot, origin) in [
+        (requested.packages, None, "layered"),
+        (requested.base_remote_replacements, Some(remote), remote),
+    ] {
+        layers.extend(names.into_iter().map(|name| Layer {
             name,
-            origin: "layered",
+            slot,
+            origin,
             is_name: true,
-        })
-        .collect();
-    for package in requested.local_packages {
-        // A version in the name would turn an upgrade into a removal and an addition.
-        let name = parse::local_package_name(&package).map(str::to_owned);
-        if name.is_none() {
-            reasons.insert(CoverageReason::ItemsUnreadable);
+        }));
+    }
+    let fileoverride = "local-fileoverride";
+    let replacement = "base-local-replacement";
+    for (packages, slot, origin) in [
+        (requested.local_packages, None, "local"),
+        (
+            requested.local_fileoverrides,
+            Some(fileoverride),
+            fileoverride,
+        ),
+        (
+            requested.base_local_replacements,
+            Some(replacement),
+            replacement,
+        ),
+    ] {
+        for package in packages {
+            // A version in the name would turn an upgrade into a removal and an addition.
+            let name = parse::local_package_name(&package).map(str::to_owned);
+            if name.is_none() {
+                reasons.insert(CoverageReason::ItemsUnreadable);
+            }
+            layers.push(Layer {
+                is_name: name.is_some(),
+                name: name.unwrap_or(package),
+                slot,
+                origin,
+            });
         }
-        layers.push(Layer {
-            is_name: name.is_some(),
-            name: name.unwrap_or(package),
-            origin: "local",
-        });
     }
 
     // The rule rejects a leading dash. The projection withholds the names it rejects.
+    // rpm answers a repeated name twice, which would repeat its versions.
+    let mut seen = BTreeSet::new();
     let names: Vec<_> = layers
         .iter()
         .filter(|layer| layer.is_name && IdRule::Package.accepts(&layer.name))
         .map(|layer| layer.name.as_str())
+        .filter(|name| seen.insert(*name))
         .collect();
     let answer = installed_versions(env, budget, &names);
     // rpm also exits 1 when its database is broken, so a version is only known to be missing
@@ -144,13 +174,15 @@ fn with_versions(env: &ScanEnv, budget: &Budget, requested: RequestedLayers) -> 
                     let raw = |version: &String| RawId::provider(version.clone(), IdRule::Version);
                     Field::Known(versions.iter().map(raw).collect())
                 });
-            item(layer.name.clone(), None, versions, layer.origin)
+            item(layer.name.clone(), layer.slot, versions, layer.origin)
         })
         .collect();
-    items.extend(requested.base_removals.into_iter().map(|name| {
-        let slot = Some(RawId::label("base-removal"));
-        item(name, slot, Field::Unknown, "base-image")
-    }));
+    items.extend(
+        requested
+            .base_removals
+            .into_iter()
+            .map(|name| item(name, Some("base-removal"), Field::Unknown, "base-image")),
+    );
     if reasons.is_empty() {
         Collected::complete(items)
     } else {
@@ -161,7 +193,7 @@ fn with_versions(env: &ScanEnv, budget: &Budget, requested: RequestedLayers) -> 
 /// The lists of rpm-ostree hold only what the user requested.
 fn item(
     name: String,
-    slot: Option<RawId>,
+    slot: Option<&'static str>,
     versions: Field<Vec<RawId>>,
     origin: &'static str,
 ) -> RawItem {
@@ -169,7 +201,7 @@ fn item(
         at: RPM_OSTREE_AT,
         class: ItemClass::Packages,
         name: RawId::provider(name, IdRule::Package),
-        slot,
+        slot: slot.map(RawId::label),
         state: LiveState::Package {
             versions,
             requested: Requested::ByUser,

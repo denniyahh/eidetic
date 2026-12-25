@@ -208,7 +208,7 @@ All collectors run at the same time. Each has its own time limit, and a failure 
 
 | Name | Scope | Evidence source | Time limit | What it reports |
 | --- | --- | --- | --- | --- |
-| `rpm-ostree` | system | rpm-ostree status | 20 s | Packages that the user asked to layer, install from a file or remove from the base image, for the booted deployment. `rpm -q` adds the versions. |
+| `rpm-ostree` | system | rpm-ostree status | 20 s | Packages that the user asked to layer, install from a file, replace in the base image or remove from it, for the booted deployment. `rpm -q` adds the versions. |
 | `flatpak` | system | flatpak list | 10 s | Applications in the system installation |
 | `flatpak` | user | flatpak list | 10 s | Applications in the user installation |
 | `homebrew` | system | homebrew install receipts | 10 s | Formulae and casks |
@@ -259,7 +259,7 @@ A row that is not `complete` has at least one reason:
 | `provider-unreachable` | The user service manager did not answer |
 | `output-limit` | The tool wrote more than the limit |
 | `malformed-output` | The output did not have the expected form |
-| `items-unreadable` | A directory, entry, receipt or package string could not be read |
+| `items-unreadable` | A directory, entry, receipt or package string could not be read, or `rpm-ostree` names a change that is not listed |
 | `identifier-withheld` | An item was left out because its name is unsafe to print |
 | `value-withheld` | A version, origin or state was left out because it is unsafe to print |
 | `instance-withheld` | The names of unit instances were left out |
@@ -318,6 +318,7 @@ Automation should use `--format json` and read `incomplete` and `coverage`. The 
 - **Edited preferences:** only the presence and kind of a configuration path are recorded, so a changed setting is not detected.
 - **Other runtime managers:** interpreters managed by nvm, fnm, Volta, asdf, pyenv and uv are not reported.
 - **Other systems:** system units and macOS are not covered.
+- **rpm-ostree modules:** requested modules are not listed. If there are any, the row is `partial` with `items-unreadable`. The same holds for base packages replaced from a repository when the request for them is missing.
 - **Extra Flatpak installations:** they are only flagged, with `extra-installations`.
 - **Flatpak without a repository:** if the user installation has applications on disk but no `repo` directory, `flatpak` is not run, because it would create one. The applications are not listed and the row is `partial` with `count-mismatch`.
 - **Unit instances:** if `systemctl` lists a unit file for an instance, `user-services` is `partial` with both `identifier-withheld` and `instance-withheld`. A running instance without a unit file of its own is not listed.

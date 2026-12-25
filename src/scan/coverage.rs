@@ -9,7 +9,6 @@ use std::collections::BTreeSet;
 
 /// Why a scope is not complete. A reason is one fixed word, so it cannot carry a path or a
 /// system message. The declaration order is the order in a report.
-#[allow(dead_code)] // Later collectors construct the rest. Plan 08-08 removes this.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum CoverageReason {
     ProviderMissing,
@@ -109,7 +108,6 @@ impl Collected {
         Self::without_items(CoverageStatus::Failed, reason)
     }
 
-    #[allow(dead_code)] // Plan 08-05 calls this first. Plan 08-08 removes the allowance.
     pub(super) fn unsupported(reason: CoverageReason) -> Self {
         Self::without_items(CoverageStatus::Unsupported, reason)
     }

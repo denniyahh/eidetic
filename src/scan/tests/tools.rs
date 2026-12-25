@@ -303,6 +303,7 @@ fn homebrew_incomplete_cask_keeps_the_item() {
     let scan = scan(&host);
     assert_eq!(state(&scan, "example-app")["versions"], "unknown");
     assert_eq!(state(&scan, "example-app")["requested"], "by-user");
+    assert_coverage(&scan, "partial", &["version-unavailable"]);
 }
 
 /// Only a receipt that says so makes an item requested by the user.
@@ -774,6 +775,82 @@ fn homebrew_link_to_a_hidden_entry_is_partial() {
     );
     assert_coverage(&scan, "partial", &["items-unreadable"]);
     assert_eq!(names(&scan), ["example-tool"]);
+}
+
+/// Only a second name of a listed directory hides nothing.
+#[test]
+fn homebrew_link_that_is_no_second_name_is_partial() {
+    for target in [".", "example-tool/1.0", "example-file", ".example-removed"] {
+        let host = FakeHost::new();
+        formula(&host, "example-tool", "1.0", &requested());
+        host.file(&format!("{PREFIX}/Cellar/example-file"), "");
+        let link = host.path(PREFIX).join("Cellar/example-link");
+        symlink(target, link).unwrap();
+        let scan = scan(&host);
+        assert_eq!(names(&scan), ["example-tool"]);
+        assert_eq!(scan.coverage()["status"], "partial", "a link to {target}");
+        assert_coverage(&scan, "partial", &["items-unreadable"]);
+    }
+}
+
+/// The receipt that could not be read may name another tap.
+#[test]
+fn homebrew_unread_receipt_leaves_the_origin_unknown() {
+    let host = FakeHost::new();
+    formula(&host, "example-tool", "1.0", &requested());
+    formula(&host, "example-tool", "2.0", &requested());
+    assert_eq!(
+        state(&scan(&host), "example-tool")["origin"],
+        json!({"known": "example/core"})
+    );
+    host.file(&format!("{PREFIX}/Cellar/example-tool/2.0/{RECEIPT}"), "{");
+    let scan = scan(&host);
+    assert_eq!(state(&scan, "example-tool")["origin"], "unknown");
+    assert_coverage(&scan, "partial", &["items-unreadable"]);
+}
+
+/// The data of a tool can be on a disk that is not mounted.
+#[test]
+fn runtime_behind_a_broken_link_is_failed() {
+    for (collector, link) in [
+        (Collector::Rustup, "home/.rustup"),
+        (Collector::Mise, "home/.local/share/mise"),
+        (Collector::Mise, "home/.local"),
+    ] {
+        let host = FakeHost::new();
+        let path = host.path(link);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        symlink(host.path("work/disk"), path).unwrap();
+        assert_coverage(&host.scan(collector), "failed", &["items-unreadable"]);
+        fs::create_dir(host.path("work/disk")).unwrap();
+        let scan = host.scan(collector);
+        assert_coverage(&scan, "unsupported", &["provider-missing"]);
+    }
+}
+
+/// Version managers can keep their data outside the home.
+#[test]
+fn runtime_managers_outside_the_home_are_never_run() {
+    for (name, value, below) in [
+        ("MISE_DATA_DIR", "work/data", "work/data/shims"),
+        ("XDG_DATA_HOME", "work/data", "work/data/mise/shims"),
+        (
+            "RUSTUP_HOME",
+            "work/data",
+            "work/data/toolchains/example/bin",
+        ),
+    ] {
+        let mut host = FakeHost::new();
+        let script = recording(&host, "shim", "echo v24.2.0");
+        host.script(&format!("{below}/node"), &script);
+        host.set("PATH", host.path(below));
+        assert_eq!(names(&host.scan(Collector::Node)), ["node"], "control");
+        fs::remove_file(host.path("calls/shim")).unwrap();
+        host.set(name, host.path(value));
+        let scan = host.scan(Collector::Node);
+        assert_eq!(host.calls("shim"), None, "nothing below {name} runs");
+        assert_coverage(&scan, "unsupported", &["provider-missing"]);
+    }
 }
 
 #[test]

@@ -200,3 +200,23 @@ fn presence_config_reports_kind_only() {
         assert!(!report.contains(MARKER), "no file content is reported");
     }
 }
+
+/// What is behind a link to nothing may be on a disk that is not mounted.
+#[cfg(unix)]
+#[test]
+fn presence_behind_a_broken_link_is_unknown() {
+    let root = empty_home();
+    let disk = root.path().join("disk");
+    std::os::unix::fs::symlink(&disk, root.path().join("home/.config")).unwrap();
+    let scan = Scan::below(root.path(), Collector::Directories);
+    let found = presence(&scan);
+    assert_eq!(found["~/.config"], "symlink");
+    assert_eq!(found.get("~/.config/systemd/user"), None);
+    assert_eq!(scan.coverage()["status"], "partial");
+    assert_eq!(scan.coverage()["reasons"], json!(["items-unreadable"]));
+
+    fs::create_dir(disk).unwrap();
+    let scan = Scan::below(root.path(), Collector::Directories);
+    assert_eq!(presence(&scan)["~/.config/systemd/user"], "absent");
+    assert_eq!(scan.coverage()["status"], "complete");
+}

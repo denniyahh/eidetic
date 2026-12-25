@@ -826,11 +826,20 @@ proptest! {
         prop_assert_eq!(again, selection, "order and repeats change nothing");
     }
 
+    /// An origin, tap or branch is a name. A path in its place could show a private directory.
+    #[test]
+    fn phase08_prop_references_are_no_paths(text in "[a-c/.]{1,8}") {
+        let is_name = !text.starts_with('/')
+            && text.split('/').all(|part| part != "..")
+            && text.contains(|letter: char| letter.is_ascii_alphanumeric());
+        prop_assert_eq!(IdRule::Reference.accepts(&text), is_name);
+    }
+
     #[test]
     fn phase08_prop_rpm_ostree_requests(
         lists in vec(proptest::option::of(vec("[a-z:.-]{0,6}", 0..3)), STRING_LISTS.len()),
-        remote in proptest::option::of(vec(("[a-z=]{0,6}", vec("[a-z]{1,6}", 0..3)), 0..3)),
-        applied in proptest::option::of(proptest::collection::btree_map("[a-z=]{0,6}", 0u8..3, 0..3)),
+        remote in proptest::option::of(vec(("[a-c]", vec("[a-z]{1,6}", 0..3)), 0..3)),
+        applied in proptest::option::of(proptest::collection::btree_map("[a-c]", 0usize..3, 0..3)),
         misshapen in (0..STRING_LISTS.len() + 2, 0usize..4),
     ) {
         let mut deployment = serde_json::json!({"booted": true});
@@ -843,6 +852,8 @@ proptest! {
             deployment["requested-base-remote-replacements"] = serde_json::json!(remote);
         }
         if let Some(applied) = &applied {
+            let applied: BTreeMap<_, _> =
+                applied.iter().map(|(source, count)| (source, vec![[["example"]]; *count])).collect();
             deployment["base-remote-replacements"] = serde_json::json!(applied);
         }
         let parse = |deployment: &Value| {
@@ -855,10 +866,15 @@ proptest! {
             "only the first three lists are required");
         if let Some(parsed) = parsed {
             let list = |index: usize| lists[index].clone().unwrap_or_default();
-            let names: Vec<_> = remote.into_iter().flatten().flat_map(|(_, names)| names).collect();
+            let requested = |source: &String| -> usize {
+                let remote = remote.iter().flatten();
+                remote.filter(|(from, _)| from == source).map(|(_, names)| names.len()).sum()
+            };
+            let unexplained = applied.iter().flatten().any(|(source, count)| *count > requested(source));
+            let names: Vec<_> = remote.iter().cloned().flatten().flat_map(|(_, names)| names).collect();
             let unlisted = !list(5).is_empty()
                 || !list(6).is_empty()
-                || (names.is_empty() && applied.is_some_and(|applied| !applied.is_empty()));
+                || unexplained;
             prop_assert_eq!(parsed.has_unlisted, unlisted, "a change without a name is flagged");
             prop_assert_eq!(
                 [

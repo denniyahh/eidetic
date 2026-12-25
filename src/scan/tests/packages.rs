@@ -235,6 +235,7 @@ fn rpm_ostree_requests_for_one_package_stay_apart() {
         }),
     ))
     .unwrap();
+    status["deployments"][1]["requested-local-packages"] = json!([package]);
     status["deployments"][1]["requested-base-removals"] = json!(["example-tool"]);
     let host = host(&status.to_string(), "");
     host.script(
@@ -257,6 +258,7 @@ fn rpm_ostree_requests_for_one_package_stay_apart() {
             Some("base-local-replacement"),
             Some("base-remote-replacement"),
             Some("base-removal"),
+            Some("local"),
             Some("local-fileoverride"),
         ],
         "each request has its own identity"
@@ -281,6 +283,15 @@ fn rpm_ostree_unlisted_changes_are_partial() {
             "base-remote-replacements": applied,
             "requested-base-remote-replacements": [["example-source", []]],
         }),
+        // Another request does not explain them.
+        json!({
+            "base-remote-replacements": {"example-source": [["a"]], "example-other": [["b"]]},
+            "requested-base-remote-replacements": [["example-source", ["example-tool"]]],
+        }),
+        json!({
+            "base-remote-replacements": {"example-source": [["a"], ["b"]]},
+            "requested-base-remote-replacements": [["example-source", ["example-tool"]]],
+        }),
     ] {
         let status = status_with(&["example-tool"], more.clone());
         let scan = host(&status, &print(RPM_ROWS)).scan(Collector::RpmOstree);
@@ -290,7 +301,7 @@ fn rpm_ostree_unlisted_changes_are_partial() {
             "a change that is not listed lowers the coverage: {more}"
         );
         assert_coverage(&scan, "partial", &["items-unreadable"]);
-        assert_eq!(scan.rows("items").len(), 1, "{}", scan.text);
+        assert!(!scan.rows("items").is_empty(), "{}", scan.text);
     }
     let empty = json!({
         "requested-local-fileoverride-packages": [],
@@ -391,6 +402,60 @@ fn rpm_ostree_missing_rpm_is_partial() {
     assert_coverage(&scan, "partial", &["version-unavailable"]);
 }
 
+/// rpm exits with the number of unknown names, so that number alone is no failure.
+#[test]
+fn rpm_ostree_many_unknown_names_keep_the_versions() {
+    for unknown in [2, 3, 200] {
+        let unknown: Vec<_> = (0..unknown)
+            .map(|n| format!("example-capability{n}"))
+            .collect();
+        let mut rpm = print(RPM_ROWS);
+        for name in &unknown {
+            rpm = format!(
+                "{rpm}; {}",
+                print(&format!("package {name} is not installed"))
+            );
+        }
+        let rpm = format!("{rpm}; exit {}", unknown.len());
+        let mut requested: Vec<_> = unknown.iter().map(String::as_str).collect();
+        requested.push("example-tool");
+        let scan = host(&status(&requested, &[], &[]), &rpm).scan(Collector::RpmOstree);
+        assert_eq!(
+            item(&scan, "example-tool")["state"]["versions"],
+            json!({"known": ["0:2.0.1-3"]}),
+            "an unknown name costs no other version"
+        );
+        assert_coverage(&scan, "complete", &[]);
+    }
+}
+
+/// A request can name the architecture, and rpm answers with the bare name.
+#[test]
+fn rpm_ostree_name_with_an_architecture_has_a_version() {
+    let rows = "example-tool\t0:2.0.1-3\ti686";
+    let status = status(&["example-tool.i686"], &[], &[]);
+    let scan = host(&status, &print(rows)).scan(Collector::RpmOstree);
+    assert_eq!(
+        item(&scan, "example-tool.i686")["state"]["versions"],
+        json!({"known": ["0:2.0.1-3"]})
+    );
+    assert_coverage(&scan, "complete", &[]);
+}
+
+/// The coverage says why rpm gave no answer.
+#[test]
+fn rpm_ostree_failed_rpm_names_its_reason() {
+    for (rpm, reason) in [
+        ("kill -9 $$", "provider-error"),
+        ("/usr/bin/head -c 5000000 /dev/zero", "output-limit"),
+        (r"printf '\377'", "malformed-output"),
+    ] {
+        let scan = host(&status(&["example-tool"], &[], &[]), rpm).scan(Collector::RpmOstree);
+        assert_eq!(item(&scan, "example-tool")["state"]["versions"], "unknown");
+        assert_coverage(&scan, "partial", &[reason, "version-unavailable"]);
+    }
+}
+
 /// rpm exits 1 for an unknown name and for a broken database. Only the first explains why a
 /// version is missing.
 #[test]
@@ -398,7 +463,10 @@ fn rpm_ostree_unexplained_missing_version_is_partial() {
     for rpm in [
         "echo 'private marker' >&2; exit 1".to_owned(),
         "echo 'private marker'".to_owned(),
-        format!("{}; exit 2", print(RPM_ROWS)),
+        format!(
+            "{}; exit 2",
+            print("package example-other is not installed")
+        ),
     ] {
         let scan = host(&status(&["example-tool"], &[], &[]), &rpm).scan(Collector::RpmOstree);
         assert_eq!(item(&scan, "example-tool")["state"]["versions"], "unknown");
@@ -986,7 +1054,7 @@ fn flatpak_fresh_user_scope_is_not_run() {
         repository.display()
     );
     host.script("bin/flatpak", &script);
-    fs::create_dir_all(host.path(SYSTEM)).unwrap();
+    fs::create_dir_all(host.path(SYSTEM).join("repo")).unwrap();
     let before = tree(&host.path("home"));
     let scan = host.scan(Collector::Flatpak);
     for scope in ["system", "user"] {
@@ -1038,6 +1106,50 @@ fn flatpak_absent_system_installation_is_not_run() {
     symlink(host.path("work/absent"), host.path(SYSTEM)).unwrap();
     let scan = host.scan(Collector::Flatpak);
     assert!(scope_items(&scan, "system", "failed", &["items-unreadable"]).is_empty());
+}
+
+/// The system installation could be created too, when the user may write there.
+#[test]
+fn flatpak_system_directory_without_a_repository_is_not_run() {
+    let host = flatpak_host();
+    fs::remove_dir_all(host.path(SYSTEM)).unwrap();
+    fs::create_dir_all(host.path(SYSTEM)).unwrap();
+    let scan = host.scan(Collector::Flatpak);
+    assert!(scope_items(&scan, "system", "complete", &[]).is_empty());
+    let calls = host.calls("flatpak").expect("the user scope ran");
+    assert!(!calls.contains("--system"), "{calls}");
+}
+
+/// A parent directory can be on a disk that is not mounted. A link that works changes nothing.
+#[test]
+fn flatpak_behind_a_broken_link_is_not_empty() {
+    for (scope, link) in [
+        ("user", USER),
+        ("user", "home/.local/share"),
+        ("system", SYSTEM),
+    ] {
+        let host = flatpak_host();
+        fs::remove_dir_all(host.path(link)).unwrap();
+        symlink(host.path("work/disk"), host.path(link)).unwrap();
+        let scan = host.scan(Collector::Flatpak);
+        assert!(scope_items(&scan, scope, "failed", &["items-unreadable"]).is_empty());
+
+        fs::create_dir(host.path("work/disk")).unwrap();
+        let scan = host.scan(Collector::Flatpak);
+        assert!(scope_items(&scan, scope, "complete", &[]).is_empty());
+    }
+}
+
+/// An origin is a name. A path in its place would show a private directory.
+#[test]
+fn flatpak_path_as_origin_is_withheld() {
+    let host = flatpak_host();
+    let row = "org.example.Editor\t1.2.0\tstable\tx86_64\t/home/private-user/repo";
+    flatpak(&host, row, EDITOR_ROW);
+    let scan = host.scan(Collector::Flatpak);
+    let items = scope_items(&scan, "system", "partial", &["value-withheld"]);
+    assert_eq!(items[0]["state"]["origin"], "withheld");
+    assert!(!scan.text.contains("private-user"), "{}", scan.text);
 }
 
 #[test]

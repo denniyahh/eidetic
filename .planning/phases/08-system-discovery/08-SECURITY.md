@@ -54,7 +54,7 @@ source_commit: 9b29b41d55602d04e83f69347496480b01915977
 | T-08-27 | medium | mitigate | Six properties with recorded controls. | closed |
 | T-08-28 | medium | mitigate | `phase08_prop_parsers` and `phase08_prop_rpm_ostree_requests`. | closed |
 | T-08-29 | high | mitigate | The host check keeps output in memory and prints status metadata only. | closed |
-| T-08-30 | medium | mitigate | Each CI step fails on zero passed tests. Checked locally, no hosted run yet. | closed |
+| T-08-30 | medium | mitigate | Each CI step fails on zero passed tests. Checked locally, and in the hosted run of PR 14 at `4d17ad5`, where every step had a nonzero count. | closed |
 | T-08-31 | low | mitigate | The probe notes no longer recommend Homebrew commands (`1d4e5a5`, workspace only). | closed |
 | T-08-SC | low | mitigate | `Cargo.toml` and `Cargo.lock` are unchanged. | closed |
 

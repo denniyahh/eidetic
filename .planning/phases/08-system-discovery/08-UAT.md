@@ -41,4 +41,13 @@ pending: 0
 skipped: 0
 blocked: 0
 
+## Host check after the external review
+
+- run: 2026-12-25T13:06:26Z by the driving agent, on the Fedora host
+- code: `67fe2ef` (checkout `f5e0f2f`, which adds only review notes), release build
+- command: `ude scan --root <this repository> --format json`, twice, read in memory only
+- result: exit 0 and 0; stderr empty both times; digests equal
+- rows: 10 complete, 1 partial (mise, items-unreadable), 1 unsupported (node, provider-missing), the same as before the review fixes
+- saved: no inventory
+
 ## Gaps

@@ -2,39 +2,39 @@
 gsd_state_version: "1.0"
 milestone: v0.1
 milestone_name: Discovery and Version Control
-current_phase: 08
-current_phase_name: System discovery
-status: verifying
-stopped_at: Completed 08-10-PLAN.md
-last_updated: "2026-12-25T11:10:54.338Z"
-last_activity: 2026-12-24
-last_activity_desc: Phase 08 execution started
-state_head: 76b3e39775204bc29bf5aba99fbde07927374219
+current_phase: 9
+current_phase_name: Snapshots and history
+status: planning
+stopped_at: Phase 08 complete, ready to plan Phase 9
+last_updated: "2026-12-25T13:07:35.520Z"
+last_activity: 2026-12-25
+last_activity_desc: Phase 08 complete, transitioned to Phase 9
+state_head: ae32fec56ddc49fca28cbdefeb7ef9f0d5316a6d
 progress:
   total_phases: 9
-  completed_phases: 3
+  completed_phases: 4
   total_plans: 19
   completed_plans: 19
-  percent: 33
+  percent: 44
 ---
 
 # Project State
 
 ## Project Reference
 
-See [PROJECT.md](PROJECT.md), updated 2026-12-23, and the [milestone strategy](MILESTONE-STRATEGY.md).
+See [PROJECT.md](PROJECT.md), updated 2026-12-25, and the [milestone strategy](MILESTONE-STRATEGY.md).
 
 **Core value** Developers can understand what changed and decide what to reproduce before modifying a target.
 
-**Current focus** System discovery.
+**Current focus** Snapshots and history.
 
 ## Current Position
 
-Phase: 08 (System discovery) — EXECUTING
-Plan: 10 of 10
-Status: Phase complete — ready for verification
-Last activity: 2026-12-24 — Phase 08 execution started
-Progress: [████████████████████] 9/9 plans ([███░░░░░░░] 33% of phases)
+Phase: 9 — Snapshots and history
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-25 — Phase 08 complete, transitioned to Phase 9
+Progress: [████████████████████] 9/9 plans ([████░░░░░░] 44% of phases)
 
 ## Decisions
 
@@ -117,7 +117,7 @@ Progress: [████████████████████] 9/9 pla
 ## Session Continuity
 
 Last session: 2026-12-25T02:50:23.611Z
-Stopped at: Completed 08-10-PLAN.md
+Stopped at: Phase 08 complete, ready to plan Phase 9
 Resume file: None
 
 The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEOUT.md) records the merged implementation and verification. The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) retains the earlier DevFlow history.

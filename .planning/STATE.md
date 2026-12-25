@@ -6,10 +6,10 @@ current_phase: 08
 current_phase_name: System discovery
 status: verifying
 stopped_at: Completed 08-10-PLAN.md
-last_updated: "2026-12-25T04:19:09.623Z"
+last_updated: "2026-12-25T11:10:54.338Z"
 last_activity: 2026-12-24
 last_activity_desc: Phase 08 execution started
-state_head: 8450644c6a6ef118106127d02494ea212e653540
+state_head: 76b3e39775204bc29bf5aba99fbde07927374219
 progress:
   total_phases: 9
   completed_phases: 3
@@ -106,6 +106,7 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 08]: [auto] Refuse tools below /home, /var/home and /root as well as HOME and the Homebrew prefix — A deny list by HOME alone fails open when HOME is unset or points elsewhere, and the command tests need fake tools outside system directories
 - [Phase 08]: [auto] Report Homebrew and mise links that lead outside their directory as items-unreadable — A complete row must not hide a skipped version; this replaces the documented mise gap
 - [Phase 08]: [auto] Capture the Phase 08 summaries into MemPalace at phase close and not from the linked worktree — Drawers keep the source path, and the worktree is removed after the merge. The review fixes were already filed from there and need the same check
+- [Phase 08]: [auto] Rename the ude binary to eidetic after the phase 08 PR merges, tracked in issue 15, to avoid conflicts with the open branch
 
 ### Quick Tasks Completed
 

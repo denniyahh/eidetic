@@ -10,7 +10,7 @@ source_commit: 9b29b41d55602d04e83f69347496480b01915977
 
 # Phase 08 Security
 
-`threats_open` counts open threats of high severity or above, which is the blocking level. One medium risk waits for the operator.
+`threats_open` counts open threats of high severity or above, which is the blocking level. No threat is open. The operator accepted the one medium risk on 2026-12-25.
 
 ## Trust Boundaries
 
@@ -44,7 +44,7 @@ source_commit: 9b29b41d55602d04e83f69347496480b01915977
 | T-08-17 | medium | mitigate | Regular files only, with byte and entry limits. | closed |
 | T-08-18 | high | mitigate | `flatpak list` is compared with the directories. The review found the same kind of gap for rpm-ostree, Homebrew and mise, fixed in `a0c3ee5` and `92942e3`. | closed |
 | T-08-19 | high | mitigate | Version managers are never run. Recording fakes in `src/scan/tests/tools.rs`. | closed |
-| T-08-20 | medium | accept | The scan runs the `bin/rustc --version` of each real toolchain in the home, from `/` with a cleared environment. Linked toolchains are not run: `runtime_linked_toolchain_is_not_run`. The operator has not accepted this yet. | open, below the high threshold (non-blocking) |
+| T-08-20 | medium | accept | The scan runs the `bin/rustc --version` of each real toolchain in the home, from `/` with a cleared environment. Linked toolchains are not run: `runtime_linked_toolchain_is_not_run`. The operator accepted this on 2026-12-25. | closed |
 | T-08-21 | medium | mitigate | Private Flatpak cache, and no call that would create a repository. | closed |
 | T-08-22 | high | mitigate | Unit instances are reduced to templates before any item is built. | closed |
 | T-08-23 | high | mitigate | Links are not followed, files are not opened and paths are shown as labels. | closed |
@@ -62,12 +62,13 @@ source_commit: 9b29b41d55602d04e83f69347496480b01915977
 
 | Risk | Threat | Rationale | Accepted by | Date |
 |---|---|---|---|---|
-| Running the user's own compiler | T-08-20 | Proposed in 08-06-PLAN.md: the user already runs the same file with the same rights | Pending: the operator has been asked | |
+| Running the user's own compiler | T-08-20 | Proposed in 08-06-PLAN.md: the user already runs the same file with the same rights | Dennis Kim (operator), in the session chat | 2026-12-25 |
 
 ## Security Audit Trail
 
 | Date | Threats | Closed | Open | Scope |
 |---|---:|---:|---:|---|
 | 2026-12-25 | 32 | 31 | 1 | Planned register at ASVS level 1. An independent agent read the source and named tests at `a76c79c`. The orchestrator updated T-08-08, T-08-13 and T-08-18 after the code review fixes |
+| 2026-12-25 | 32 | 32 | 0 | The operator accepted T-08-20 |
 
 The auditor read the tests and did not run them. The full suite passed at `9b29b41` with 997 tests.

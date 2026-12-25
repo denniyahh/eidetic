@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 1
+open_count: 0
 waived_count: 0
-fixed_count: 3
+fixed_count: 4
 total_count: 4
-last_updated: 2026-12-25T02:50:25.404Z
+last_updated: 2026-12-25T11:10:39.611Z
 ---
 
 # Broken Windows Ledger
@@ -18,7 +18,7 @@ last_updated: 2026-12-25T02:50:25.404Z
 | 1 | 05 | unrun-verify | src/taxonomy/relationships.rs |  | Mutation testing remains unverified because automatic approval review denied the Mac source transfer. | fixed |  | 2026-12-13T14:01:41.567Z | 2026-12-13T15:01:19.149Z |
 | 2 | 08 | stub | src/scan/report.rs |  | Coverage reasons are always an empty list. Plan 08-02 adds the typed reasons. | fixed |  | 2026-12-24T19:50:21.893Z | 2026-12-24T20:22:16.475Z |
 | 3 | 08 | stub | src/records/live.rs |  | withheld_values and duplicate_identities are always 0. Plan 08-04 fills them. | fixed |  | 2026-12-24T19:50:22.357Z | 2026-12-24T20:49:26.822Z |
-| 4 | 08 | unrun-verify | .github/workflows/property-tests.yml |  | The property-tests run on GitHub with nonzero counts for the Phase 8 filters has not happened, because plan 08-10 does not push | open |  | 2026-12-25T02:50:25.404Z |  |
+| 4 | 08 | unrun-verify | .github/workflows/property-tests.yml |  | The property-tests run on GitHub with nonzero counts for the Phase 8 filters has not happened, because plan 08-10 does not push | fixed |  | 2026-12-25T02:50:25.404Z | 2026-12-25T11:10:39.611Z |
 
 ````json
 [
@@ -68,10 +68,10 @@ last_updated: 2026-12-25T02:50:25.404Z
     "file": ".github/workflows/property-tests.yml",
     "line": null,
     "description": "The property-tests run on GitHub with nonzero counts for the Phase 8 filters has not happened, because plan 08-10 does not push",
-    "status": "open",
+    "status": "fixed",
     "reason": "",
     "recorded_at": "2026-12-25T02:50:25.404Z",
-    "resolved_at": null,
+    "resolved_at": "2026-12-25T11:10:39.611Z",
     "milestone": "v0.1"
   }
 ]

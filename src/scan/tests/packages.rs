@@ -4,8 +4,8 @@ use crate::records::live::Collector;
 use crate::scan::coverage::CoverageReason;
 use crate::scan::engine::Budget;
 use crate::scan::host::{EntryKind, Reasons, collect_entries};
-use crate::scan::tests::Scan;
 use crate::scan::tests::support::{Denied, FakeHost};
+use crate::scan::tests::{Scan, registered};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -714,6 +714,48 @@ fn tool_boundary_skips_shims() {
     }
     assert!(host.calls("real").is_some(), "the real tool runs");
     assert_coverage(&scan, "complete", &[]);
+}
+
+/// HOME and HOMEBREW_PREFIX can point away from the directories that PATH names.
+#[test]
+fn tool_boundary_refuses_every_home() {
+    let answer = print(&status(&["example-tool"], &[], &[]));
+    for place in [
+        "system/home/example/shims",
+        "system/var/home/example/shims",
+        "system/root/shims",
+        "system/home/linuxbrew/.linuxbrew/bin",
+    ] {
+        for home in [None, Some("work")] {
+            let mut host = FakeHost::new();
+            let script = format!("{}; {answer}", record(&host, "shim"));
+            host.script(&format!("{place}/rpm-ostree"), &script);
+            host.set("PATH", host.path(place));
+            host.set("HOMEBREW_PREFIX", host.path("prefix"));
+            let scan = Scan::of(&registered(Collector::RpmOstree), || {
+                let mut env = host.env();
+                env.home = home.map(|home| host.path(home));
+                env
+            });
+            assert_eq!(
+                host.calls("shim"),
+                None,
+                "a program in {place} never runs with the home {home:?}"
+            );
+            assert_coverage(&scan, "unsupported", &["provider-missing"]);
+        }
+    }
+
+    // Fedora Atomic links `/root` to `/var/roothome`.
+    let mut host = FakeHost::new();
+    fs::create_dir_all(host.path("system/var/roothome")).unwrap();
+    symlink("var/roothome", host.path("system/root")).unwrap();
+    let script = format!("{}; {answer}", record(&host, "shim"));
+    host.script("system/var/roothome/shims/rpm-ostree", &script);
+    host.set("PATH", host.path("system/var/roothome/shims"));
+    let scan = host.scan(Collector::RpmOstree);
+    assert_eq!(host.calls("shim"), None, "a linked home is refused too");
+    assert_coverage(&scan, "unsupported", &["provider-missing"]);
 }
 
 const SYSTEM: &str = "system/var/lib/flatpak";

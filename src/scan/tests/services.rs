@@ -302,15 +302,31 @@ fn services_bad_output_is_failed() {
         "description": MARKER,
     }]);
     let host = FakeHost::new();
-    host.script(
-        "bin/systemctl",
-        &format!("{}; exit 1", print(&odd.to_string())),
-    );
+    host.script("bin/systemctl", &print(&odd.to_string()));
     let scan = scan(&host);
     let state = state(&scan, "example-odd.path");
     assert_eq!(state["state"], json!({"known": "example-state"}));
     assert_eq!(state["preset"], "unknown");
     assert_coverage(&scan, "complete", &[], 0);
+}
+
+/// The rows are real, but a tool that failed may have left some out.
+#[test]
+fn services_failed_listing_is_partial() {
+    let unit = row("example-tool.service", "enabled", None);
+    for (rows, count) in [(json!([unit]), 1), (json!([]), 0)] {
+        let host = FakeHost::new();
+        let script = format!("{}; echo {MARKER} >&2; exit 1", print(&rows.to_string()));
+        host.script("bin/systemctl", &script);
+        let scan = scan(&host);
+        assert_eq!(
+            scan.coverage()["status"],
+            "partial",
+            "a failed listing is not complete"
+        );
+        assert_coverage(&scan, "partial", &["provider-error"], 0);
+        assert_eq!(names(&scan).len(), count, "the rows are kept");
+    }
 }
 
 /// A name that cannot be split is counted, because all of it could be private.

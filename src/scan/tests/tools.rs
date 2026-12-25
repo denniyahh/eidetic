@@ -150,6 +150,78 @@ fn homebrew_skips_linked_formulae() {
     assert_coverage(&scan, "complete", &[]);
 }
 
+/// Only a link to another entry of the same directory is a second name for something listed.
+#[test]
+fn homebrew_links_that_lead_elsewhere_are_partial() {
+    for (link, versions) in [
+        ("Cellar/example-moved", json!({"known": ["1.0"]})),
+        ("Caskroom/example-moved", json!({"known": ["1.0"]})),
+        ("Cellar/example-tool/2.0", json!("unknown")),
+        ("Caskroom/example-tool/2.0", json!("unknown")),
+    ] {
+        for target in ["work/example-moved", "work/absent", PREFIX] {
+            let host = FakeHost::new();
+            formula(&host, "example-tool", "1.0", &requested());
+            cask(&host, "example-tool", "1.0", &requested());
+            host.file("work/example-moved/1.0/example", "");
+            symlink(host.path(target), host.path(PREFIX).join(link)).unwrap();
+            let scan = scan(&host);
+            assert_eq!(
+                scan.coverage()["status"],
+                "partial",
+                "a link that leads elsewhere lowers the coverage: {link} to {target}"
+            );
+            assert_coverage(&scan, "partial", &["items-unreadable"]);
+            assert_eq!(names(&scan), ["example-tool", "example-tool"]);
+            let class = if link.starts_with("Cellar") {
+                "development-tools"
+            } else {
+                "applications"
+            };
+            let changed = scan
+                .rows("items")
+                .iter()
+                .find(|item| item["class"] == class);
+            assert_eq!(changed.unwrap()["state"]["versions"], versions, "{link}");
+            assert!(!scan.text.contains("example-moved"), "{}", scan.text);
+        }
+    }
+}
+
+/// A formula whose only version is such a link is still installed.
+#[test]
+fn homebrew_formula_with_only_a_link_is_listed() {
+    let host = FakeHost::new();
+    fs::create_dir_all(host.path(PREFIX).join("Cellar/example-tool")).unwrap();
+    let version = host.path(PREFIX).join("Cellar/example-tool/1.0");
+    symlink(host.path("work"), version).unwrap();
+    let scan = scan(&host);
+    assert_eq!(names(&scan), ["example-tool"], "the formula is listed");
+    assert_eq!(state(&scan, "example-tool")["versions"], "unknown");
+    assert_eq!(state(&scan, "example-tool")["requested"], "unknown");
+    assert_coverage(&scan, "partial", &["items-unreadable"]);
+}
+
+#[test]
+fn homebrew_links_inside_a_rack_are_aliases() {
+    let host = FakeHost::new();
+    formula(&host, "example-tool", "1.0", &requested());
+    cask(&host, "example-app", "1.0", &requested());
+    let prefix = host.path(PREFIX);
+    symlink("1.0", prefix.join("Cellar/example-tool/current")).unwrap();
+    symlink("1.0", prefix.join("Caskroom/example-app/latest")).unwrap();
+    symlink("example-app", prefix.join("Caskroom/example-old")).unwrap();
+    // The prefix itself may be reached through a link.
+    fs::rename(prefix.join("Cellar"), host.path("work/Cellar")).unwrap();
+    symlink(host.path("work/Cellar"), prefix.join("Cellar")).unwrap();
+    let scan = scan(&host);
+    assert_eq!(names(&scan), ["example-app", "example-tool"]);
+    for name in names(&scan) {
+        assert_eq!(state(&scan, name)["versions"], json!({"known": ["1.0"]}));
+    }
+    assert_coverage(&scan, "complete", &[]);
+}
+
 /// An empty directory stays behind when a formula is removed by hand. Homebrew does not list
 /// it either.
 #[test]
@@ -629,6 +701,33 @@ fn runtime_mise_versions() {
     assert_eq!(names(&host.scan(Collector::Mise)), ["example-data"]);
     host.set("MISE_DATA_DIR", host.path("work/mise"));
     assert_eq!(names(&host.scan(Collector::Mise)), ["example-mise"]);
+}
+
+/// A version can be linked to a directory that another tool manages.
+#[test]
+fn runtime_mise_links_that_lead_elsewhere_are_partial() {
+    for (link, versions) in [
+        ("example-linked", json!({"known": ["24.2.0"]})),
+        ("node/system", json!("unknown")),
+    ] {
+        for target in ["work", "work/absent"] {
+            let host = FakeHost::new();
+            mise(&host, "node", "24.2.0");
+            let installs = host.path(INSTALLS);
+            symlink("./24.2.0", installs.join("node/latest")).unwrap();
+            assert_coverage(&host.scan(Collector::Mise), "complete", &[]);
+            symlink(host.path(target), installs.join(link)).unwrap();
+            let scan = host.scan(Collector::Mise);
+            assert_eq!(
+                scan.coverage()["status"],
+                "partial",
+                "a link that leads elsewhere lowers the coverage: {link} to {target}"
+            );
+            assert_coverage(&scan, "partial", &["items-unreadable"]);
+            assert_eq!(names(&scan), ["node"]);
+            assert_eq!(state(&scan, "node")["versions"], versions, "{link}");
+        }
+    }
 }
 
 #[test]

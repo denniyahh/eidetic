@@ -4,17 +4,17 @@ milestone: v0.1
 milestone_name: Discovery and Version Control
 current_phase: 08
 current_phase_name: System discovery
-status: executing
-stopped_at: Completed 08-09-PLAN.md
-last_updated: "2026-12-25T02:15:50.503Z"
+status: verifying
+stopped_at: Completed 08-10-PLAN.md
+last_updated: "2026-12-25T02:50:24.322Z"
 last_activity: 2026-12-24
 last_activity_desc: Phase 08 execution started
-state_head: b15681dbb5956e67d714322cef6c712556c229ae
+state_head: 0f8af2486e08e20edcf008a8f6a2e23af3ca6d65
 progress:
   total_phases: 9
   completed_phases: 3
   total_plans: 19
-  completed_plans: 18
+  completed_plans: 19
   percent: 33
 ---
 
@@ -32,7 +32,7 @@ See [PROJECT.md](PROJECT.md), updated 2026-12-23, and the [milestone strategy](M
 
 Phase: 08 (System discovery) — EXECUTING
 Plan: 10 of 10
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-24 — Phase 08 execution started
 Progress: [████████████████████] 9/9 plans ([███░░░░░░░] 33% of phases)
 
@@ -99,6 +99,9 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 08]: [auto] Reverse the records of the raw capture as well as the collector items in the order property — The live capture sorts its items before the encoding does, so shuffled items alone cannot detect a missing sort.
 - [Phase 08]: [auto] Let the test screen reject one form of the marker and leave other rejected text to the identifier rules — The loss of either privacy check is then found.
 - [Phase 08]: [auto] Check Flatpak rows on generated tables of three to seven fields — Edits of single bytes almost never add a field.
+- [Phase 08]: [auto] Require a specification table row for each collector scope, coverage reason and status — The same names in the prose hid a missing row.
+- [Phase 08]: [auto] Compare the documented time limit and evidence source of each collector with the registry — These values can then not fall behind the code.
+- [Phase 08]: [auto] Document that the scan digest covers items and not coverage — Equal digests alone do not show that two scans read the same sources.
 
 ### Quick Tasks Completed
 
@@ -108,8 +111,8 @@ Progress: [████████████████████] 9/9 pla
 
 ## Session Continuity
 
-Last session: 2026-12-25T02:15:50.082Z
-Stopped at: Completed 08-09-PLAN.md
+Last session: 2026-12-25T02:50:23.611Z
+Stopped at: Completed 08-10-PLAN.md
 Resume file: None
 
 The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEOUT.md) records the merged implementation and verification. The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) retains the earlier DevFlow history.
@@ -133,3 +136,4 @@ The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEO
 | Phase 08 P07 | 54min | 2 tasks | 8 files |
 | Phase 08 P08 | 23min | 2 tasks | 7 files |
 | Phase 08 P09 | 20min | 2 tasks | 1 files |
+| Phase 08 P10 | 25min | 3 tasks | 8 files |

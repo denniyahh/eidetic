@@ -20,8 +20,8 @@
 
 ### System discovery
 
-- [ ] **SCAN-01**: Read-only Fedora collectors cover requested layers, applications, tools, runtimes, selected configuration, project manifests, directory presence and user services.
-- [ ] **SCAN-02**: Expose selectable scopes, exclusions, provenance, unclassified observations and per-collector coverage. A failed collector leaves other results usable.
+- [x] **SCAN-01**: Read-only Fedora collectors cover requested layers, applications, tools, runtimes, selected configuration, project manifests, directory presence and user services.
+- [x] **SCAN-02**: Expose selectable scopes, exclusions, provenance, unclassified observations and per-collector coverage. A failed collector leaves other results usable.
 
 ### Snapshots and history
 
@@ -67,8 +67,8 @@ No installation or remediation of target software, unattended publication, raw c
 | PROF-02 | Phase 6 | Complete |
 | DATA-01 | Phase 7 | Complete |
 | DATA-02 | Phase 7 | Complete |
-| SCAN-01 | Phase 8 | Pending |
-| SCAN-02 | Phase 8 | Pending |
+| SCAN-01 | Phase 8 | Complete |
+| SCAN-02 | Phase 8 | Complete |
 | HIST-01 | Phase 9 | Pending |
 | HIST-02 | Phase 9 | Pending |
 | DIFF-01 | Phase 10 | Pending |

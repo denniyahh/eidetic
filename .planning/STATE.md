@@ -5,16 +5,16 @@ milestone_name: Discovery and Version Control
 current_phase: 08
 current_phase_name: System discovery
 status: executing
-stopped_at: Completed 08-06-PLAN.md
-last_updated: "2026-12-25T00:03:15.632Z"
+stopped_at: Completed 08-07-PLAN.md
+last_updated: "2026-12-25T01:18:36.336Z"
 last_activity: 2026-12-24
 last_activity_desc: Phase 08 execution started
-state_head: edcaaab6858fcc1ed58e6dacfe7938024b2a5462
+state_head: da17f9da5ba78cdd9a2cedea320daf66ce95d574
 progress:
   total_phases: 9
   completed_phases: 3
   total_plans: 19
-  completed_plans: 15
+  completed_plans: 16
   percent: 33
 ---
 
@@ -31,7 +31,7 @@ See [PROJECT.md](PROJECT.md), updated 2026-12-23, and the [milestone strategy](M
 ## Current Position
 
 Phase: 08 (System discovery) — EXECUTING
-Plan: 7 of 10
+Plan: 8 of 10
 Status: Ready to execute
 Last activity: 2026-12-24 — Phase 08 execution started
 Progress: [████████████████████] 9/9 plans ([███░░░░░░░] 33% of phases)
@@ -88,6 +88,11 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 08]: [auto] Report applications on disk without a Flatpak repository as partial with count-mismatch — The scope is not empty, and the tool would create a repository if it ran.
 - [Phase 08]: [auto] Keep the rustup scope complete when a linked toolchain has an unknown version — It was seen and is left unrun on purpose.
 - [Phase 08]: [auto] Report the Flatpak user scope, rustup and mise as failed when they depend on a home that cannot be examined — Nothing below such a home can be called missing.
+- [Phase 08]: [auto] Count each withheld unit instance in the coverage row next to the instance-withheld reason — The row would otherwise say that nothing was withheld.
+- [Phase 08]: [auto] Report the projects scope as failed when no root could be read or the home is unknown — An empty partial scope would hide that nothing was read.
+- [Phase 08]: [auto] Walk a root inside another root too and label its files by the outer root — The inner root reaches deeper, and each file must appear once.
+- [Phase 08]: [auto] Leave refused roots out of the root numbers — Numbering them would let a label repeat part of an absolute path.
+- [Phase 08]: [auto] Check --root even when the projects collector is excluded — A wrong path is then always an error.
 
 ### Quick Tasks Completed
 
@@ -97,8 +102,8 @@ Progress: [████████████████████] 9/9 pla
 
 ## Session Continuity
 
-Last session: 2026-12-25T00:03:14.188Z
-Stopped at: Completed 08-06-PLAN.md
+Last session: 2026-12-25T01:18:35.804Z
+Stopped at: Completed 08-07-PLAN.md
 Resume file: None
 
 The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEOUT.md) records the merged implementation and verification. The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) retains the earlier DevFlow history.
@@ -119,3 +124,4 @@ The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEO
 | Phase 08 P03 | 28min | 2 tasks | 7 files |
 | Phase 08 P05 | 81min | 2 tasks | 12 files |
 | Phase 08 P06 | 48min | 2 tasks | 7 files |
+| Phase 08 P07 | 54min | 2 tasks | 8 files |

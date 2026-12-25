@@ -80,7 +80,7 @@ impl ScanEnv {
             system_root: PathBuf::from("/"),
             roots: env::current_dir()
                 .map(|directory| vec![directory])
-                .map_err(|_| CoverageReason::AccessDenied),
+                .map_err(|error| host::FileIssue::from(error).directory_reason()),
             vars: HOST_VARS
                 .into_iter()
                 .filter_map(|name| Some((name, env::var_os(name)?)))

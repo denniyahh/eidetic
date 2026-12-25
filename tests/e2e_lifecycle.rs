@@ -2055,6 +2055,41 @@ fn test_scan_cli_invalid_input() {
     }
 }
 
+/// A removed working directory is not a permission problem.
+#[cfg(target_os = "linux")]
+#[test]
+fn test_scan_cli_removed_working_directory() {
+    let host = scan_host();
+    let root = host.path();
+    let removed = root.join("removed");
+    fs::create_dir(&removed).unwrap();
+    let scan = scan_command(root);
+    let mut command = Command::new("/bin/sh");
+    command
+        .args(["-c", "/bin/rmdir ../removed && exec \"$@\"", "sh"])
+        .arg(scan.get_program())
+        .args(scan.get_args())
+        .args(["--include", "projects", "--format", "json"])
+        .env_clear()
+        .envs(
+            scan.get_envs()
+                .filter_map(|(name, value)| Some((name, value?))),
+        )
+        .current_dir(&removed)
+        .stdin(Stdio::null());
+    let output = bounded_fixture_output(command);
+    assert!(output.status.success(), "{}", outputs(&output));
+    assert!(!removed.exists(), "the directory is gone");
+    let report = serde_json::from_slice(&output.stdout).expect("JSON report");
+    let projects = scan_rows(&report, "coverage", "projects");
+    assert_eq!(projects[0]["status"], "failed");
+    assert_eq!(
+        projects[0]["reasons"],
+        serde_json::json!(["items-unreadable"]),
+        "a removed directory is not a denied one"
+    );
+}
+
 /// Every write to this device fails.
 #[cfg(target_os = "linux")]
 #[test]

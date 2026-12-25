@@ -14,6 +14,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 use std::time::Duration;
 
 const MARKER: &str = "private-marker";
@@ -380,6 +381,29 @@ fn projects_root_flag_replaces_the_working_directory() {
     assert_eq!(with_roots(&[]), Ok(vec![host.path("work")]));
     let canonical = fs::canonicalize(host.path("system")).unwrap();
     assert_eq!(with_roots(&[host.path("linked")]), Ok(vec![canonical]));
+}
+
+/// A root can be on a mount that does not answer. That must cost only the projects, so the
+/// collector gets the path as it was given and ends at its own limit.
+#[test]
+fn projects_stalled_root_does_not_hold_up_the_scan() {
+    let host = FakeHost::new();
+    symlink(host.path("system"), host.path("linked")).unwrap();
+    // It answers long after the limit, and then with an error.
+    let stalled = |_: &[PathBuf]| {
+        thread::sleep(Duration::from_secs(10));
+        Err("scan.invalid-root")
+    };
+    let given = [host.path("linked"), PathBuf::from("src")];
+    let env = host
+        .env()
+        .with_roots_by(&given, Duration::from_millis(10), stalled);
+    let below_cwd = std::env::current_dir().unwrap().join("src");
+    assert_eq!(
+        env.map(|env| env.roots),
+        Ok(Ok(vec![host.path("linked"), below_cwd])),
+        "a root that does not answer keeps its absolute path"
+    );
 }
 
 #[test]

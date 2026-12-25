@@ -2,39 +2,39 @@
 gsd_state_version: "1.0"
 milestone: v0.1
 milestone_name: Discovery and Version Control
-current_phase: 08
-current_phase_name: System discovery
-status: executing
-stopped_at: Phase 08 context gathered
-last_updated: "2026-12-24T19:30:31.438Z"
-last_activity: 2026-12-23
-last_activity_desc: Phase 07 complete, transitioned to Phase 8
-state_head: 1f780d5de45133473f7814efae2c2f0eb089e0f1
+current_phase: 9
+current_phase_name: Snapshots and history
+status: planning
+stopped_at: Phase 08 complete, ready to plan Phase 9
+last_updated: "2026-12-25T13:07:35.520Z"
+last_activity: 2026-12-25
+last_activity_desc: Phase 08 complete, transitioned to Phase 9
+state_head: ae32fec56ddc49fca28cbdefeb7ef9f0d5316a6d
 progress:
   total_phases: 9
-  completed_phases: 3
+  completed_phases: 4
   total_plans: 19
-  completed_plans: 9
-  percent: 33
+  completed_plans: 19
+  percent: 44
 ---
 
 # Project State
 
 ## Project Reference
 
-See [PROJECT.md](PROJECT.md), updated 2026-12-23, and the [milestone strategy](MILESTONE-STRATEGY.md).
+See [PROJECT.md](PROJECT.md), updated 2026-12-25, and the [milestone strategy](MILESTONE-STRATEGY.md).
 
 **Core value** Developers can understand what changed and decide what to reproduce before modifying a target.
 
-**Current focus** System discovery.
+**Current focus** Snapshots and history.
 
 ## Current Position
 
-Phase: 08 (System discovery) — READY TO EXECUTE
+Phase: 9 — Snapshots and history
 Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-23 — Phase 07 complete, transitioned to Phase 8
-Progress: [████████████████████] 9/9 plans ([███░░░░░░░] 33% of phases)
+Status: Ready to plan
+Last activity: 2026-12-25 — Phase 08 complete, transitioned to Phase 9
+Progress: [████████████████████] 9/9 plans ([████░░░░░░] 44% of phases)
 
 ## Decisions
 
@@ -72,6 +72,41 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 08]: [auto] Keep ScanEnv in src/scan/mod.rs — Tests need one constructor and the smaller layout avoids extra edits.
 - [Phase 08]: [auto] Run plan 08-09 after 08-08 — 08-08 may delete variants that the 08-09 property target compiles by path.
 - [Phase 08]: [auto] Execute Phase 08 sequentially in .worktrees/phase-08 on feature/phase-08 from workspace/denniyahh — The GSD default forks from main, which lacks the project code, and would replace the workspace branch at the repository root. This follows Phase 07.
+- [Phase 08]: [auto] Keep LiveState without a type parameter until plan 08-04 adds a state that holds an identifier — Rust rejects an unused type parameter, and the scan side never names the type with one.
+- [Phase 08]: [auto] Report a scope that no collector declared as failed — Only the five D-06 statuses can then be printed.
+- [Phase 08]: [auto] Report a home directory that does not exist as failed with home-unknown — An unmounted home would otherwise read as removed contents, which D-06 forbids.
+- [Phase 08]: [auto] Print NAME/SCOPE in the hint on a coverage row — The hint must leave out that row and no other. Item hints keep the collector name.
+- [Phase 08]: [auto] Leave out an item whose manifest name is unsafe and count it as a withheld identity — That state has no other fact to keep.
+- [Phase 08]: [auto] Store an empty version list as unknown — It names no version, and the contract version 2 encoding is costly to change later.
+- [Phase 08]: [auto] Flag capped output as truncated when a read fails — Output that was not read to its end must not look complete.
+- [Phase 08]: [auto] Report a collector whose thread cannot start as failed with collector-error — std::thread::spawn would panic and lose the whole report.
+- [Phase 08]: [auto] Accept output that a background process held open only when the tool exited with an accepted status and the output is whole — src/process.rs reports a timeout, a held pipe, truncation and the exit status separately, so the unsafe cases can be told apart.
+- [Phase 08]: [auto] Make rpm-ostree partial when rpm neither gives a version nor says a name is not installed — rpm also exits 1 when its database is broken.
+- [Phase 08]: [auto] Report a Homebrew request as unknown when a receipt is missing or silent and no other receipt states a request — A scan must not claim or rule out a request that the provider did not state.
+- [Phase 08]: [auto] Resolve the real home path inside each tool lookup — A stalled home must cost only the collectors that use it, not the whole scan.
+- [Phase 08]: [auto] Compare Flatpak rows with the deployed applications by ID, architecture and branch and not only by number — Equal numbers can hide a missing application.
+- [Phase 08]: [auto] Report applications on disk without a Flatpak repository as partial with count-mismatch — The scope is not empty, and the tool would create a repository if it ran.
+- [Phase 08]: [auto] Keep the rustup scope complete when a linked toolchain has an unknown version — It was seen and is left unrun on purpose.
+- [Phase 08]: [auto] Report the Flatpak user scope, rustup and mise as failed when they depend on a home that cannot be examined — Nothing below such a home can be called missing.
+- [Phase 08]: [auto] Count each withheld unit instance in the coverage row next to the instance-withheld reason — The row would otherwise say that nothing was withheld.
+- [Phase 08]: [auto] Report the projects scope as failed when no root could be read or the home is unknown — An empty partial scope would hide that nothing was read.
+- [Phase 08]: [auto] Walk a root inside another root too and label its files by the outer root — The inner root reaches deeper, and each file must appear once.
+- [Phase 08]: [auto] Leave refused roots out of the root numbers — Numbering them would let a label repeat part of an absolute path.
+- [Phase 08]: [auto] Check --root even when the projects collector is excluded — A wrong path is then always an error.
+- [Phase 08]: [auto] Key the fault matrix by collector and scope pair — A fault in one Flatpak scope must leave the other scope unchanged.
+- [Phase 08]: [auto] Add an unsafe package name as a ninth private input of the marker test — No other listed input reaches the raw labels that the report control prints.
+- [Phase 08]: [auto] Count an unsafe directory name as malformed and too many entries as oversized for the mise and projects collectors — These sources have names and entries but no file format.
+- [Phase 08]: [auto] Reverse the records of the raw capture as well as the collector items in the order property — The live capture sorts its items before the encoding does, so shuffled items alone cannot detect a missing sort.
+- [Phase 08]: [auto] Let the test screen reject one form of the marker and leave other rejected text to the identifier rules — The loss of either privacy check is then found.
+- [Phase 08]: [auto] Check Flatpak rows on generated tables of three to seven fields — Edits of single bytes almost never add a field.
+- [Phase 08]: [auto] Require a specification table row for each collector scope, coverage reason and status — The same names in the prose hid a missing row.
+- [Phase 08]: [auto] Compare the documented time limit and evidence source of each collector with the registry — These values can then not fall behind the code.
+- [Phase 08]: [auto] Document that the scan digest covers items and not coverage — Equal digests alone do not show that two scans read the same sources.
+- [Phase 08]: [auto] Fix all eight Phase 08 review findings before verification — CR-01 breaks the coverage promise and the rest are small
+- [Phase 08]: [auto] Refuse tools below /home, /var/home and /root as well as HOME and the Homebrew prefix — A deny list by HOME alone fails open when HOME is unset or points elsewhere, and the command tests need fake tools outside system directories
+- [Phase 08]: [auto] Report Homebrew and mise links that lead outside their directory as items-unreadable — A complete row must not hide a skipped version; this replaces the documented mise gap
+- [Phase 08]: [auto] Capture the Phase 08 summaries into MemPalace at phase close and not from the linked worktree — Drawers keep the source path, and the worktree is removed after the merge. The review fixes were already filed from there and need the same check
+- [Phase 08]: [auto] Rename the ude binary to eidetic after the phase 08 PR merges, tracked in issue 15, to avoid conflicts with the open branch
 
 ### Quick Tasks Completed
 
@@ -81,9 +116,9 @@ Progress: [████████████████████] 9/9 pla
 
 ## Session Continuity
 
-Last session: 2026-12-24T18:18:49.165Z
-Stopped at: Phase 08 context gathered
-Resume file: .planning/phases/08-system-discovery/08-CONTEXT.md
+Last session: 2026-12-25T02:50:23.611Z
+Stopped at: Phase 08 complete, ready to plan Phase 9
+Resume file: None
 
 The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEOUT.md) records the merged implementation and verification. The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) retains the earlier DevFlow history.
 
@@ -97,3 +132,13 @@ The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEO
 | Phase 06 P01 | 36min | 2 tasks | 6 files |
 | Phase 06 P02 | 14min | 2 tasks | 6 files |
 | Phase 06 P03 | 12min | 2 tasks | 5 files |
+| Phase 08 P01 | 15min | 2 tasks | 9 files |
+| Phase 08 P02 | 17min | 2 tasks | 9 files |
+| Phase 08 P04 | 23min | 2 tasks | 3 files |
+| Phase 08 P03 | 28min | 2 tasks | 7 files |
+| Phase 08 P05 | 81min | 2 tasks | 12 files |
+| Phase 08 P06 | 48min | 2 tasks | 7 files |
+| Phase 08 P07 | 54min | 2 tasks | 8 files |
+| Phase 08 P08 | 23min | 2 tasks | 7 files |
+| Phase 08 P09 | 20min | 2 tasks | 1 files |
+| Phase 08 P10 | 25min | 3 tasks | 8 files |

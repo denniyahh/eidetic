@@ -14,6 +14,28 @@ pub(super) const CURRENT_CONTRACT: Contract = Contract {
     normalization_version: 1,
 };
 
+/// The vocabulary of one record family. Fixture and live captures share the projection,
+/// comparison and encoding below and differ only in these types.
+pub(super) trait Schema: Clone + std::fmt::Debug + Ord {
+    const CONTRACT: Contract;
+    type Key: Clone + std::fmt::Debug + Ord + Serialize;
+    type Coverage: Clone + std::fmt::Debug + Ord + Serialize + From<Self::Key>;
+    type Revision: Clone + std::fmt::Debug + Eq + Serialize;
+    type Step: Clone + std::fmt::Debug + Eq + Serialize;
+}
+
+/// The closed version 1 vocabulary.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Fixture {}
+
+impl Schema for Fixture {
+    const CONTRACT: Contract = CURRENT_CONTRACT;
+    type Key = InstallationKey;
+    type Coverage = CoverageKey;
+    type Revision = Revision;
+    type Step = Step;
+}
+
 // The discriminants on the key enums below fix their order for canonical v1.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -72,10 +94,10 @@ pub(super) struct InstallationKey {
 }
 
 #[derive(Clone)]
-pub(super) struct RawInstallation {
-    pub(super) identity: IdentityEvidence,
-    pub(super) revision: RevisionEvidence,
-    pub(super) steps: Vec<Step>,
+pub(super) struct RawInstallation<S: Schema = Fixture> {
+    pub(super) identity: IdentityEvidence<S>,
+    pub(super) revision: RevisionEvidence<S>,
+    pub(super) steps: Vec<S::Step>,
     pub(super) settings: Vec<OpaqueSetting>,
 }
 
@@ -87,31 +109,31 @@ pub(super) enum OpaqueSetting {
 }
 
 #[derive(Clone)]
-pub(super) enum IdentityEvidence {
-    Approved(InstallationKey),
+pub(super) enum IdentityEvidence<S: Schema = Fixture> {
+    Approved(S::Key),
     Unresolved {
-        scope: CoverageKey,
+        scope: S::Coverage,
         _label: Option<String>,
     },
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum RevisionEvidence {
-    Observed(Revision),
+pub(super) enum RevisionEvidence<S: Schema = Fixture> {
+    Observed(S::Revision),
     KnownAbsent,
     Unknown,
 }
 
 #[derive(Clone)]
-pub(super) struct RawCapture {
+pub(super) struct RawCapture<S: Schema = Fixture> {
     pub(super) contract: Contract,
-    pub(super) installations: Vec<RawInstallation>,
+    pub(super) installations: Vec<RawInstallation<S>>,
     pub(super) artifacts: Vec<ArtifactCandidate>,
     pub(super) captured_at: u64,
     pub(super) usage: Option<u64>,
-    pub(super) diagnostics: Vec<DiagnosticCode>,
+    pub(super) diagnostics: Vec<DiagnosticCode<S>>,
     pub(super) raw_diagnostic: Option<String>,
-    pub(super) coverage: BTreeMap<CoverageKey, CoverageStatus>,
+    pub(super) coverage: BTreeMap<S::Coverage, CoverageStatus>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
@@ -133,7 +155,7 @@ impl From<InstallationKey> for CoverageKey {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum CoverageStatus {
+pub(crate) enum CoverageStatus {
     Complete,
     Excluded,
     Failed,
@@ -143,11 +165,11 @@ pub(super) enum CoverageStatus {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum DiagnosticCode {
+#[serde(rename_all = "snake_case", bound = "")]
+pub(super) enum DiagnosticCode<S: Schema = Fixture> {
     CollectorNotice,
-    UnknownRevision(InstallationKey),
-    UnresolvedIdentity(CoverageKey),
+    UnknownRevision(S::Key),
+    UnresolvedIdentity(S::Coverage),
     Omitted(OmissionReason),
 }
 
@@ -161,18 +183,18 @@ pub(super) enum OmissionReason {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum SafeReference {
-    CredentialSetting(InstallationKey),
+#[serde(rename_all = "snake_case", bound = "")]
+pub(super) enum SafeReference<S: Schema = Fixture> {
+    CredentialSetting(S::Key),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct ObservationEnvelope {
+pub(super) struct ObservationEnvelope<S: Schema = Fixture> {
     pub(super) captured_at: u64,
     pub(super) usage: Option<u64>,
-    pub(super) diagnostics: Vec<DiagnosticCode>,
-    pub(super) coverage: BTreeMap<CoverageKey, CoverageStatus>,
-    pub(super) references: Vec<SafeReference>,
+    pub(super) diagnostics: Vec<DiagnosticCode<S>>,
+    pub(super) coverage: BTreeMap<S::Coverage, CoverageStatus>,
+    pub(super) references: Vec<SafeReference<S>>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -189,11 +211,11 @@ pub(super) struct ChangeSummary {
     pub(super) uncertain: usize,
 }
 
-pub(super) struct CaptureComparison {
+pub(super) struct CaptureComparison<S: Schema = Fixture> {
     pub(super) before: CanonicalCapture,
     pub(super) after: CanonicalCapture,
-    pub(super) before_evidence: ObservationEnvelope,
-    pub(super) after_evidence: ObservationEnvelope,
+    pub(super) before_evidence: ObservationEnvelope<S>,
+    pub(super) after_evidence: ObservationEnvelope<S>,
     pub(super) changes: ChangeSummary,
 }
 
@@ -217,43 +239,56 @@ pub(super) struct ContractAxes {
 }
 
 impl Contract {
-    fn incompatible_axes(self) -> ContractAxes {
+    fn incompatible_axes(self, supported: Self) -> ContractAxes {
         ContractAxes {
-            representation: self.representation_version != CURRENT_CONTRACT.representation_version,
-            normalization: self.normalization_version != CURRENT_CONTRACT.normalization_version,
+            representation: self.representation_version != supported.representation_version,
+            normalization: self.normalization_version != supported.normalization_version,
         }
     }
 }
 
+/// A record that passed the projection. Only `project_capture` builds one.
 #[derive(Eq, PartialEq, Serialize)]
-struct CheckedRecord {
-    key: InstallationKey,
-    revision: Option<Revision>,
-    steps: Vec<Step>,
+#[serde(bound = "")]
+pub(super) struct CheckedRecord<S: Schema = Fixture> {
+    key: S::Key,
+    revision: Option<S::Revision>,
+    steps: Vec<S::Step>,
 }
 
-struct ProjectedCapture {
+impl<S: Schema> CheckedRecord<S> {
+    pub(super) fn key(&self) -> &S::Key {
+        &self.key
+    }
+
+    pub(super) fn revision(&self) -> Option<&S::Revision> {
+        self.revision.as_ref()
+    }
+}
+
+struct ProjectedCapture<S: Schema = Fixture> {
     contract: Contract,
-    records: Vec<CheckedRecord>,
-    envelope: ObservationEnvelope,
-    unknown_revisions: BTreeSet<InstallationKey>,
+    records: Vec<CheckedRecord<S>>,
+    envelope: ObservationEnvelope<S>,
+    unknown_revisions: BTreeSet<S::Key>,
 }
 
-impl ProjectedCapture {
-    fn confirms_absence(&self, key: InstallationKey) -> bool {
-        self.envelope.coverage.get(&key.into()) == Some(&CoverageStatus::Complete)
-            && !self.unknown_revisions.contains(&key)
+impl<S: Schema> ProjectedCapture<S> {
+    fn confirms_absence(&self, key: &S::Key) -> bool {
+        self.envelope.coverage.get(&key.clone().into()) == Some(&CoverageStatus::Complete)
+            && !self.unknown_revisions.contains(key)
     }
 }
 
 #[derive(Serialize)]
-struct CanonicalPayload<'a> {
+#[serde(bound = "")]
+struct CanonicalPayload<'a, S: Schema = Fixture> {
     representation_version: u16,
     normalization_version: u16,
-    records: Vec<&'a CheckedRecord>,
+    records: Vec<&'a CheckedRecord<S>>,
 }
 
-fn project_capture(input: &RawCapture) -> Result<ProjectedCapture, RecordError> {
+fn project_capture<S: Schema>(input: &RawCapture<S>) -> Result<ProjectedCapture<S>, RecordError> {
     let mut records = Vec::with_capacity(input.installations.len());
     let mut approved_keys = BTreeSet::new();
     let mut unknown_revisions = BTreeSet::new();
@@ -265,25 +300,25 @@ fn project_capture(input: &RawCapture) -> Result<ProjectedCapture, RecordError> 
         let key = match &installation.identity {
             IdentityEvidence::Approved(key) => {
                 coverage
-                    .entry((*key).into())
+                    .entry(key.clone().into())
                     .or_insert(CoverageStatus::Unavailable);
-                Some(*key)
+                Some(key)
             }
             IdentityEvidence::Unresolved { scope, .. } => {
                 let status = coverage
-                    .entry(*scope)
+                    .entry(scope.clone())
                     .or_insert(CoverageStatus::Unavailable);
                 if *status == CoverageStatus::Complete {
                     *status = CoverageStatus::Partial;
                 }
-                diagnostics.push(DiagnosticCode::UnresolvedIdentity(*scope));
+                diagnostics.push(DiagnosticCode::UnresolvedIdentity(scope.clone()));
                 None
             }
         };
         for setting in &installation.settings {
             let omission = match (key, setting) {
                 (Some(key), OpaqueSetting::Sensitive { .. }) => {
-                    references.push(SafeReference::CredentialSetting(key));
+                    references.push(SafeReference::CredentialSetting(key.clone()));
                     continue;
                 }
                 (None, OpaqueSetting::Sensitive { .. }) => OmissionReason::UnresolvedIdentity,
@@ -295,20 +330,20 @@ fn project_capture(input: &RawCapture) -> Result<ProjectedCapture, RecordError> 
         let Some(key) = key else {
             continue;
         };
-        if !approved_keys.insert(key) {
+        if !approved_keys.insert(key.clone()) {
             return Err(RecordError::DuplicateInstallation);
         }
-        let revision = match installation.revision {
-            RevisionEvidence::Observed(revision) => Some(revision),
+        let revision = match &installation.revision {
+            RevisionEvidence::Observed(revision) => Some(revision.clone()),
             RevisionEvidence::KnownAbsent => None,
             RevisionEvidence::Unknown => {
-                unknown_revisions.insert(key);
-                diagnostics.push(DiagnosticCode::UnknownRevision(key));
+                unknown_revisions.insert(key.clone());
+                diagnostics.push(DiagnosticCode::UnknownRevision(key.clone()));
                 continue;
             }
         };
         records.push(CheckedRecord {
-            key,
+            key: key.clone(),
             revision,
             steps: installation.steps.clone(),
         });
@@ -333,9 +368,9 @@ fn project_capture(input: &RawCapture) -> Result<ProjectedCapture, RecordError> 
     })
 }
 
-fn canonicalize(input: &ProjectedCapture) -> Result<CanonicalCapture, RecordError> {
+fn canonicalize<S: Schema>(input: &ProjectedCapture<S>) -> Result<CanonicalCapture, RecordError> {
     let mut records: Vec<_> = input.records.iter().collect();
-    records.sort_unstable_by_key(|record| record.key);
+    records.sort_unstable_by(|left, right| left.key.cmp(&right.key));
     let payload = CanonicalPayload {
         representation_version: input.contract.representation_version,
         normalization_version: input.contract.normalization_version,
@@ -348,19 +383,22 @@ fn canonicalize(input: &ProjectedCapture) -> Result<CanonicalCapture, RecordErro
     })
 }
 
-fn summarize_changes(before: &ProjectedCapture, after: &ProjectedCapture) -> ChangeSummary {
-    let old_records: BTreeMap<_, _> = before.records.iter().map(|row| (row.key, row)).collect();
-    let new_records: BTreeMap<_, _> = after.records.iter().map(|row| (row.key, row)).collect();
+fn summarize_changes<S: Schema>(
+    before: &ProjectedCapture<S>,
+    after: &ProjectedCapture<S>,
+) -> ChangeSummary {
+    let old_records: BTreeMap<_, _> = before.records.iter().map(|row| (&row.key, row)).collect();
+    let new_records: BTreeMap<_, _> = after.records.iter().map(|row| (&row.key, row)).collect();
     let keys: BTreeSet<_> = old_records
         .keys()
         .chain(new_records.keys())
+        .copied()
         .chain(&before.unknown_revisions)
         .chain(&after.unknown_revisions)
-        .copied()
         .collect();
     let mut changes = ChangeSummary::default();
     for key in keys {
-        match (old_records.get(&key), new_records.get(&key)) {
+        match (old_records.get(key), new_records.get(key)) {
             (Some(old), Some(new)) => changes.modified += usize::from(old != new),
             (None, Some(_)) if before.confirms_absence(key) => changes.added += 1,
             (Some(_), None) if after.confirms_absence(key) => changes.removed += 1,
@@ -370,12 +408,45 @@ fn summarize_changes(before: &ProjectedCapture, after: &ProjectedCapture) -> Cha
     changes
 }
 
-pub(super) fn compare_captures(
-    before: &RawCapture,
-    after: &RawCapture,
-) -> Result<CaptureComparison, RecordError> {
-    let before_axes = before.contract.incompatible_axes();
-    let after_axes = after.contract.incompatible_axes();
+/// One accepted capture: its canonical form, its evidence and its records sorted by key.
+pub(super) struct ObservedCapture<S: Schema = Fixture> {
+    pub(super) canonical: CanonicalCapture,
+    pub(super) envelope: ObservationEnvelope<S>,
+    pub(super) records: Vec<CheckedRecord<S>>,
+}
+
+/// Projects and canonicalizes a single capture. A contract mismatch reports the
+/// capture's contract on both sides, because there is no second capture.
+pub(super) fn observe_capture<S: Schema>(
+    input: &RawCapture<S>,
+) -> Result<ObservedCapture<S>, RecordError> {
+    let axes = input.contract.incompatible_axes(S::CONTRACT);
+    if axes != ContractAxes::default() {
+        return Err(RecordError::IncompatibleContract {
+            before: input.contract,
+            after: input.contract,
+            before_axes: axes,
+            after_axes: axes,
+        });
+    }
+    let mut projected = project_capture(input)?;
+    let canonical = canonicalize(&projected)?;
+    projected
+        .records
+        .sort_unstable_by(|left, right| left.key.cmp(&right.key));
+    Ok(ObservedCapture {
+        canonical,
+        envelope: projected.envelope,
+        records: projected.records,
+    })
+}
+
+pub(super) fn compare_captures<S: Schema>(
+    before: &RawCapture<S>,
+    after: &RawCapture<S>,
+) -> Result<CaptureComparison<S>, RecordError> {
+    let before_axes = before.contract.incompatible_axes(S::CONTRACT);
+    let after_axes = after.contract.incompatible_axes(S::CONTRACT);
     if before_axes != ContractAxes::default() || after_axes != ContractAxes::default() {
         return Err(RecordError::IncompatibleContract {
             before: before.contract,

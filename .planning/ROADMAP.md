@@ -13,7 +13,7 @@ Phases 5–13.
 - [x] **Phase 5: Taxonomy and component identity** — Give developers a stable vocabulary for comparing installations across targets. (completed 2026-12-13)
 - [x] **Phase 6: Profiles and targets** — Let users declare shared intent and explicit differences before a machine exists. (completed 2026-12-22)
 - [x] **Phase 7: Canonical representation and privacy** — Make equivalent content comparable and safe to retain. (completed 2026-12-23)
-- [ ] **Phase 8: System discovery** — Produce a useful inventory under current user permissions without setup.
+- [x] **Phase 8: System discovery** — Produce a useful inventory under current user permissions without setup. (completed 2026-12-25)
 - [ ] **Phase 9: Snapshots and history** — Save comparable observations that survive interruptions.
 - [ ] **Phase 10: Semantic diffs and profile editing** — Let developers explain and deliberately adopt changes.
 - [ ] **Phase 11: Optional monitoring and reconciliation** — Recover persistent changes across monitoring gaps.
@@ -95,7 +95,17 @@ PRD acceptance coverage — A1, A9.
 2. Expose selectable scopes, exclusions, provenance, unclassified observations and per-collector coverage. A failed collector leaves other results usable.
 
 PRD acceptance coverage — A3, A9, A10.
-**Plans**: TBD
+**Plans**: 10/10 plans complete
+- [x] 08-01-PLAN.md
+- [x] 08-02-PLAN.md
+- [x] 08-03-PLAN.md
+- [x] 08-04-PLAN.md
+- [x] 08-05-PLAN.md
+- [x] 08-06-PLAN.md
+- [x] 08-07-PLAN.md
+- [x] 08-08-PLAN.md
+- [x] 08-09-PLAN.md
+- [x] 08-10-PLAN.md
 
 ### Phase 9: Snapshots and history
 
@@ -164,7 +174,7 @@ PRD acceptance coverage — A1–A10.
 | 5. Taxonomy and component identity | 3/3 | Complete    | 2026-12-13 |
 | 6. Profiles and targets | 3/3 | Complete    | 2026-12-22 |
 | 7. Canonical representation and privacy | 3/3 | Complete    | 2026-12-23 |
-| 8. System discovery | 0/0 | Not started | - |
+| 8. System discovery | 10/10 | Complete    | 2026-12-25 |
 | 9. Snapshots and history | 0/0 | Not started | - |
 | 10. Semantic diffs and profile editing | 0/0 | Not started | - |
 | 11. Optional monitoring and reconciliation | 0/0 | Not started | - |

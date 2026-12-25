@@ -6,12 +6,22 @@ Eidetic helps developers understand, compare and reproduce development environme
 
 ## Current implementation
 
-Eidetic incorporates the Universal Development Environment (UDE) project. The CLI still runs as `ude` and uses `.ude.toml` and `.ude/state.json`. The sections below describe the existing UDE implementation. The system inventory and cloning features are proposed work.
+Eidetic incorporates the Universal Development Environment (UDE) project. The CLI still runs as `ude` and uses `.ude.toml` and `.ude/state.json`. The sections below describe the existing UDE implementation and the read-only system inventory. Saved snapshots, history and cloning are proposed work.
 
 - [UDE CLI and sync specification](docs/SPECIFICATION.md)
 - [Environment history and profile examples](docs/ENVIRONMENT_HISTORY.md)
 - [Original Eidetic design brief](docs/EIDETIC_ORIGINAL.md)
 - [Original architecture options](SPECIFICATION.md) and [decision log](DECISIONS.md)
+
+### System inventory
+
+`ude scan` lists what is installed and configured on a Fedora machine: requested system packages, applications, tools, language runtimes, selected configuration, project manifests and user services. It needs no setup and saves nothing. It shows names and versions, but no file contents. The [specification](docs/SPECIFICATION.md#24-system-inventory-ude-scan) lists what it reads and what it does not cover.
+
+```sh
+ude scan
+ude scan --include projects --root ~/example-project
+ude scan --exclude user-services --exclude flatpak/user --format json
+```
 
 ### Declared profiles and targets
 
@@ -111,7 +121,7 @@ UDE connects local host environments and project checkouts with the central conf
 
 ### Exit codes
 
-`ude doctor` uses the same exit codes in text and JSON. `ude sync status` reports managed-file drift through its exit code.
+`ude doctor` uses the same exit codes in text and JSON. `ude sync status` reports managed-file drift through its exit code. `ude scan` exits 0 when it produced a report, even an incomplete one, and 2 when it did not. Read `incomplete` in its JSON report.
 
 | Code | `ude doctor` | `ude sync status` |
 | --- | --- | --- |

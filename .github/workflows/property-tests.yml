@@ -36,6 +36,26 @@ jobs:
             echo "::error::No property tests passed"
             exit 1
           fi
+          # Each target prints its own result line. One that ran tests must not hide one that did not.
+          if grep -Eq '^test result: ok[.] 0 passed;' "$results"; then
+            echo "::error::A property target ran no tests"
+            exit 1
+          fi
+      # The pattern above also passes when this file is renamed and no longer matches. Cargo fails
+      # when a target it is given by name does not exist. The step above ran every case already,
+      # so one case per property is enough here.
+      - name: Run Phase 8 property target
+        shell: bash
+        env:
+          PROPTEST_CASES: 1
+        run: |
+          set -o pipefail
+          results="$RUNNER_TEMP/phase08-properties.log"
+          cargo test --locked --test phase08_properties | tee "$results"
+          if ! grep -Eq '^test result: ok[.] [1-9][0-9]* passed;' "$results"; then
+            echo "::error::No Phase 8 property tests passed"
+            exit 1
+          fi
       - name: Run Phase 7 binary fixtures
         shell: bash
         run: |
@@ -44,5 +64,32 @@ jobs:
           cargo test --locked --bin ude -- records::fixtures:: | tee "$results"
           if ! grep -Eq '^test result: ok[.] [1-9][0-9]* passed;' "$results"; then
             echo "::error::No Phase 7 binary fixtures passed"
+            exit 1
+          fi
+      # Phase 8 tests run on one thread. While one test writes a fake executable, a process that
+      # another test forks can inherit the open file, and starting the executable then fails with
+      # "text file busy".
+      - name: Run Phase 8 binary tests
+        shell: bash
+        run: |
+          set -o pipefail
+          number=0
+          for filter in scan:: records::live_tests:: process::tests::test_capped_; do
+            number=$((number + 1))
+            results="$RUNNER_TEMP/phase08-binary-$number.log"
+            cargo test --locked --bin ude -- --test-threads=1 "$filter" | tee "$results"
+            if ! grep -Eq '^test result: ok[.] [1-9][0-9]* passed;' "$results"; then
+              echo "::error::No Phase 8 binary tests passed for $filter"
+              exit 1
+            fi
+          done
+      - name: Run Phase 8 scan command tests
+        shell: bash
+        run: |
+          set -o pipefail
+          results="$RUNNER_TEMP/phase08-scan-command.log"
+          cargo test --locked --test e2e_lifecycle -- --test-threads=1 test_scan_cli_ | tee "$results"
+          if ! grep -Eq '^test result: ok[.] [1-9][0-9]* passed;' "$results"; then
+            echo "::error::No Phase 8 scan command tests passed"
             exit 1
           fi

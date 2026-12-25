@@ -1,6 +1,8 @@
 //! Scans of synthetic hosts through the real argument parser and the real registry.
 
 mod engine;
+#[cfg(unix)]
+mod isolation;
 mod presence;
 mod selection;
 #[cfg(unix)]

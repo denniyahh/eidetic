@@ -115,7 +115,7 @@ fn with_versions(env: &ScanEnv, budget: &Budget, requested: RequestedLayers) -> 
     let fileoverride = "local-fileoverride";
     let replacement = "base-local-replacement";
     for (packages, slot, origin) in [
-        (requested.local_packages, None, "local"),
+        (requested.local_packages, Some("local"), "local"),
         (
             requested.local_fileoverrides,
             Some(fileoverride),
@@ -151,14 +151,14 @@ fn with_versions(env: &ScanEnv, budget: &Budget, requested: RequestedLayers) -> 
         .map(|layer| layer.name.as_str())
         .filter(|name| seen.insert(*name))
         .collect();
-    let answer = installed_versions(env, budget, &names);
-    // rpm also exits 1 when its database is broken, so a version is only known to be missing
-    // when rpm says that the package is not installed.
-    let answered = |name: &&str| {
-        answer.as_ref().is_some_and(|answer| {
-            answer.versions.contains_key(*name) || answer.not_installed.contains(*name)
-        })
-    };
+    let answer = installed_versions(env, budget, &names).unwrap_or_else(|reason| {
+        reasons.insert(reason);
+        RpmAnswer::default()
+    });
+    // rpm also fails when its database is broken, so a version is only known to be missing when
+    // rpm says that the package is not installed.
+    let answered =
+        |name: &&str| answer.versions.contains_key(*name) || answer.not_installed.contains(*name);
     if !names.iter().all(answered) {
         reasons.insert(CoverageReason::VersionUnavailable);
     }
@@ -167,9 +167,9 @@ fn with_versions(env: &ScanEnv, budget: &Budget, requested: RequestedLayers) -> 
         .iter()
         .map(|layer| {
             let versions = answer
-                .as_ref()
+                .versions
+                .get(&layer.name)
                 .filter(|_| layer.is_name)
-                .and_then(|answer| answer.versions.get(&layer.name))
                 .map_or(Field::Unknown, |versions| {
                     let raw = |version: &String| RawId::provider(version.clone(), IdRule::Version);
                     Field::Known(versions.iter().map(raw).collect())
@@ -210,12 +210,18 @@ fn item(
     }
 }
 
-/// Asks rpm about checked names. `None` when it gave no usable answer.
-fn installed_versions(env: &ScanEnv, budget: &Budget, names: &[&str]) -> Option<RpmAnswer> {
+/// Asks rpm about checked names. The caller must check that it answered for each of them.
+fn installed_versions(
+    env: &ScanEnv,
+    budget: &Budget,
+    names: &[&str],
+) -> Result<RpmAnswer, CoverageReason> {
     if names.is_empty() {
-        return None;
+        return Ok(RpmAnswer::default());
     }
-    let program = resolve_tool(env, "rpm")?;
+    let program = resolve_tool(env, "rpm").ok_or(CoverageReason::VersionUnavailable)?;
+    // rpm exits with the number of unknown names.
+    let any_exit: Vec<_> = (0..=255).collect();
     let args: Vec<_> = ["-q", "--qf", RPM_FORMAT, "--"]
         .iter()
         .chain(names)
@@ -226,11 +232,10 @@ fn installed_versions(env: &ScanEnv, budget: &Budget, names: &[&str]) -> Option<
         args: &args,
         limit: CALL_LIMIT,
         extra_env: &[],
-        // One unknown name gives exit 1.
-        accepted_exits: &[0, 1],
+        accepted_exits: &any_exit,
     };
-    let output = run_tool(env, budget, &call).ok()?;
-    parse::rpm_rows(&output).ok()
+    let output = run_tool(env, budget, &call)?;
+    parse::rpm_rows(&output).map_err(|Malformed| CoverageReason::MalformedOutput)
 }
 
 /// Lists the applications of one installation. The tool prints nothing and exits 0 when it
@@ -243,7 +248,7 @@ fn flatpak(env: &ScanEnv, budget: &Budget, at: CollectorScope) -> Collected {
     let rows = flatpak_installation(env, at.scope).and_then(|installation| {
         let on_disk = deployed_applications(&installation, &mut reasons)?;
         let mut rows = Vec::new();
-        if has_applications_to_list(&installation, at.scope)? {
+        if has_repository(&installation)? {
             rows = flatpak_list(env, budget, &program, at.scope)?;
         }
         let mut listed: Vec<_> = rows.iter().map(deployment).collect();
@@ -277,14 +282,9 @@ fn flatpak_installation(env: &ScanEnv, scope: LiveScope) -> Result<PathBuf, Cove
     user_data_dir(env, "FLATPAK_USER_DIR", "flatpak")
 }
 
-/// Whether to run the tool. In a home without a repository it would create one.
-fn has_applications_to_list(installation: &Path, scope: LiveScope) -> Result<bool, CoverageReason> {
-    let needed = if scope == LiveScope::System {
-        installation.to_path_buf()
-    } else {
-        installation.join("repo")
-    };
-    match list_dir(&needed, MAX_ENTRIES) {
+/// Whether to run the tool. Without a repository it could create one.
+fn has_repository(installation: &Path) -> Result<bool, CoverageReason> {
+    match list_dir(&installation.join("repo"), MAX_ENTRIES) {
         Ok(_) => Ok(true),
         Err(FileIssue::Missing) => Ok(false),
         Err(issue) => Err(issue.directory_reason()),

@@ -5,7 +5,7 @@ use super::{
     PresenceKind, RawId, RawItem, ScanEnv,
 };
 use std::fs::{self, FileType};
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::Path;
 
 /// The directories a scan looks for, as the labels it reports. Only the kind of each path
@@ -97,13 +97,17 @@ fn observe(
 pub(super) fn check_home(env: &ScanEnv) -> Result<(), CoverageReason> {
     // The trailing dot makes the lookup need search permission on the home itself.
     let inside = env.home_path(".").ok_or(CoverageReason::HomeUnknown)?;
-    match fs::metadata(inside) {
-        Ok(_) => Ok(()),
-        Err(error) => Err(match error.kind() {
-            ErrorKind::NotFound | ErrorKind::NotADirectory => CoverageReason::HomeUnknown,
-            ErrorKind::PermissionDenied => CoverageReason::AccessDenied,
-            _ => CoverageReason::ItemsUnreadable,
-        }),
+    fs::metadata(inside)
+        .map(|_| ())
+        .map_err(|error| home_reason(&error))
+}
+
+/// Why the home could not be examined.
+pub(super) fn home_reason(error: &io::Error) -> CoverageReason {
+    match error.kind() {
+        ErrorKind::NotFound | ErrorKind::NotADirectory => CoverageReason::HomeUnknown,
+        ErrorKind::PermissionDenied => CoverageReason::AccessDenied,
+        _ => CoverageReason::ItemsUnreadable,
     }
 }
 
@@ -111,9 +115,18 @@ pub(super) fn check_home(env: &ScanEnv) -> Result<(), CoverageReason> {
 pub(super) fn presence(path: &Path) -> Option<PresenceKind> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => Some(kind(metadata.file_type())),
-        Err(error) => matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
-            .then_some(PresenceKind::Absent),
+        Err(error) => (matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+            && !is_behind_broken_link(path))
+        .then_some(PresenceKind::Absent),
     }
+}
+
+/// Whether a missing path is missing because it, or a directory above it, is a link to nothing.
+/// The target may be on a disk that is not mounted, so nothing behind it is known to be absent.
+pub(super) fn is_behind_broken_link(path: &Path) -> bool {
+    path.ancestors()
+        .find(|above| fs::symlink_metadata(above).is_ok())
+        .is_some_and(|existing| fs::metadata(existing).is_err())
 }
 
 fn kind(file_type: FileType) -> PresenceKind {

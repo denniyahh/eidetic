@@ -17,6 +17,9 @@ const OUTPUT_CAPS: OutputCaps = OutputCaps {
     stderr: 64 * 1024,
 };
 
+/// The variables that move the data of mise and rustup.
+const MANAGER_DATA: [&str; 3] = ["MISE_DATA_DIR", "RUSTUP_HOME", "XDG_DATA_HOME"];
+
 /// One run of a tool. The arguments are fixed, apart from names the caller has checked.
 pub(super) struct ToolCall<'a> {
     /// A path from [`resolve_tool`], or a program that is known not to be a shim.
@@ -31,6 +34,7 @@ pub(super) struct ToolCall<'a> {
 /// install software or run configuration, so a program in the Homebrew prefix or in any home is
 /// skipped, and so is a link to a program with another name. HOME can be unset or point elsewhere,
 /// so the usual places of a home are refused too. The default Homebrew prefix is in one of them.
+/// Version managers can keep their data outside the home.
 pub(super) fn resolve_tool(env: &ScanEnv, name: &str) -> Option<PathBuf> {
     // A relative entry depends on the working directory.
     let entries = env::split_paths(env.vars.get("PATH")?).filter(|entry| entry.is_absolute());
@@ -43,6 +47,11 @@ pub(super) fn resolve_tool(env: &ScanEnv, name: &str) -> Option<PathBuf> {
         .into_iter()
         .chain([env.homebrew_prefix()])
         .chain(["home", "var/home", "root"].map(|directory| env.system_path(directory)))
+        .chain(
+            MANAGER_DATA
+                .into_iter()
+                .filter_map(|name| env.absolute_var(name)),
+        )
         .map(|directory| fs::canonicalize(&directory).unwrap_or(directory))
         .collect();
     which::which_in_all(name, Some(search), "/")
@@ -250,8 +259,7 @@ pub(super) const MAX_ENTRIES: usize = 20_000;
 /// Lists at most `max_entries` entries of a directory. `path` itself may be a link.
 pub(super) fn list_dir(path: &Path, max_entries: usize) -> Result<Listing, FileIssue> {
     let entries = fs::read_dir(path).map_err(|error| {
-        // A link to nothing is not an absent directory. Its target may not be mounted.
-        if error.kind() == ErrorKind::NotFound && fs::symlink_metadata(path).is_ok() {
+        if error.kind() == ErrorKind::NotFound && presence::is_behind_broken_link(path) {
             FileIssue::Unreadable
         } else {
             error.into()

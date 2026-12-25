@@ -172,9 +172,14 @@ impl IdRule {
             }
     }
 
-    /// A package name cannot start like a command-line flag or a hidden file.
+    /// A package name cannot start like a command-line flag or a hidden file, and a reference
+    /// is no absolute path.
     fn allows_first(self, byte: u8) -> bool {
-        !matches!(self, Self::Package) || byte.is_ascii_alphanumeric() || byte == b'_'
+        match self {
+            Self::Package => byte.is_ascii_alphanumeric() || byte == b'_',
+            Self::Reference => byte != b'/',
+            _ => true,
+        }
     }
 
     /// Whether `text` has the length and characters of this kind of identifier.
@@ -184,6 +189,7 @@ impl IdRule {
             && bytes.first().is_some_and(|&byte| self.allows_first(byte))
             && bytes.iter().any(u8::is_ascii_alphanumeric)
             && bytes.iter().all(|&byte| self.allows(byte))
+            && !(matches!(self, Self::Reference) && text.split('/').any(|part| part == ".."))
     }
 }
 

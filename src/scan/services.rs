@@ -1,6 +1,6 @@
 //! The systemd units of the user manager.
 
-use super::host::{Reasons, ToolCall, below_home, resolve_tool, run_tool};
+use super::host::{Reasons, ToolCall, below_home, resolve_tool, run_tool_with_exit};
 use super::units::{UnitName, UnitRow, unit_name, unit_rows};
 use super::{
     Budget, Collected, Collector, CollectorScope, CollectorSpec, CoverageReason, Field, IdRule,
@@ -28,7 +28,8 @@ fn user_services(env: &ScanEnv, budget: &Budget) -> Collected {
     let Some(program) = resolve_tool(env, "systemctl") else {
         return Collected::unsupported(CoverageReason::ProviderMissing);
     };
-    let rows = match unit_files(env, budget, &program) {
+    let mut reasons = Reasons::new();
+    let rows = match unit_files(env, budget, &program, &mut reasons) {
         Ok(rows) => rows,
         Err(reason) => return Collected::failed(reason),
     };
@@ -60,7 +61,6 @@ fn user_services(env: &ScanEnv, budget: &Budget) -> Collected {
         units.push((template.clone(), Field::Unknown, Field::Unknown));
     }
 
-    let mut reasons = Reasons::new();
     if !templates.is_empty() {
         reasons.insert(CoverageReason::InstanceWithheld);
     }
@@ -96,6 +96,7 @@ fn unit_files(
     env: &ScanEnv,
     budget: &Budget,
     program: &Path,
+    reasons: &mut Reasons,
 ) -> Result<Vec<UnitRow>, CoverageReason> {
     let call = ToolCall {
         program,
@@ -112,12 +113,17 @@ fn unit_files(
         extra_env: &[],
         accepted_exits: &[0, 1],
     };
-    let output = run_tool(env, budget, &call)?;
+    let (output, exit) = run_tool_with_exit(env, budget, &call)?;
     // A manager that answers prints at least an empty list.
     if output.is_empty() {
         return Err(CoverageReason::ProviderUnreachable);
     }
-    unit_rows(&output).ok_or(CoverageReason::MalformedOutput)
+    let rows = unit_rows(&output).ok_or(CoverageReason::MalformedOutput)?;
+    // The rows are real, but a tool that failed may have left some out.
+    if exit != 0 {
+        reasons.insert(CoverageReason::ProviderError);
+    }
+    Ok(rows)
 }
 
 /// The units that are defined by a regular file of this user. No unit file is opened, and a

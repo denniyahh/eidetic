@@ -191,6 +191,140 @@ ude sync resolve <file> [--project-only | --publish | --take-template]
   `--take-template` refuses a file with no shared template, a symlinked file or parent
   directory, a template that fails to render and an unreachable template store.
 
+### 2.4. System Inventory: `ude scan`
+Lists what is installed and configured on a Fedora machine, as the current user and without setup. The report goes to stdout. The scan saves, sends and schedules nothing.
+
+```bash
+ude scan [--include <name[/scope]>]... [--exclude <name[/scope]>]... [--root <path>]... [--format text|json]
+```
+
+- `--include` scans only the named collectors, or one scope of a collector. Without it, all of them run.
+- `--exclude` leaves out a collector or one of its scopes. It wins over `--include`.
+- `--root` looks for projects below this directory and not below the current one.
+- An unknown name is an error. A pair that does not run stays in the report as `excluded`.
+
+#### Collectors
+All collectors run at the same time. Each has its own time limit, and a failure affects only its own rows.
+
+| Name | Scope | Evidence source | Time limit | What it reports |
+| --- | --- | --- | --- | --- |
+| `rpm-ostree` | system | rpm-ostree status | 20 s | Packages that the user asked to layer, install from a file or remove from the base image, for the booted deployment. `rpm -q` adds the versions. |
+| `flatpak` | system | flatpak list | 10 s | Applications in the system installation |
+| `flatpak` | user | flatpak list | 10 s | Applications in the user installation |
+| `homebrew` | system | homebrew install receipts | 10 s | Formulae and casks |
+| `rustup` | user | rustup toolchain directories | 10 s | Toolchains. The `rustc` inside each one states its version. A linked toolchain is listed without one. |
+| `mise` | user | mise install directories | 5 s | Tools and language runtimes |
+| `python` | system | python3 --version | 5 s | The first `python3` on `PATH` outside the home directory and the Homebrew prefix |
+| `node` | system | node --version | 5 s | The first `node` on `PATH` outside the home directory and the Homebrew prefix |
+| `user-services` | user | systemctl list-unit-files | 15 s | Service, timer, path and socket units of the user manager, without transient units |
+| `config` | user | path metadata | 5 s | Whether each configuration path below exists, and its kind |
+| `directories` | user | path metadata | 5 s | Whether each directory below exists, and its kind |
+| `projects` | project | manifest file names | 10 s | Manifest files below the roots |
+
+A scan never runs `brew`, `mise`, `rustup` or their shims, because they can write to disk, install software or run configuration. The other tools are looked up on `PATH` outside the home directory and the Homebrew prefix. They run without a shell, with fixed arguments and only the environment values they need. A scan does not ask for a password. `flatpak` gets a temporary cache directory, which is removed after the call.
+
+**Configuration paths:** `~/.bashrc`, `~/.bash_profile`, `~/.zshrc`, `~/.profile`, `~/.config/fish/config.fish`, `~/.gitconfig`, `~/.config/git/config`, `~/.config/mise/config.toml`, `~/.cargo/config.toml`, `~/.config/starship.toml`, `~/.tmux.conf`, `~/.config/nvim`, `~/.config/Code/User/settings.json`.
+
+**Directories:** `~/.config`, `~/.local/bin`, `~/bin`, `~/.local/share/applications`, `~/.config/systemd/user`, `~/.local/share/chezmoi`, `~/.cargo`, `~/.rustup`, `~/.local/share/mise`.
+
+**Manifests:** `Cargo.toml`, `package.json`, `pyproject.toml`, `go.mod`, `mise.toml`, `.tool-versions`, `rust-toolchain.toml`, `Gemfile`, `pom.xml`, `build.gradle`, `build.gradle.kts`, `CMakeLists.txt`, `Dockerfile`, `Containerfile`, `compose.yaml`, `docker-compose.yml`, `flake.nix`. The search does not enter `.git`, `node_modules`, `target`, `vendor` or `.venv`.
+
+#### Limits
+- **Time:** the limits in the table. `rpm-ostree` and `rpm` get at most 10 s per call, and each version command at most 5 s. The scan gives up on a collector 3 s after its limit, so it waits at most 23 s for all of them.
+- **Output:** 4 MiB of stdout and 64 KiB of stderr per tool. More than that fails the collector, or leaves a version unknown.
+- **Files:** 1 MiB per Homebrew receipt. The scan itself opens no other file.
+- **Entries:** 20,000 per directory, and 20,000 below all project roots together.
+- **Depth:** 4 levels below a project root. A manifest in the root itself is at level 1.
+- **Names:** 255 bytes, and 1,024 bytes for a project path.
+
+#### Coverage
+Every collector and scope has a coverage row with one status:
+
+| Status | Meaning |
+| --- | --- |
+| `complete` | The source was read in full, apart from the gaps listed below. Only here does a missing item mean that it is absent. |
+| `partial` | The items are real, but some may be missing or lack a value. |
+| `failed` | The source could not be read. No item is listed. |
+| `unsupported` | The tool or its directory is not on this machine. |
+| `excluded` | It did not run because of `--include` or `--exclude`. |
+
+A row that is not `complete` has at least one reason:
+
+| Reason | Meaning |
+| --- | --- |
+| `provider-missing` | The tool or its directory does not exist, or the system does not use it |
+| `access-denied` | Permission was denied for the source or for one of its directories |
+| `timed-out` | The time limit was reached |
+| `provider-error` | The tool did not start or ended with an error |
+| `provider-unreachable` | The user service manager did not answer |
+| `output-limit` | The tool wrote more than the limit |
+| `malformed-output` | The output did not have the expected form |
+| `items-unreadable` | A directory, entry, receipt or package string could not be read |
+| `identifier-withheld` | An item was left out because its name is unsafe to print |
+| `value-withheld` | A version, origin or state was left out because it is unsafe to print |
+| `instance-withheld` | The names of unit instances were left out |
+| `duplicate-identity` | Two items had the same identity and different facts, and one was kept |
+| `limit-reached` | There were more entries than the limit |
+| `count-mismatch` | `flatpak list` and the installation directory disagree |
+| `version-unavailable` | A version could not be determined |
+| `extra-installations` | More system Flatpak installations are configured. They are not scanned. |
+| `root-too-broad` | A project root is the home directory or contains it. It is not searched. |
+| `home-unknown` | The home directory is not known or does not exist |
+| `collector-error` | The collector itself failed |
+| `excluded-by-request` | `--exclude` names it |
+| `not-selected` | `--include` does not name it |
+
+#### Output
+Text and JSON show the same result. The second line of the text report says `Complete` or `Incomplete` and counts the rows per status. The partial and failed rows with their reasons come next, then the digest, all coverage rows, and one row for each item with its state:
+
+```text
+Eidetic scan (schema 1, provisional)
+Complete: 1 complete, 0 partial, 0 unsupported, 11 excluded, 0 failed
+Digest: <64 hexadecimal digits>
+
+Coverage
+  projects project complete, 1 items, source manifest file names
+  ...
+
+Items (1)
+  projects project projects ~/example-project/Cargo.toml: manifest Cargo.toml
+```
+
+The JSON report is one line with these keys:
+
+- `schema_revision`, `stability` and `contract`: the versions of the format.
+- `captured_at`: the start of the scan in seconds since the Unix epoch.
+- `incomplete`: true when a row is `partial` or `failed`. Unsupported and excluded rows do not count.
+- `digest`: SHA-256 of the items. It does not cover the time or the coverage, so compare digests only between scans with the same coverage.
+- `summary`: the totals `items` and `withheld`, and the number of rows for each status.
+- `coverage`: one object per row with `collector`, `scope`, `source`, `status`, `reasons`, `items`, `withheld` and `exclude`, the flag that leaves it out.
+- `items`: one object per item with `collector`, `scope`, `source`, `class`, `name`, `slot` and `state`. The slot tells apart items with the same name, for example by architecture and branch. An unclassified item also has `exclude`.
+
+The format is provisional and can change until scans are saved. An item counts as requested by the user only when its provider says so.
+
+#### Exit Code Contract
+- `0`: A report was produced, even if some or all of its coverage failed.
+- `2`: The input was invalid or there is no usable report. A wrong root prints `scan.invalid-root`.
+
+Automation should use `--format json` and read `incomplete` and `coverage`. The exit code does not show whether the scan is complete.
+
+#### Privacy
+- The report has no file contents, environment values, unit command lines, absolute home paths, link targets, host name or error text from a tool.
+- Paths below the home directory start with `~/`. Project paths elsewhere start with `<root-1>`, `<root-2>` and so on. Folder names below a root are shown.
+- A unit instance is reported only as its template, such as `example@.service`, because its name can hold a path or an account. Desktop autostart entries keep their names.
+- A name with unusual characters, or one that looks like a secret, is left out and counted as withheld.
+
+#### What a scan does not cover
+- **Edited preferences:** only the presence and kind of a configuration path are recorded, so a changed setting is not detected.
+- **Other runtime managers:** interpreters managed by nvm, fnm, Volta, asdf, pyenv and uv are not reported.
+- **Other systems:** system units and macOS are not covered.
+- **Extra Flatpak installations:** they are only flagged, with `extra-installations`.
+- **Flatpak without a repository:** if the user installation has applications on disk but no `repo` directory, `flatpak` is not run, because it would create one. The applications are not listed and the row is `partial` with `count-mismatch`.
+- **Unit instances:** a host with instantiated units reports `user-services` as `partial` with both `identifier-withheld` and `instance-withheld`.
+- **Project search:** directories on another file system and everything below level 4 are skipped without a coverage reason. Links are not followed.
+- **mise links:** a link in the mise directory is treated as an alias. A version that is linked to a directory outside it is therefore not listed, and the row can still say `complete`.
+- **Root labels:** they depend on the roots passed, so compare only scans with the same roots. A root inside the home directory also takes a number, although its paths start with `~/`. The first visible label can therefore be `<root-2>`.
+
 ---
 
 ## 3. Configuration & State Schema

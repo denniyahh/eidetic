@@ -2,7 +2,7 @@
 
 use super::host::{
     EntryKind, FileIssue, MAX_ENTRIES, Reasons, ToolCall, list_dir, resolve_tool, run_tool,
-    user_data_dir,
+    run_tool_with_exit, user_data_dir,
 };
 use super::parse::{self, FlatpakRow, Malformed, RequestedLayers, RpmAnswer};
 use super::{
@@ -155,8 +155,7 @@ fn with_versions(env: &ScanEnv, budget: &Budget, requested: RequestedLayers) -> 
         reasons.insert(reason);
         RpmAnswer::default()
     });
-    // rpm also fails when its database is broken, so a version is only known to be missing when
-    // rpm says that the package is not installed.
+    // A version is only known to be missing when rpm says that the package is not installed.
     let answered =
         |name: &&str| answer.versions.contains_key(*name) || answer.not_installed.contains(*name);
     if !names.iter().all(answered) {
@@ -211,6 +210,9 @@ fn item(
 }
 
 /// Asks rpm about checked names. The caller must check that it answered for each of them.
+///
+/// rpm exits with the number of unknown names, up to 254. With any other number it failed, and
+/// may have left out rows.
 fn installed_versions(
     env: &ScanEnv,
     budget: &Budget,
@@ -220,7 +222,6 @@ fn installed_versions(
         return Ok(RpmAnswer::default());
     }
     let program = resolve_tool(env, "rpm").ok_or(CoverageReason::VersionUnavailable)?;
-    // rpm exits with the number of unknown names.
     let any_exit: Vec<_> = (0..=255).collect();
     let args: Vec<_> = ["-q", "--qf", RPM_FORMAT, "--"]
         .iter()
@@ -234,8 +235,13 @@ fn installed_versions(
         extra_env: &[],
         accepted_exits: &any_exit,
     };
-    let output = run_tool(env, budget, &call)?;
-    parse::rpm_rows(&output).map_err(|Malformed| CoverageReason::MalformedOutput)
+    let (output, exit) = run_tool_with_exit(env, budget, &call)?;
+    let answer = parse::rpm_rows(&output).map_err(|Malformed| CoverageReason::MalformedOutput)?;
+    if usize::try_from(exit) == Ok(answer.not_installed.len().min(254)) {
+        Ok(answer)
+    } else {
+        Err(CoverageReason::ProviderError)
+    }
 }
 
 /// Lists the applications of one installation. The tool prints nothing and exits 0 when it

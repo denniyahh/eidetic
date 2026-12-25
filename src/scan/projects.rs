@@ -124,7 +124,12 @@ fn projects(env: &ScanEnv, budget: &Budget, max_entries: usize) -> Collected {
 /// that use it.
 fn real_home(env: &ScanEnv) -> Result<PathBuf, CoverageReason> {
     let home = env.home.as_ref().ok_or(CoverageReason::HomeUnknown)?;
-    fs::canonicalize(home).map_err(|error| presence::home_reason(&error))
+    let home = fs::canonicalize(home).map_err(|error| presence::home_reason(&error))?;
+    if home.is_dir() {
+        Ok(home)
+    } else {
+        Err(CoverageReason::HomeUnknown)
+    }
 }
 
 /// The real path of a root. The home directory and everything above it is refused, because a

@@ -730,6 +730,34 @@ fn runtime_mise_links_that_lead_elsewhere_are_partial() {
     }
 }
 
+/// An alias stays behind when its version is removed. Nothing is installed there.
+#[test]
+fn runtime_mise_alias_of_a_removed_version_is_ignored() {
+    let host = FakeHost::new();
+    mise(&host, "node", "24.2.0");
+    let installs = host.path(INSTALLS);
+    symlink("./22.1.0", installs.join("node/22")).unwrap();
+    symlink("22", installs.join("node/lts")).unwrap();
+    fs::create_dir_all(installs.join("example-removed")).unwrap();
+    symlink("./1.0", installs.join("example-removed/latest")).unwrap();
+    let scan = host.scan(Collector::Mise);
+    assert_eq!(
+        scan.coverage()["status"],
+        "complete",
+        "an alias without a version hides nothing"
+    );
+    assert_eq!(names(&scan), ["node"]);
+    assert_eq!(
+        state(&scan, "node")["versions"],
+        json!({"known": ["24.2.0"]})
+    );
+
+    // The same kind of link out of the directory can stand for something that is only away.
+    symlink("../../absent", installs.join("node/20")).unwrap();
+    let scan = host.scan(Collector::Mise);
+    assert_coverage(&scan, "partial", &["items-unreadable"]);
+}
+
 #[test]
 fn runtime_mise_unreadable_tool_is_partial() {
     let host = FakeHost::new();

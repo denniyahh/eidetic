@@ -48,9 +48,9 @@ struct Deployment {
     /// Each source with its package names.
     #[serde(default)]
     requested_base_remote_replacements: Vec<(String, Vec<String>)>,
-    /// The replacements in effect.
+    /// The replacements in effect, by source.
     #[serde(default)]
-    base_remote_replacements: BTreeMap<String, IgnoredAny>,
+    base_remote_replacements: BTreeMap<String, Vec<IgnoredAny>>,
     #[serde(default)]
     requested_modules: Vec<String>,
     #[serde(default)]
@@ -66,14 +66,19 @@ pub(super) fn rpm_ostree_status(bytes: &[u8]) -> Result<RequestedLayers, Malform
         .into_iter()
         .find(|deployment| deployment.booted)
         .ok_or(Malformed)?;
-    let base_remote_replacements: Vec<_> = booted
-        .requested_base_remote_replacements
-        .into_iter()
-        .flat_map(|(_, names)| names)
-        .collect();
+    let mut base_remote_replacements = Vec::new();
+    let mut requested_from: BTreeMap<_, usize> = BTreeMap::new();
+    for (source, names) in booted.requested_base_remote_replacements {
+        *requested_from.entry(source).or_default() += names.len();
+        base_remote_replacements.extend(names);
+    }
+    // Both keys name a source in the same way. A request without an effect is normal.
+    let is_unlisted = |(source, applied): (&String, &Vec<_>)| {
+        applied.len() > requested_from.get(source).copied().unwrap_or_default()
+    };
     let has_unlisted = !booted.requested_modules.is_empty()
         || !booted.requested_modules_enabled.is_empty()
-        || (base_remote_replacements.is_empty() && !booted.base_remote_replacements.is_empty());
+        || booted.base_remote_replacements.iter().any(is_unlisted);
     Ok(RequestedLayers {
         packages: booted.requested_packages.ok_or(Malformed)?,
         local_packages: booted.requested_local_packages.ok_or(Malformed)?,
@@ -99,8 +104,9 @@ pub(super) fn local_package_name(package: &str) -> Option<&str> {
 }
 
 /// What `rpm -q` said about a list of names.
+#[derive(Default)]
 pub(super) struct RpmAnswer {
-    /// The installed versions of each name.
+    /// The installed versions of each name, with and without its architecture.
     pub(super) versions: BTreeMap<String, Vec<String>>,
     /// Names that rpm says are not installed. A capability is one of them.
     pub(super) not_installed: BTreeSet<String>,
@@ -116,9 +122,12 @@ pub(super) fn rpm_rows(bytes: &[u8]) -> Result<RpmAnswer, Malformed> {
     };
     for line in text.lines() {
         let fields: Vec<_> = line.split('\t').collect();
-        if let [name, version, _arch] = fields[..] {
-            let versions = answer.versions.entry(name.into()).or_default();
-            versions.push(version.into());
+        if let [name, version, arch] = fields[..] {
+            // A request can name the architecture too.
+            for requested in [name.into(), format!("{name}.{arch}")] {
+                let versions = answer.versions.entry(requested).or_default();
+                versions.push(version.into());
+            }
         } else if let Some(name) = line
             .strip_prefix("package ")
             .and_then(|rest| rest.strip_suffix(" is not installed"))

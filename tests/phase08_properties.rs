@@ -568,7 +568,7 @@ fn check_documents() {
             && layers.has_unlisted)
     );
     let answer = parse::rpm_rows(rpm.as_bytes()).ok();
-    assert!(answer.is_some_and(|rows| rows.versions.len() == 1 && rows.not_installed.len() == 1));
+    assert!(answer.is_some_and(|rows| rows.versions.len() == 2 && rows.not_installed.len() == 1));
     let rows = parse::flatpak_rows(flatpak.as_bytes()).ok();
     assert!(rows.is_some_and(|rows| rows.len() == 2));
     assert!(parse::rustc_version(rustc.as_bytes()).is_ok());
@@ -871,7 +871,7 @@ proptest! {
                 remote.filter(|(from, _)| from == source).map(|(_, names)| names.len()).sum()
             };
             let unexplained = applied.iter().flatten().any(|(source, count)| *count > requested(source));
-            let names: Vec<_> = remote.iter().cloned().flatten().flat_map(|(_, names)| names).collect();
+            let names: Vec<_> = remote.iter().flatten().cloned().flat_map(|(_, names)| names).collect();
             let unlisted = !list(5).is_empty()
                 || !list(6).is_empty()
                 || unexplained;

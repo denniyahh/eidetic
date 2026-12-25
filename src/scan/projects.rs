@@ -6,7 +6,7 @@
 use super::host::{FileIssue, Reasons};
 use super::{
     Budget, Collected, Collector, CollectorScope, CollectorSpec, CoverageReason, IdRule, ItemClass,
-    LiveScope, LiveState, RawId, RawItem, ScanEnv,
+    LiveScope, LiveState, RawId, RawItem, ScanEnv, presence,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -73,14 +73,10 @@ fn projects(env: &ScanEnv, budget: &Budget, max_entries: usize) -> Collected {
         Ok(chosen) => chosen,
         Err(reason) => return Collected::failed(*reason),
     };
-    // Without a home it is unknown whether a root is the home.
-    let Some(home) = &env.home else {
-        return Collected::failed(CoverageReason::HomeUnknown);
+    let home = match real_home(env) {
+        Ok(home) => home,
+        Err(reason) => return Collected::failed(reason),
     };
-    // Fedora Atomic reaches `/var/home` through a link. This runs in the collector and not when
-    // the scan starts, because a stalled home must cost only the collectors that use it. When
-    // the home cannot be resolved, no resolved root can lead into it.
-    let home = fs::canonicalize(home).unwrap_or_else(|_| home.clone());
 
     let mut reasons = Reasons::new();
     let mut roots = BTreeSet::new();
@@ -119,6 +115,16 @@ fn projects(env: &ScanEnv, budget: &Budget, max_entries: usize) -> Collected {
     } else {
         Collected::partial(items, reasons)
     }
+}
+
+/// The home without links. Fedora Atomic reaches `/var/home` through one.
+///
+/// Without it, it is unknown whether a root is the home or contains it. This runs in the
+/// collector and not when the scan starts, because a stalled home must cost only the collectors
+/// that use it.
+fn real_home(env: &ScanEnv) -> Result<PathBuf, CoverageReason> {
+    let home = env.home.as_ref().ok_or(CoverageReason::HomeUnknown)?;
+    fs::canonicalize(home).map_err(|error| presence::home_reason(&error))
 }
 
 /// The real path of a root. The home directory and everything above it is refused, because a

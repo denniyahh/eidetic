@@ -221,9 +221,11 @@ All collectors run at the same time. Each has its own time limit, and a failure 
 | `directories` | user | path metadata | 5 s | Whether each directory below exists, and its kind |
 | `projects` | project | manifest file names | 10 s | Manifest files below the roots |
 
-A scan never runs `brew`, `mise`, `rustup` or their shims, because they can write to disk, install software or run configuration. The other tools are looked up on `PATH` outside the home directory and the Homebrew prefix. Programs below `/home`, `/var/home` and `/root` are always refused, also when `HOME` or `HOMEBREW_PREFIX` points elsewhere. The tools run without a shell, with fixed arguments and only the environment values they need. A scan does not ask for a password. `flatpak` gets a temporary cache directory, which is removed after the call.
+A scan never runs `brew`, `mise`, `rustup` or their shims, because they can write to disk, install software or run configuration. The other tools are looked up on `PATH` outside the home directory and the Homebrew prefix. Programs below `/home`, `/var/home` and `/root` are always refused, also when `HOME` or `HOMEBREW_PREFIX` points elsewhere. The same holds for programs below `MISE_DATA_DIR`, `RUSTUP_HOME` and `XDG_DATA_HOME`. The tools run without a shell, with fixed arguments and only the environment values they need. A scan does not ask for a password. `flatpak` gets a temporary cache directory, which is removed after the call.
 
-**Links of Homebrew and mise:** a link to another visible entry of the same directory is an alias, such as `latest` or the old name of a renamed formula, and is skipped, also when that entry was removed. Any other link is not listed either, but it makes the row `partial` with `items-unreadable`. If it stands for a version, the versions of that item are unknown.
+**Broken links:** when a directory is reached through a link to nothing, its target may be on a disk that is not mounted. Nothing behind it is reported as absent, and the row is `failed` or `partial` with `items-unreadable`.
+
+**Links of Homebrew and mise:** a link to another visible directory of the same directory is an alias, such as `latest` or the old name of a renamed formula, and is skipped, also when that entry was removed. Any other link is not listed either, but it makes the row `partial` with `items-unreadable`. If it stands for a version, the versions of that item are unknown.
 
 **Configuration paths:** `~/.bashrc`, `~/.bash_profile`, `~/.zshrc`, `~/.profile`, `~/.config/fish/config.fish`, `~/.gitconfig`, `~/.config/git/config`, `~/.config/mise/config.toml`, `~/.cargo/config.toml`, `~/.config/starship.toml`, `~/.tmux.conf`, `~/.config/nvim`, `~/.config/Code/User/settings.json`.
 
@@ -235,7 +237,7 @@ A scan never runs `brew`, `mise`, `rustup` or their shims, because they can writ
 - **Time:** the limits in the table. `rpm-ostree` and `rpm` get at most 10 s per call, and each version command at most 5 s. The scan gives up on a collector 3 s after its limit, so it waits at most 23 s for all of them. The values of `--root` are checked before that, for at most 5 s. If they do not answer in time, the scan goes on, and `projects` tries them again within its own limit.
 - **Output:** 4 MiB of stdout and 64 KiB of stderr per tool. More than that fails the collector, or leaves a version unknown.
 - **Files:** 1 MiB per Homebrew receipt. The scan itself opens no other file.
-- **Entries:** 20,000 per directory, and 20,000 below all project roots together.
+- **Entries:** 20,000 per directory, and 20,000 below all project roots together. When a directory has more, it is not defined which ones are kept, so the items and the digest can differ between scans.
 - **Depth:** 4 levels below a project root. A manifest in the root itself is at level 1.
 - **Names:** 255 bytes, and 1,024 bytes for a project path.
 
@@ -321,9 +323,9 @@ Automation should use `--format json` and read `incomplete` and `coverage`. The 
 - **Other runtime managers:** interpreters managed by nvm, fnm, Volta, asdf, pyenv and uv are not reported.
 - **Other systems:** system units and macOS are not covered.
 - **Requested names that are no package:** a request can name something that a package provides. `rpm` does not know a version for such a name, so it is listed with an unknown version and the row stays `complete`.
-- **rpm-ostree modules:** requested modules are not listed. If there are any, the row is `partial` with `items-unreadable`. The same holds for base packages replaced from a repository when the request for them is missing.
+- **rpm-ostree modules:** requested modules are not listed. If there are any, the row is `partial` with `items-unreadable`. The same holds for base packages replaced from a repository when no request explains them.
 - **Extra Flatpak installations:** they are only flagged, with `extra-installations`.
-- **Flatpak without a repository:** if the user installation has applications on disk but no `repo` directory, `flatpak` is not run, because it would create one. The applications are not listed and the row is `partial` with `count-mismatch`.
+- **Flatpak without a repository:** if an installation has applications on disk but no `repo` directory, `flatpak` is not run, because it could create one. The applications are not listed and the row is `partial` with `count-mismatch`.
 - **Unit instances:** if `systemctl` lists a unit file for an instance, `user-services` is `partial` with both `identifier-withheld` and `instance-withheld`. A running instance without a unit file of its own is not listed.
 - **Project search:** directories on another file system and everything below level 4 are skipped without a coverage reason. Links are not followed.
 - **Root labels:** they depend on the roots passed, so compare only scans with the same roots. A root inside the home directory also takes a number, although its paths start with `~/`. The first visible label can therefore be `<root-2>`.

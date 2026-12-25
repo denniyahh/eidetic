@@ -145,6 +145,9 @@ fn cask(rack: &Path, token: String, reasons: &mut Reasons) -> Option<RawItem> {
     if versions.is_empty() && whole && presence::presence(&metadata) == Some(PresenceKind::Absent) {
         return None;
     }
+    if versions.is_empty() && whole {
+        reasons.insert(CoverageReason::VersionUnavailable);
+    }
     let receipts = [receipt(&metadata, reasons)];
     let versions = known_versions(versions, whole);
     Some(item(ItemClass::Applications, token, versions, &receipts))
@@ -181,7 +184,7 @@ fn version_names(rack: &Path, reasons: &mut Reasons) -> (Vec<String>, bool) {
 
 /// The names of the directories in a listing of `directory`, and whether that is all of them.
 ///
-/// A link into the same directory is an alias, such as `latest` or the old name of a renamed
+/// A link to one of these directories is an alias, such as `latest` or the old name of a renamed
 /// formula. Its target is listed already, or it was removed and the alias stayed behind. Any
 /// other link stands for something that is not listed.
 fn directory_names(
@@ -197,8 +200,12 @@ fn directory_names(
         match fs::canonicalize(&link) {
             Ok(target) => real
                 .as_ref()
-                .and_then(|real| target.strip_prefix(real).ok())
-                .is_some_and(|below| !is_hidden(below)),
+                .and_then(|real| target.strip_prefix(real).ok()?.to_str())
+                .is_some_and(|below| {
+                    names
+                        .binary_search_by(|name| name.as_str().cmp(below))
+                        .is_ok()
+                }),
             Err(error) => error.kind() == ErrorKind::NotFound && names_an_entry_beside(&link),
         }
     };
@@ -209,18 +216,13 @@ fn directory_names(
     (names, all_names && all_links && only_aliases)
 }
 
-/// Whether a path starts with a hidden entry, which a listing leaves out.
-fn is_hidden(path: &Path) -> bool {
-    path.as_os_str().as_encoded_bytes().starts_with(b".")
-}
-
-/// Whether a link is written as the plain name of another entry in its own directory.
+/// Whether a link is written as the plain name of another visible entry in its own directory.
 fn names_an_entry_beside(link: &Path) -> bool {
     fs::read_link(link).is_ok_and(|target| {
         let target = target.strip_prefix(".").unwrap_or(&target);
-        target
-            .file_name()
-            .is_some_and(|name| Path::new(name) == target)
+        target.file_name().is_some_and(|name| {
+            Path::new(name) == target && !name.as_encoded_bytes().starts_with(b".")
+        })
     })
 }
 
@@ -278,8 +280,11 @@ fn requested(receipts: &[Option<HomebrewReceipt>]) -> Requested {
     .unwrap_or(Requested::Unknown)
 }
 
-/// The tap, when the receipts name exactly one.
+/// The tap, when all receipts were read and name exactly one.
 fn tap(receipts: &[Option<HomebrewReceipt>]) -> Field<RawId> {
+    if receipts.iter().any(Option::is_none) {
+        return Field::Unknown;
+    }
     let mut taps: BTreeSet<_> = receipts
         .iter()
         .flatten()

@@ -41,6 +41,21 @@ jobs:
             echo "::error::A property target ran no tests"
             exit 1
           fi
+      # The pattern above also passes when this file is renamed and no longer matches. Cargo fails
+      # when a target it is given by name does not exist. The step above ran every case already,
+      # so one case per property is enough here.
+      - name: Run Phase 8 property target
+        shell: bash
+        env:
+          PROPTEST_CASES: 1
+        run: |
+          set -o pipefail
+          results="$RUNNER_TEMP/phase08-properties.log"
+          cargo test --locked --test phase08_properties | tee "$results"
+          if ! grep -Eq '^test result: ok[.] [1-9][0-9]* passed;' "$results"; then
+            echo "::error::No Phase 8 property tests passed"
+            exit 1
+          fi
       - name: Run Phase 7 binary fixtures
         shell: bash
         run: |

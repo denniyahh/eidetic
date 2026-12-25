@@ -195,7 +195,10 @@ fn directory_names(
     let is_alias = |link: &String| {
         let link = directory.join(link);
         match fs::canonicalize(&link) {
-            Ok(target) => real.as_ref().is_some_and(|real| target.starts_with(real)),
+            Ok(target) => real
+                .as_ref()
+                .and_then(|real| target.strip_prefix(real).ok())
+                .is_some_and(|below| !is_hidden(below)),
             Err(error) => error.kind() == ErrorKind::NotFound && names_an_entry_beside(&link),
         }
     };
@@ -204,6 +207,11 @@ fn directory_names(
         reasons.insert(CoverageReason::ItemsUnreadable);
     }
     (names, all_names && all_links && only_aliases)
+}
+
+/// Whether a path starts with a hidden entry, which a listing leaves out.
+fn is_hidden(path: &Path) -> bool {
+    path.as_os_str().as_encoded_bytes().starts_with(b".")
 }
 
 /// Whether a link is written as the plain name of another entry in its own directory.

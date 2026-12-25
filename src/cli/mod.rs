@@ -42,6 +42,11 @@ pub struct ScanArgs {
     /// to leave out more
     #[arg(long, value_name = "NAME[/SCOPE]", value_parser = crate::scan::parse_selector)]
     pub exclude: Vec<Selector>,
+    /// Look for project manifests below this directory and not below the current one. Repeat
+    /// the flag to add more. Projects outside the home are labeled <root-1>, <root-2> and so
+    /// on. The labels depend on the set of roots, so compare only scans with the same roots
+    #[arg(long, value_name = "PATH")]
+    pub root: Vec<PathBuf>,
     /// Output format
     #[arg(long, value_enum, default_value = "text")]
     pub format: ScanFormat,

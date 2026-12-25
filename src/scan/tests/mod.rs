@@ -40,7 +40,7 @@ fn fake_item(at: CollectorScope, name: &'static str) -> RawItem {
     }
 }
 
-fn scan_args(flags: &[&str]) -> ScanArgs {
+pub(super) fn scan_args(flags: &[&str]) -> ScanArgs {
     let cli = Cli::try_parse_from(["ude", "scan"].iter().chain(flags)).expect("valid scan flags");
     let Commands::Scan(args) = cli.command else {
         panic!("expected scan command");
@@ -49,7 +49,7 @@ fn scan_args(flags: &[&str]) -> ScanArgs {
 }
 
 /// The registered specs of one collector.
-fn registered(collector: Collector) -> Vec<CollectorSpec> {
+pub(super) fn registered(collector: Collector) -> Vec<CollectorSpec> {
     registry()
         .into_iter()
         .filter(|spec| spec.at.collector == collector)
@@ -69,7 +69,7 @@ pub(super) struct Scan {
 }
 
 impl Scan {
-    fn of(specs: &[CollectorSpec], env: impl Fn() -> ScanEnv) -> Self {
+    pub(super) fn of(specs: &[CollectorSpec], env: impl Fn() -> ScanEnv) -> Self {
         let json = output(&scan_args(&["--format", "json"]), env(), specs);
         Self {
             text: output(&scan_args(&[]), env(), specs),

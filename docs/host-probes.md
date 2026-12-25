@@ -44,7 +44,7 @@ This document catalogs the verified, non-root inspection commands on this host a
   * `installed_on_request`: Whether the user asked for it.
   * `installed_as_dependency`: Often missing. Treat that as unknown.
   * `source.tap`: The tap it came from.
-* Skip links in `Cellar`. A renamed formula leaves a link to its new name. A receipt can be missing, and its other fields hold paths and build details.
+* Skip a link in `Cellar` that leads to another entry there. A renamed formula leaves one to its new name. A link that leads elsewhere stands for something that is not listed. A receipt can be missing, and its other fields hold paths and build details.
 
 ---
 

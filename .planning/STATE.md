@@ -6,10 +6,10 @@ current_phase: 08
 current_phase_name: System discovery
 status: verifying
 stopped_at: Completed 08-10-PLAN.md
-last_updated: "2026-12-25T02:50:24.322Z"
+last_updated: "2026-12-25T03:03:44.865Z"
 last_activity: 2026-12-24
 last_activity_desc: Phase 08 execution started
-state_head: 0f8af2486e08e20edcf008a8f6a2e23af3ca6d65
+state_head: a189860717de7acb37c36ebcbbbf7feb9445e0be
 progress:
   total_phases: 9
   completed_phases: 3
@@ -102,6 +102,9 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 08]: [auto] Require a specification table row for each collector scope, coverage reason and status — The same names in the prose hid a missing row.
 - [Phase 08]: [auto] Compare the documented time limit and evidence source of each collector with the registry — These values can then not fall behind the code.
 - [Phase 08]: [auto] Document that the scan digest covers items and not coverage — Equal digests alone do not show that two scans read the same sources.
+- [Phase 08]: [auto] Fix all eight Phase 08 review findings before verification — CR-01 breaks the coverage promise and the rest are small
+- [Phase 08]: [auto] Refuse tools below /home, /var/home and /root as well as HOME and the Homebrew prefix — A deny list by HOME alone fails open when HOME is unset or points elsewhere, and the command tests need fake tools outside system directories
+- [Phase 08]: [auto] Report Homebrew and mise links that lead outside their directory as items-unreadable — A complete row must not hide a skipped version; this replaces the documented mise gap
 
 ### Quick Tasks Completed
 

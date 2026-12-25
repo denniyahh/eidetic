@@ -440,6 +440,19 @@ fn projects_unreadable_roots_are_failed() {
         env
     });
     assert_coverage(&host, &unknown_home, "failed", &["home-unknown"]);
+    // A home that does not exist cannot be compared with a root above it.
+    fs::create_dir(host.path("users")).unwrap();
+    symlink(host.path("users"), host.path("linked-users")).unwrap();
+    manifests(&host, &["users/private-marker/Cargo.toml"]);
+    for home in ["linked-users/absent", "work/Cargo.toml/absent"] {
+        let missing_home = scan_env(|| {
+            let mut env = env_with_roots(&host, &["users"]);
+            env.home = Some(host.path(home));
+            env
+        });
+        assert_eq!(names(&missing_home), [] as [&str; 0], "{home}");
+        assert_coverage(&host, &missing_home, "failed", &["home-unknown"]);
+    }
     let removed = scan(&host, &["private-marker"]);
     assert_coverage(&host, &removed, "failed", &["items-unreadable"]);
 

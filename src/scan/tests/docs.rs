@@ -1,12 +1,11 @@
 //! Keeps the scan section of the specification in step with the lists in code.
 
 use super::{Scan, registry};
-use crate::scan::ScanEnv;
+use crate::records::live::Collector;
 use crate::scan::coverage::CoverageReason;
 use crate::scan::presence::{CONFIG, DIRECTORIES};
 use crate::scan::projects::{MANIFESTS, SKIPPED};
 use serde_json::Value;
-use std::path::Path;
 
 const SPECIFICATION: &str = include_str!("../../../docs/SPECIFICATION.md");
 
@@ -112,7 +111,10 @@ fn specification_lists_what_the_scan_reads() {
         "the specification names every coverage reason: {missing:?}"
     );
 
-    let report = Scan::of(&[], || ScanEnv::for_tests(Path::new("/nonexistent"))).json;
+    // The rows of this collector have every key, also the one of unclassified items.
+    let root = tempfile::tempdir().expect("create isolated root");
+    std::fs::create_dir(root.path().join("home")).unwrap();
+    let report = Scan::below(root.path(), Collector::Directories).json;
     let keys = |object: &Value| -> Vec<String> {
         let object = object.as_object().expect("an object");
         object.keys().cloned().collect()
@@ -127,7 +129,9 @@ fn specification_lists_what_the_scan_reads() {
         missing.is_empty(),
         "the specification names every coverage status: {missing:?}"
     );
-    let keys = [keys(&report), totals].concat();
+    let (coverage, item) = (&report["coverage"][0], &report["items"][0]);
+    assert!(item["exclude"].is_string(), "an unclassified item");
+    let keys = [keys(&report), totals, keys(coverage), keys(item)].concat();
     let missing = undocumented(&section, keys.iter().map(String::as_str));
     assert!(
         missing.is_empty(),

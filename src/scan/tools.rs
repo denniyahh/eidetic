@@ -16,6 +16,7 @@ use super::{
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::time::Duration;
 
@@ -181,7 +182,8 @@ fn version_names(rack: &Path, reasons: &mut Reasons) -> (Vec<String>, bool) {
 /// The names of the directories in a listing of `directory`, and whether that is all of them.
 ///
 /// A link into the same directory is an alias, such as `latest` or the old name of a renamed
-/// formula. Its target is listed already. Any other link stands for something that is not listed.
+/// formula. Its target is listed already, or it was removed and the alias stayed behind. Any
+/// other link stands for something that is not listed.
 fn directory_names(
     directory: &Path,
     listing: &Listing,
@@ -191,16 +193,27 @@ fn directory_names(
     let (links, all_links) = listing.names(EntryKind::Symlink, reasons);
     let real = fs::canonicalize(directory).ok();
     let is_alias = |link: &String| {
-        let target = fs::canonicalize(directory.join(link)).ok();
-        real.as_ref()
-            .zip(target)
-            .is_some_and(|(real, target)| target.starts_with(real))
+        let link = directory.join(link);
+        match fs::canonicalize(&link) {
+            Ok(target) => real.as_ref().is_some_and(|real| target.starts_with(real)),
+            Err(error) => error.kind() == ErrorKind::NotFound && names_an_entry_beside(&link),
+        }
     };
     let only_aliases = links.iter().all(is_alias);
     if !only_aliases {
         reasons.insert(CoverageReason::ItemsUnreadable);
     }
     (names, all_names && all_links && only_aliases)
+}
+
+/// Whether a link is written as the plain name of another entry in its own directory.
+fn names_an_entry_beside(link: &Path) -> bool {
+    fs::read_link(link).is_ok_and(|target| {
+        let target = target.strip_prefix(".").unwrap_or(&target);
+        target
+            .file_name()
+            .is_some_and(|name| Path::new(name) == target)
+    })
 }
 
 /// A shorter list would look like a removal, so part of a list is unknown.

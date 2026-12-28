@@ -31,7 +31,7 @@ impl Finding {
     }
 }
 
-/// The UDE named secret rules, in reporting order (first hit wins).
+/// The Eidetic named secret rules, in reporting order (first hit wins).
 ///
 /// Compiled once per process as ASCII-mode byte regexes: `(?i)`, `\b` and every
 /// class are ASCII-only, matching Go's and gitleaks' semantics, so a non-ASCII byte
@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn test_unparameterizable_root_rows() {
-        let home = std::env::temp_dir().join("ude-fixture-home");
+        let home = std::env::temp_dir().join("eidetic-fixture-home");
         let xdg = home.join("config");
         let home = home.to_str().unwrap();
         let xdg = xdg.to_str().unwrap();

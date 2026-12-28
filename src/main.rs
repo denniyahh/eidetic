@@ -2,6 +2,7 @@ pub mod audit;
 pub mod cli;
 pub mod init;
 pub mod manifest;
+mod names;
 pub mod process;
 mod profiles;
 mod records;
@@ -133,7 +134,7 @@ fn main() {
             }
 
             let has_critical = reports.any(audit::AuditReport::is_critical);
-            println!("{}", "==> Running UDE Environment Doctor...".bold());
+            println!("{}", "==> Running Eidetic Environment Doctor...".bold());
 
             // Run host audit
             println!("\n{}", "--- Host Machine Environment ---".cyan());
@@ -243,7 +244,7 @@ fn main() {
                     }
                 };
 
-            // Records of an earlier `ude init` or sync. Unreadable state is never reset
+            // Records of an earlier `eidetic init` or sync. Unreadable state is never reset
             // (D-06), so init stops before touching any file.
             let prior_state = match sync::ProjectState::load_from_dir(&project_path) {
                 Ok(state) => state,
@@ -268,8 +269,13 @@ fn main() {
                 manifest_type,
             ) {
                 (None, Some(recorded), Some(manifest)) if recorded != manifest.as_str() => {
+                    // The config loaded, so its path resolves; name the file in use.
+                    let config = manifest::project_config_path(&project_path)
+                        .ok()
+                        .and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned()))
+                        .unwrap_or_else(|| names::PROJECT_CONFIG.to_string());
                     Some(format!(
-                        "  {} .ude.toml sets matrix.project.type = {}; keeping the recorded type {recorded} (pass --type to change it)",
+                        "  {} {config} sets matrix.project.type = {}; keeping the recorded type {recorded} (pass --type to change it)",
                         "ℹ".blue(),
                         manifest.as_str()
                     ))
@@ -317,7 +323,7 @@ fn main() {
                             &engine,
                             Some(url),
                             &effective_config.sync.branch,
-                            &ude_cache_dir(),
+                            &eidetic_cache_dir(),
                         );
                         match opened {
                             Ok((templates, _checkout, cache)) => (templates, cache),
@@ -332,7 +338,7 @@ fn main() {
                     None => {
                         let Some(templates) = find_templates_dir() else {
                             eprintln!(
-                                "  {} Initialization failed: no ude templates directory found",
+                                "  {} Initialization failed: no eidetic templates directory found",
                                 "✗".red()
                             );
                             std::process::exit(EXIT_HARD_FAILURE);
@@ -384,7 +390,7 @@ fn main() {
                 );
             }
             println!(
-                "  {} Recorded baseline ancestor state in .ude/state.json",
+                "  {} Recorded baseline ancestor state in .eidetic/state.json",
                 "✓".green()
             );
             let report = &plan.report;
@@ -488,7 +494,7 @@ fn main() {
                     .map(|rel| rel.display().to_string())
                     .collect();
                 println!(
-                    "  {} Project type changed from {} to {}; these files change: {}; run `ude sync pull` to apply.",
+                    "  {} Project type changed from {} to {}; these files change: {}; run `eidetic sync pull` to apply.",
                     "!".yellow(),
                     change.from,
                     change.to,
@@ -498,12 +504,12 @@ fn main() {
             }
         }
         cli::Commands::Sync(sync_args) => {
-            let cache_dir = ude_cache_dir();
+            let cache_dir = eidetic_cache_dir();
 
             // Every action, Resolve included, validates the config before any work: an
             // invalid file exits 2 instead of falling back to defaults (D-20). The
             // loader reads local files only, so Resolve stays offline.
-            // The project file is ./.ude.toml: no upward search (D-18).
+            // The project file is ./.eidetic.toml: no upward search (D-18).
             let cfg =
                 match manifest::load_effective_config(Path::new("."), Some(&user_config_dir())) {
                     Ok(cfg) => cfg,
@@ -577,7 +583,10 @@ fn main() {
                         }
                         None => engine,
                     };
-                    println!("{}", "==> Checking UDE environment sync status...".bold());
+                    println!(
+                        "{}",
+                        "==> Checking Eidetic environment sync status...".bold()
+                    );
                     if let Some(ref r_url) = remote_url {
                         println!(
                             "  {} Remote Upstream: {} ({})",
@@ -727,7 +736,7 @@ fn main() {
                             }
                             sync::SyncStatus::ConflictPending => {
                                 println!(
-                                    "  {} {}: Unresolved conflict (see {}.conflict; run ude sync resolve {})",
+                                    "  {} {}: Unresolved conflict (see {}.conflict; run eidetic sync resolve {})",
                                     "✗".red(),
                                     s.relative_path.display(),
                                     s.relative_path.display(),
@@ -866,7 +875,10 @@ fn main() {
                                     file.display(),
                                     file.display()
                                 );
-                                eprintln!("    resolve with: ude sync resolve {}", file.display());
+                                eprintln!(
+                                    "    resolve with: eidetic sync resolve {}",
+                                    file.display()
+                                );
                             }
                             if !report.conflicts.is_empty() {
                                 std::process::exit(EXIT_DRIFT);
@@ -898,12 +910,12 @@ fn main() {
                     if missing_proposal_remote(pr, remote_url.as_deref()) {
                         if pr_flag {
                             eprintln!(
-                                "  {} sync push --pr requires a remote. Pass --remote or set sync.central_repo in .ude.toml.",
+                                "  {} sync push --pr requires a remote. Pass --remote or set sync.central_repo in .eidetic.toml.",
                                 "✗".red()
                             );
                         } else {
                             eprintln!(
-                                "  {} sync push opens a pull request (sync.auto_pr = true in the effective config) and requires a remote. Pass --remote or set sync.central_repo in .ude.toml.",
+                                "  {} sync push opens a pull request (sync.auto_pr = true in the effective config) and requires a remote. Pass --remote or set sync.central_repo in .eidetic.toml.",
                                 "✗".red()
                             );
                         }
@@ -1006,7 +1018,7 @@ fn main() {
                                 }
                                 for file in &skipped_conflicts {
                                     eprintln!(
-                                        "  {} {}: unresolved conflict, skipped (run ude sync resolve {})",
+                                        "  {} {}: unresolved conflict, skipped (run eidetic sync resolve {})",
                                         "✗".red(),
                                         file.display(),
                                         file.display()
@@ -1014,7 +1026,7 @@ fn main() {
                                 }
                                 for file in &skipped_merged {
                                     eprintln!(
-                                        "  {} {}: merged with upstream changes, skipped (run ude sync pull first)",
+                                        "  {} {}: merged with upstream changes, skipped (run eidetic sync pull first)",
                                         "✗".red(),
                                         file.display()
                                     );
@@ -1129,7 +1141,7 @@ fn main() {
                                                     project_state.save_to_dir(&local_project)
                                                 {
                                                     eprintln!(
-                                                        "  {} The push finished, but the sync state could not be saved: {e}; run ude sync status before the next push",
+                                                        "  {} The push finished, but the sync state could not be saved: {e}; run eidetic sync status before the next push",
                                                         "✗".red()
                                                     );
                                                     std::process::exit(EXIT_HARD_FAILURE);
@@ -1153,10 +1165,10 @@ fn main() {
                                         // was undone; ancestors are not advanced.
                                         Err(sync::PushRemoteError::UpstreamMoved { branch }) => {
                                             eprintln!(
-                                                "  {} Upstream branch {branch} moved since UDE fetched it; nothing was published.",
+                                                "  {} Upstream branch {branch} moved since Eidetic fetched it; nothing was published.",
                                                 "✗".red()
                                             );
-                                            eprintln!("  upstream changed, run ude sync pull");
+                                            eprintln!("  upstream changed, run eidetic sync pull");
                                             std::process::exit(EXIT_DRIFT);
                                         }
                                     }
@@ -1248,7 +1260,7 @@ fn describe_push_completion(
             .iter()
             .map(|file| {
                 format!(
-                    "{}: changed after the TypeSafe check; skipped (re-run ude sync push)",
+                    "{}: changed after the TypeSafe check; skipped (re-run eidetic sync push)",
                     file.display()
                 )
             })
@@ -1288,7 +1300,7 @@ fn typesafe_send_refusal(
 /// project directory name, the D-23 type chain with no CLI type, and the effective
 /// config's vars. Status, pull, push and the TypeSafe approval all call it, so they
 /// cannot drift apart.
-fn sync_context(project: &Path, cfg: &manifest::UdeManifest) -> template::TemplateContext {
+fn sync_context(project: &Path, cfg: &manifest::EideticManifest) -> template::TemplateContext {
     template::TemplateContext::build(
         project,
         &template::ContextRoots::from_host(),
@@ -1327,7 +1339,7 @@ fn typesafe_push_approval(
     match sync::ProjectState::load_from_dir(local_project) {
         Err(e) => {
             eprintln!(
-                "  {} TypeSafe check skipped: could not read .ude/state.json: {e}",
+                "  {} TypeSafe check skipped: could not read .eidetic/state.json: {e}",
                 "!".yellow()
             );
             return fallback;
@@ -1593,7 +1605,7 @@ fn approve_typesafe_rules(
     }
 }
 
-/// How the private publish boundary treats a managed path in `ude sync push`.
+/// How the private publish boundary treats a managed path in `eidetic sync push`.
 enum PushBoundary {
     /// Push publishes it.
     Publishable,
@@ -1614,7 +1626,7 @@ fn push_boundary(path: &Path) -> PushBoundary {
     }
 }
 
-/// Status hint for a locally modified `file`, in the order `ude sync push` checks it:
+/// Status hint for a locally modified `file`, in the order `eidetic sync push` checks it:
 /// a project-only override first (D-13, D-28), then a local-only path, then the
 /// template-logic gate (CR-02), which `--force` cannot clear, then the `--force`
 /// requirement for agent rules.
@@ -1720,7 +1732,7 @@ fn renders_template(root: Option<&Path>, template: &Path) -> bool {
     template::should_render(template, &text)
 }
 
-/// Warns that init left the tracked file `rel` missing, what `ude sync push` will do
+/// Warns that init left the tracked file `rel` missing, what `eidetic sync push` will do
 /// with its shared template, and how to restore the file.
 fn print_missing_tracked_warning(
     template_root: Option<&Path>,
@@ -1730,12 +1742,12 @@ fn print_missing_tracked_warning(
     let template = template_root.and_then(|root| sync::map_to_upstream(root, rel));
     if status == Some(&sync::SyncStatus::BothDeleted) {
         println!(
-            "  {} {} is tracked but missing; init does not recreate it, and its shared template is deleted too, so ude sync push deletes nothing and ude sync pull stops tracking it",
+            "  {} {} is tracked but missing; init does not recreate it, and its shared template is deleted too, so eidetic sync push deletes nothing and eidetic sync pull stops tracking it",
             "!".yellow(),
             rel.display()
         );
         println!(
-            "    To keep it in this project only, run ude sync pull first, then restore it (git restore {} if it is committed)",
+            "    To keep it in this project only, run eidetic sync pull first, then restore it (git restore {} if it is committed)",
             rel.display()
         );
         return;
@@ -1745,16 +1757,16 @@ fn print_missing_tracked_warning(
         .is_some();
     let consequence = match push_boundary(rel) {
         _ if status == Some(&sync::SyncStatus::Conflicted) => {
-            "its shared template changed since it was recorded, so ude sync push skips it as a conflict and ude sync pull records the conflict"
+            "its shared template changed since it was recorded, so eidetic sync push skips it as a conflict and eidetic sync pull records the conflict"
         }
         PushBoundary::Publishable | PushBoundary::ForceOnly if has_logic => {
-            "ude sync push skips the deletion because its shared template has logic"
+            "eidetic sync push skips the deletion because its shared template has logic"
         }
-        PushBoundary::Publishable => "a plain ude sync push will delete its shared template",
+        PushBoundary::Publishable => "a plain eidetic sync push will delete its shared template",
         PushBoundary::ForceOnly => {
-            "a plain ude sync push refuses the deletion, but ude sync push --force will delete its shared template"
+            "a plain eidetic sync push refuses the deletion, but eidetic sync push --force will delete its shared template"
         }
-        PushBoundary::Never => "ude sync push never publishes this path",
+        PushBoundary::Never => "eidetic sync push never publishes this path",
     };
     println!(
         "  {} {} is tracked but missing; init does not recreate it, and {consequence}",
@@ -1768,18 +1780,18 @@ fn print_missing_tracked_warning(
         (PushBoundary::Never, None) => "Restore it locally to clear this".to_string(),
         (_, Some(template)) if renders_template(template_root, &template) => {
             format!(
-                "To keep it, restore it before pushing (git restore {} if it is committed; init does not re-render its template {} while it is tracked), then check ude sync status",
+                "To keep it, restore it before pushing (git restore {} if it is committed; init does not re-render its template {} while it is tracked), then check eidetic sync status",
                 rel.display(),
                 template.display()
             )
         }
         (_, Some(template)) => format!(
-            "To keep it, restore it before pushing (git restore {} if it is committed, or copy {}), then check ude sync status",
+            "To keep it, restore it before pushing (git restore {} if it is committed, or copy {}), then check eidetic sync status",
             rel.display(),
             template.display()
         ),
         (_, None) => format!(
-            "To keep it, restore it before pushing (git restore {} if it is committed), then check ude sync status",
+            "To keep it, restore it before pushing (git restore {} if it is committed), then check eidetic sync status",
             rel.display()
         ),
     };
@@ -1803,7 +1815,7 @@ fn boundary_restore_hint(template_root: &Path, file: &Path) -> String {
 /// whole action and whose fetched head a direct push must build on), or the local
 /// templates directory. Exits with [`EXIT_HARD_FAILURE`] when the remote cannot be
 /// synchronized.
-/// The directory holding the global config layer `<dir>/ude/config.toml`:
+/// The directory holding the global config layer `<dir>/eidetic/config.toml`:
 /// `BaseDirs::config_dir` (`XDG_CONFIG_HOME` when absolute, else `$HOME/.config`),
 /// falling back to `<home>/.config`.
 fn user_config_dir() -> PathBuf {
@@ -1816,9 +1828,9 @@ fn user_config_dir() -> PathBuf {
 }
 
 /// The cache directory holding remote template checkouts: `BaseDirs::cache_dir`
-/// (`XDG_CACHE_HOME` when absolute, else `$HOME/.cache`) joined with `ude`, falling
-/// back to `<home>/.cache/ude`. Init and sync share it, and with it the cache lock.
-fn ude_cache_dir() -> PathBuf {
+/// (`XDG_CACHE_HOME` when absolute, else `$HOME/.cache`) joined with `eidetic`, falling
+/// back to `<home>/.cache/eidetic`. Init and sync share it, and with it the cache lock.
+fn eidetic_cache_dir() -> PathBuf {
     let base_dirs = directories::BaseDirs::new();
     let user_home = base_dirs
         .as_ref()
@@ -1826,8 +1838,8 @@ fn ude_cache_dir() -> PathBuf {
         .unwrap_or_else(|| std::env::var("HOME").unwrap_or_else(|_| ".".to_string()));
     base_dirs
         .as_ref()
-        .map(|b| b.cache_dir().join("ude"))
-        .unwrap_or_else(|| PathBuf::from(format!("{user_home}/.cache/ude")))
+        .map(|b| b.cache_dir().join("eidetic"))
+        .unwrap_or_else(|| PathBuf::from(format!("{user_home}/.cache/eidetic")))
 }
 
 /// The template root for a sync action, or init with `central_repo` set: the remote's
@@ -1844,7 +1856,8 @@ fn try_open_sync_templates(
         // Without templates every managed file would read as deleted upstream.
         let Some(templates) = find_templates_dir() else {
             return Err(
-                "No ude templates directory found; pass --remote or set central_repo".to_string(),
+                "No eidetic templates directory found; pass --remote or set central_repo"
+                    .to_string(),
             );
         };
         return Ok((templates, None, None));
@@ -1880,7 +1893,7 @@ fn open_sync_templates(
     }
 }
 
-/// [`open_sync_templates`] for `ude sync push`: a remote is opened through
+/// [`open_sync_templates`] for `eidetic sync push`: a remote is opened through
 /// [`sync::SyncEngine::ensure_remote_repo_for_push`], so the fetched head the push builds
 /// on is the commit the remote reports. A remote that moved during the fetch exits with
 /// [`EXIT_DRIFT`] and the pull-first line; any other failure exits with
@@ -1902,10 +1915,10 @@ fn open_push_templates(
         }
         Err(sync::PushRemoteError::UpstreamMoved { branch }) => {
             eprintln!(
-                "  {} Upstream branch {branch} moved since UDE fetched it; nothing was published.",
+                "  {} Upstream branch {branch} moved since Eidetic fetched it; nothing was published.",
                 "✗".red()
             );
-            eprintln!("  upstream changed, run ude sync pull");
+            eprintln!("  upstream changed, run eidetic sync pull");
             std::process::exit(EXIT_DRIFT);
         }
         Err(sync::PushRemoteError::Failed(e)) => {
@@ -1920,7 +1933,7 @@ fn open_push_templates(
     }
 }
 
-/// `ude sync resolve <file>`: prints what the resolution means, or the error to stderr
+/// `eidetic sync resolve <file>`: prints what the resolution means, or the error to stderr
 /// with exit [`EXIT_HARD_FAILURE`].
 fn run_sync_resolve(engine: &sync::SyncEngine, local_project: &Path, file: &Path) {
     match engine.resolve_conflict(local_project, file) {
@@ -1954,7 +1967,7 @@ fn run_sync_resolve(engine: &sync::SyncEngine, local_project: &Path, file: &Path
     }
 }
 
-/// `ude sync resolve <file> --project-only` (`project_only`) or `--publish`: prints what
+/// `eidetic sync resolve <file> --project-only` (`project_only`) or `--publish`: prints what
 /// changed, or the error to stderr with exit [`EXIT_HARD_FAILURE`] (D-27). Offline.
 fn run_sync_mark(engine: &sync::SyncEngine, local_project: &Path, file: &Path, project_only: bool) {
     let shown = file.display();
@@ -1962,12 +1975,12 @@ fn run_sync_mark(engine: &sync::SyncEngine, local_project: &Path, file: &Path, p
     match outcome {
         Ok(sync::OverrideMark::Marked { unchanged_locally }) => {
             println!(
-                "  {} Marked {shown} as a project-only override: push never publishes it (ude sync resolve {shown} --publish makes your version publishable again)",
+                "  {} Marked {shown} as a project-only override: push never publishes it (eidetic sync resolve {shown} --publish makes your version publishable again)",
                 "✓".green()
             );
             if unchanged_locally {
                 println!(
-                    "  {} {shown} has no local change, so the next ude sync pull clears this mark, and so does a re-run of ude init while the file matches the shared template",
+                    "  {} {shown} has no local change, so the next eidetic sync pull clears this mark, and so does a re-run of eidetic init while the file matches the shared template",
                     "ℹ".blue()
                 );
             }
@@ -1980,7 +1993,7 @@ fn run_sync_mark(engine: &sync::SyncEngine, local_project: &Path, file: &Path, p
         }
         Ok(sync::OverrideMark::Unmarked) => {
             println!(
-                "  {} {shown} is publishable again: the next ude sync push publishes your local version over the shared template",
+                "  {} {shown} is publishable again: the next eidetic sync push publishes your local version over the shared template",
                 "✓".green()
             );
         }
@@ -2003,13 +2016,13 @@ fn run_sync_mark(engine: &sync::SyncEngine, local_project: &Path, file: &Path, p
         .is_ok_and(|state| state.conflict(file).is_some())
     {
         println!(
-            "  {} {shown} still has an open conflict; run ude sync resolve {shown} to resolve it",
+            "  {} {shown} still has an open conflict; run eidetic sync resolve {shown} to resolve it",
             "!".yellow()
         );
     }
 }
 
-/// `ude sync resolve <file> --take-template`: replaces the file with the shared render
+/// `eidetic sync resolve <file> --take-template`: replaces the file with the shared render
 /// from `template_root` and prints what happened, or the error to stderr with exit
 /// [`EXIT_HARD_FAILURE`] (D-27).
 fn run_sync_take_template(
@@ -2073,20 +2086,22 @@ fn override_route_lines(file: &Path, deleted: bool) -> [String; 2] {
     if deleted {
         [
             format!(
-                "to restore it from the shared template: ude sync resolve {shown} --take-template"
+                "to restore it from the shared template: eidetic sync resolve {shown} --take-template"
             ),
-            format!("to delete the shared template as well: ude sync resolve {shown} --publish"),
+            format!(
+                "to delete the shared template as well: eidetic sync resolve {shown} --publish"
+            ),
         ]
     } else {
         [
-            format!("to take the shared template: ude sync resolve {shown} --take-template"),
-            format!("to publish your version over it: ude sync resolve {shown} --publish"),
+            format!("to take the shared template: eidetic sync resolve {shown} --take-template"),
+            format!("to publish your version over it: eidetic sync resolve {shown} --publish"),
         ]
     }
 }
 
-/// A ude template tree, as opposed to a project's own `templates/` (Django, Flask, Helm).
-fn is_ude_templates(dir: &Path) -> bool {
+/// An eidetic template tree, as opposed to a project's own `templates/` (Django, Flask, Helm).
+fn is_eidetic_templates(dir: &Path) -> bool {
     dir.join("projects/generic").is_dir()
 }
 
@@ -2098,22 +2113,25 @@ fn find_templates_dir() -> Option<PathBuf> {
     if let Ok(exe_path) = std::env::current_exe()
         && let Some(parent) = exe_path.parent()
     {
-        for rel in &["../../templates", "../templates", "../share/ude/templates"] {
+        for rel in ["../../templates", "../templates"]
+            .into_iter()
+            .chain(names::SHARE_TEMPLATES)
+        {
             candidates.push(parent.join(rel));
         }
     }
     if let Some(base_dirs) = directories::BaseDirs::new() {
-        candidates.push(base_dirs.data_dir().join("ude/templates"));
+        candidates.extend(names::DATA_TEMPLATES.map(|rel| base_dirs.data_dir().join(rel)));
     }
-    first_ude_templates(candidates)
+    first_eidetic_templates(candidates)
 }
 
-/// The first candidate that is a ude template tree. `None` when there is none, which
+/// The first candidate that is an eidetic template tree. `None` when there is none, which
 /// init and sync refuse rather than read every managed file as deleted upstream.
-fn first_ude_templates(candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
+fn first_eidetic_templates(candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
     candidates
         .into_iter()
-        .find(|candidate| is_ude_templates(candidate))
+        .find(|candidate| is_eidetic_templates(candidate))
 }
 
 /// The template `src` (below `root`) rendered with `ctx`, `None` when it does not exist.
@@ -2431,12 +2449,12 @@ mod tests {
     #[test]
     fn test_doctor_format_parse_rows() {
         for value in ["yaml", "JSON"] {
-            let error = cli::Cli::try_parse_from(["ude", "doctor", "--format", value])
+            let error = cli::Cli::try_parse_from(["eidetic", "doctor", "--format", value])
                 .expect_err("unsupported format should be a usage error");
             assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
         }
         for value in ["text", "json"] {
-            let args = cli::Cli::try_parse_from(["ude", "doctor", "--format", value]).unwrap();
+            let args = cli::Cli::try_parse_from(["eidetic", "doctor", "--format", value]).unwrap();
             let cli::Commands::Doctor(doctor) = args.command else {
                 panic!("expected doctor command");
             };
@@ -2456,7 +2474,7 @@ mod tests {
             assert_eq!(
                 completion.stale_lines,
                 [format!(
-                    "{TYPESAFE_AGENTS}: changed after the TypeSafe check; skipped (re-run ude sync push)"
+                    "{TYPESAFE_AGENTS}: changed after the TypeSafe check; skipped (re-run eidetic sync push)"
                 )]
             );
         }
@@ -2787,8 +2805,8 @@ mod tests {
         }
     }
 
-    fn ude_tree(root: &Path) -> PathBuf {
-        let tree = root.join("ude");
+    fn eidetic_tree(root: &Path) -> PathBuf {
+        let tree = root.join("eidetic");
         fs::create_dir_all(tree.join("projects/generic")).unwrap();
         tree
     }
@@ -2801,25 +2819,28 @@ mod tests {
     }
 
     #[test]
-    fn test_first_ude_templates_none_without_a_ude_tree() {
+    fn test_first_eidetic_templates_none_without_a_eidetic_tree() {
         let temp = tempfile::tempdir().unwrap();
         let candidates = [foreign_tree(temp.path()), temp.path().join("missing")];
-        assert_eq!(first_ude_templates(candidates), None);
+        assert_eq!(first_eidetic_templates(candidates), None);
     }
 
     #[test]
-    fn test_first_ude_templates_skips_a_foreign_templates_dir() {
+    fn test_first_eidetic_templates_skips_a_foreign_templates_dir() {
         let temp = tempfile::tempdir().unwrap();
-        let ude = ude_tree(temp.path());
-        let candidates = [foreign_tree(temp.path()), ude.clone()];
-        assert_eq!(first_ude_templates(candidates), Some(ude));
+        let eidetic = eidetic_tree(temp.path());
+        let candidates = [foreign_tree(temp.path()), eidetic.clone()];
+        assert_eq!(first_eidetic_templates(candidates), Some(eidetic));
     }
 
     #[test]
-    fn test_first_ude_templates_keeps_search_order() {
+    fn test_first_eidetic_templates_keeps_search_order() {
         let temp = tempfile::tempdir().unwrap();
-        let first = ude_tree(&temp.path().join("a"));
-        let second = ude_tree(&temp.path().join("b"));
-        assert_eq!(first_ude_templates([first.clone(), second]), Some(first));
+        let first = eidetic_tree(&temp.path().join("a"));
+        let second = eidetic_tree(&temp.path().join("b"));
+        assert_eq!(
+            first_eidetic_templates([first.clone(), second]),
+            Some(first)
+        );
     }
 }

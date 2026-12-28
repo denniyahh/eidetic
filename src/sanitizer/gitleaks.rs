@@ -1077,13 +1077,13 @@ mod tests {
 
     /// Writes the category corpus for the parity run against the gitleaks binary:
     /// `<rule-id>.txt` per category positive and `benign.txt` (the Slack twin), into
-    /// the directory `UDE_PARITY_DIR` names. The port's own verdict on each file is
+    /// the directory `EIDETIC_PARITY_DIR` names. The port's own verdict on each file is
     /// asserted first, so the comparison is between two checked results.
     #[test]
     #[ignore = "writes the gitleaks parity corpus; run by the 02-06 parity command"]
     fn test_dump_parity_corpus() {
-        let Some(dir) = std::env::var_os("UDE_PARITY_DIR") else {
-            panic!("UDE_PARITY_DIR must name the directory for the parity corpus");
+        let Some(dir) = std::env::var_os("EIDETIC_PARITY_DIR") else {
+            panic!("EIDETIC_PARITY_DIR must name the directory for the parity corpus");
         };
         let dir = std::path::PathBuf::from(dir);
         let rows = category_rows();

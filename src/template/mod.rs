@@ -12,7 +12,7 @@ pub struct UserContext {
     pub xdg_data: String,
 }
 
-/// System context parameters available in all UDE templates
+/// System context parameters available in all Eidetic templates
 #[derive(Debug, Clone, Serialize)]
 pub struct TemplateContext {
     pub user: UserContext,
@@ -195,10 +195,15 @@ pub fn resolve_project_type(
     }
 }
 
-/// The `project_type` recorded in `<project>/.ude/state.json`, read tolerantly: a
+/// The `project_type` recorded in `<project>/.eidetic/state.json`, read tolerantly: a
 /// missing or corrupt state file gives `None` here and is reported by the engine.
 pub fn recorded_project_type(project_dir: &Path) -> Option<String> {
-    let state = std::fs::read_to_string(project_dir.join(".ude/state.json")).ok()?;
+    let state_path = crate::names::resolve(
+        &project_dir.join(crate::names::STATE_FILE),
+        &project_dir.join(crate::names::LEGACY_STATE_FILE),
+    )
+    .ok()?;
+    let state = std::fs::read_to_string(state_path).ok()?;
     let json = serde_json::from_str::<serde_json::Value>(&state).ok()?;
     json.get("project_type")?.as_str().map(str::to_string)
 }
@@ -460,15 +465,15 @@ mod tests {
     fn test_recorded_project_type_reads_state_tolerantly() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(recorded_project_type(dir.path()), None);
-        fs::create_dir_all(dir.path().join(".ude")).unwrap();
+        fs::create_dir_all(dir.path().join(".eidetic")).unwrap();
         fs::write(
-            dir.path().join(".ude/state.json"),
+            dir.path().join(".eidetic/state.json"),
             r#"{"version":2,"project_type":"node"}"#,
         )
         .unwrap();
         assert_eq!(recorded_project_type(dir.path()).as_deref(), Some("node"));
         // A corrupt state file is the engine's to report, not this reader's.
-        fs::write(dir.path().join(".ude/state.json"), "{not json").unwrap();
+        fs::write(dir.path().join(".eidetic/state.json"), "{not json").unwrap();
         assert_eq!(recorded_project_type(dir.path()), None);
     }
 
@@ -519,14 +524,14 @@ mod tests {
         // The same key in the global and the project layer resolves to the project value.
         let project = tempfile::tempdir().unwrap();
         let config = tempfile::tempdir().unwrap();
-        fs::create_dir_all(config.path().join("ude")).unwrap();
+        fs::create_dir_all(config.path().join("eidetic")).unwrap();
         fs::write(
-            config.path().join("ude/config.toml"),
+            config.path().join("eidetic/config.toml"),
             "[vars]\nteam = \"global\"\nonly_global = \"g\"\n",
         )
         .unwrap();
         fs::write(
-            project.path().join(".ude.toml"),
+            project.path().join(".eidetic.toml"),
             "[vars]\nteam = \"project\"\n",
         )
         .unwrap();
@@ -641,7 +646,7 @@ mod tests {
     fn test_render_str_checked_reports_category_and_line_only() {
         let renderer = TemplateRenderer::new();
         let ctx = alice_ctx();
-        let sentinel = "ude_sentinel_label";
+        let sentinel = "eidetic_sentinel_label";
 
         let unknown_filter = format!("[core]\n\tx = {{{{ 1 | {sentinel} }}}}\n");
         let failure = renderer

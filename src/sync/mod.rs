@@ -1,6 +1,7 @@
 pub mod merge;
 pub mod staging;
 pub mod state;
+use crate::names;
 use state::STATE_FILE_REL;
 pub use state::{FileStateRecord, ProjectState};
 
@@ -36,7 +37,7 @@ pub enum SyncStatus {
     /// Not present locally or upstream and not tracked.
     Absent,
     /// An open conflict record whose local and upstream versions have not converged:
-    /// the file is left untouched until `ude sync resolve` or convergence (D-08, D-09).
+    /// the file is left untouched until `eidetic sync resolve` or convergence (D-08, D-09).
     ConflictPending,
 }
 
@@ -527,7 +528,7 @@ fn conflict_side<'a>(
     }
 }
 
-/// Project-relative paths UDE manages, in scan order.
+/// Project-relative paths Eidetic manages, in scan order.
 pub const MANAGED_FILES: [&str; 11] = [
     ".gitconfig",
     ".gitignore",
@@ -542,7 +543,7 @@ pub const MANAGED_FILES: [&str; 11] = [
     "scratch/check-publish-boundary.sh",
 ];
 
-/// What `ude sync resolve` recorded for a conflicted file (state table R1-R4).
+/// What `eidetic sync resolve` recorded for a conflicted file (state table R1-R4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolveOutcome {
     /// R1: the local file is kept against the recorded upstream; push publishes it.
@@ -557,7 +558,7 @@ pub enum ResolveOutcome {
     DroppedDeleted,
 }
 
-/// What `ude sync resolve <file> --project-only` or `--publish` did to the file's
+/// What `eidetic sync resolve <file> --project-only` or `--publish` did to the file's
 /// project-only mark (D-27).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverrideMark {
@@ -572,7 +573,7 @@ pub enum OverrideMark {
     NotMarked,
 }
 
-/// What `ude sync resolve <file> --take-template` did (D-27).
+/// What `eidetic sync resolve <file> --take-template` did (D-27).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TakenTemplate {
     /// The project-relative backup of the differing local bytes, when one was written.
@@ -680,7 +681,7 @@ pub(crate) fn with_local_template_push<T>(
 
 fn local_push_lock_directory(root: &Path, create: bool) -> Result<PathBuf, String> {
     let mut path = root.to_path_buf();
-    for component in [".ude", "cache", "local-push"] {
+    for component in [".eidetic", "cache", "local-push"] {
         path.push(component);
         let metadata = local_push_lock_directory_component(
             &path,
@@ -825,7 +826,7 @@ pub struct RemoteCache {
     /// derive it from `templates_dir`: for a remote without `templates/` the two are
     /// the same directory.
     pub checkout_dir: PathBuf,
-    /// The remote branch head UDE fetched (`refs/remotes/origin/<branch>` in the cache
+    /// The remote branch head Eidetic fetched (`refs/remotes/origin/<branch>` in the cache
     /// checkout). Every push, direct or PR, must publish exactly one commit whose only
     /// parent is this commit (branch continuity, D-18).
     ///
@@ -884,12 +885,12 @@ struct StagedPublication {
 /// Why [`SyncEngine::push_to_remote`] published nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PushRemoteError {
-    /// The remote branch moved while UDE was fetching or publishing; nothing was published
+    /// The remote branch moved while Eidetic was fetching or publishing; nothing was published
     /// and the user should pull first (D-18). Either
     /// [`SyncEngine::ensure_remote_repo_for_push`] found the fetched head different from
     /// the head read before the fetch and a second read equal to it (the remote moved
     /// during the fetch), or the push was refused as not a fast-forward and the remote
-    /// branch is not confirmed at the commit UDE fetched (the cache commit was rolled
+    /// branch is not confirmed at the commit Eidetic fetched (the cache commit was rolled
     /// back).
     UpstreamMoved {
         /// The remote branch that moved.
@@ -1648,7 +1649,7 @@ impl SyncEngine {
         let sidecar = sidecar_rel(rel);
         staged.commit().map_err(|e| {
             format!(
-                "Removed {} but failed to save state: {e}; {} is still unresolved (the next ude sync pull regenerates the sidecar)",
+                "Removed {} but failed to save state: {e}; {} is still unresolved (the next eidetic sync pull regenerates the sidecar)",
                 sidecar.display(),
                 rel.display()
             )
@@ -1672,7 +1673,7 @@ impl SyncEngine {
         let outcome = if project_only {
             let Some(ancestor) = state.get_ancestor_hash(rel).map(String::from) else {
                 return Err(format!(
-                    "{} is not tracked; run ude init or ude sync pull first",
+                    "{} is not tracked; run eidetic init or eidetic sync pull first",
                     rel.display()
                 ));
             };
@@ -1695,7 +1696,7 @@ impl SyncEngine {
 
     /// Replaces the tracked managed file `rel` with the current shared render (D-27):
     /// what pull writes for an Upstream Modified file, with a backup instead of a merge.
-    /// Differing local bytes are first saved to `<rel>.ude-<stamp>.bak`
+    /// Differing local bytes are first saved to `<rel>.eidetic-<stamp>.bak`
     /// ([`crate::init::create_backup`], D-08). The render becomes the ancestor and the
     /// project-only mark is cleared.
     ///
@@ -1716,13 +1717,13 @@ impl SyncEngine {
         let mut state = ProjectState::load_from_dir(local_root)?;
         if state.get_ancestor_hash(rel).is_none() {
             return Err(format!(
-                "{} is not tracked; run ude init or ude sync pull first",
+                "{} is not tracked; run eidetic init or eidetic sync pull first",
                 rel.display()
             ));
         }
         if state.conflict(rel).is_some() {
             return Err(format!(
-                "{0} has an open conflict; resolve it with ude sync resolve {0} first",
+                "{0} has an open conflict; resolve it with eidetic sync resolve {0} first",
                 rel.display()
             ));
         }
@@ -1911,7 +1912,7 @@ impl SyncEngine {
         });
         if !has_template {
             return Err(format!(
-                "{} is not a ude template repository (no template for any managed file)",
+                "{} is not an eidetic template repository (no template for any managed file)",
                 process::redact_userinfo(remote_url)
             ));
         }
@@ -2007,7 +2008,7 @@ impl SyncEngine {
             Err(e) => format!(": {e}"),
         };
         Err(format!(
-            "git push reported success, but the remote branch {branch} is not at the validated commit{detail}; nothing was recorded as published; run ude sync pull, then push again"
+            "git push reported success, but the remote branch {branch} is not at the validated commit{detail}; nothing was recorded as published; run eidetic sync pull, then push again"
         ))
     }
 
@@ -2037,7 +2038,8 @@ impl SyncEngine {
     ///    versions converged is cleared and its sidecar removed (D-09 amendment).
     /// 2. Validates targets defensively against symlink traversal and symlink destinations.
     /// 3. Supports binary and non-UTF8 template files cleanly without data corruption.
-    /// 4. Reconciles converged ancestor states in `.ude/state.json` to prevent future false conflicts.
+    /// 4. Reconciles converged ancestor states in `.eidetic/state.json` to prevent future
+    ///    false conflicts.
     /// 5. Preserves Unix execute permissions on scripts and hooks.
     pub fn pull_updates(
         &self,
@@ -2786,7 +2788,7 @@ impl SyncEngine {
 
     /// Publishes the staged template updates: commits them in `target.checkout` and pushes
     /// the commit to `target.remote_url`, directly to `target.branch`, or to a fresh
-    /// `ude-sync-*` branch with a PR when `open_pr` is set. The published commit must have
+    /// `eidetic-sync-*` branch with a PR when `open_pr` is set. The published commit must have
     /// `target.fetched_sha` as its only parent, and Ok means `git ls-remote` of the URL
     /// reports the pushed ref at that commit. What this push defends is the closed list in
     /// `docs/ARCHITECTURE.md`, section 3, and nothing beyond it.
@@ -2843,7 +2845,7 @@ impl SyncEngine {
         }
 
         // Index flags, excludes, fsmonitor and config can make status print nothing while
-        // the working tree holds UDE's edit, so "nothing to push" is checked against what
+        // the working tree holds Eidetic's edit, so "nothing to push" is checked against what
         // the fetched head holds, whatever emptied status.
         if status.stdout.is_empty() {
             self.require_fetched_head_holds(target, staged_files, validated)?;
@@ -2999,7 +3001,7 @@ impl SyncEngine {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 
-    /// PR mode: commits on a fresh `ude-sync-<hash>-<epoch>` branch, pushes it and opens
+    /// PR mode: commits on a fresh `eidetic-sync-<hash>-<epoch>` branch, pushes it and opens
     /// a PR against `branch`. Not subject to the upstream-moved abort (D-18 scope note),
     /// but its commit must sit directly on `fetched_sha`, like a direct push's. The push
     /// goes to `target.remote_url`, and `gh pr create` runs only after
@@ -3023,7 +3025,7 @@ impl SyncEngine {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let sync_branch = format!(
-            "ude-sync-{}-{}",
+            "eidetic-sync-{}-{}",
             &Self::compute_hash(SYNC_COMMIT_MESSAGE.as_bytes())[..8],
             epoch_secs
         );
@@ -3150,7 +3152,7 @@ impl SyncEngine {
             "--title",
             SYNC_COMMIT_MESSAGE,
             "--body",
-            "Automated pull request from UDE remote synchronization.",
+            "Automated pull request from Eidetic remote synchronization.",
             "--base",
             branch,
             "--head",
@@ -3293,7 +3295,7 @@ impl SyncEngine {
                 let head = self.remote_head(target.remote_url, branch);
                 if head.ok().flatten().as_deref() == Some(fetched_sha) {
                     return Err(Failed(format!(
-                        "git push to {branch} was refused as not a fast-forward, but git ls-remote reports the remote branch still at the commit UDE fetched; a hook in the cache checkout most likely caused this"
+                        "git push to {branch} was refused as not a fast-forward, but git ls-remote reports the remote branch still at the commit Eidetic fetched; a hook in the cache checkout most likely caused this"
                     )));
                 }
                 return Err(PushRemoteError::UpstreamMoved {
@@ -3767,7 +3769,7 @@ impl SyncEngine {
         // names the most specific cause it can.
         if raw_commit_tree(&raw_commit) != Some(staged_tree.as_bytes()) {
             return Err(
-                "Post-commit publication gate violation: the tree of the commit to publish is not the tree UDE staged; a hook in the cache checkout most likely changed it"
+                "Post-commit publication gate violation: the tree of the commit to publish is not the tree Eidetic staged; a hook in the cache checkout most likely changed it"
                     .to_string(),
             );
         }
@@ -4524,9 +4526,9 @@ fn diff_record_bytes(
 }
 
 /// Removes every `GIT_TEST_*` variable from `command`'s environment: the keys of
-/// `inherited` (UDE's own environment at the call sites) and the keys already set on the
+/// `inherited` (Eidetic's own environment at the call sites) and the keys already set on the
 /// command, matched on their raw bytes, case-sensitively. Only the spawned command changes,
-/// never UDE's process environment, which every thread shares.
+/// never Eidetic's process environment, which every thread shares.
 fn remove_git_test_env(command: &mut Command, inherited: impl IntoIterator<Item = OsString>) {
     let own: Vec<OsString> = command
         .get_envs()
@@ -4786,7 +4788,7 @@ pub fn sanitize_branch_slug(branch: &str) -> String {
     }
 }
 
-/// Pull outcome for an error loading or saving `.ude/state.json`.
+/// Pull outcome for an error loading or saving `.eidetic/state.json`.
 fn state_pull_failure(reason: String) -> PullResult {
     PullResult::IoFailed {
         path: PathBuf::from(STATE_FILE_REL),
@@ -4794,7 +4796,7 @@ fn state_pull_failure(reason: String) -> PullResult {
     }
 }
 
-/// Push outcome for an error loading or saving `.ude/state.json`.
+/// Push outcome for an error loading or saving `.eidetic/state.json`.
 fn state_push_failure(reason: String) -> PushResult {
     PushResult::IoFailed {
         path: PathBuf::from(STATE_FILE_REL),
@@ -4888,12 +4890,15 @@ fn validate_safe_write_target(local_root: &Path, rel_path: &Path) -> Result<Path
     Ok(target)
 }
 
-/// Refuses a project with no `.ude/state.json`: [`ProjectState::load_from_dir`] reads a
+/// Refuses a project with no `.eidetic/state.json`: [`ProjectState::load_from_dir`] reads a
 /// missing file as an empty state, which must not be created by a mark or take.
 fn require_state_file(local_root: &Path) -> Result<(), String> {
-    if fs::symlink_metadata(local_root.join(STATE_FILE_REL)).is_err() {
+    if [STATE_FILE_REL, names::LEGACY_STATE_FILE]
+        .iter()
+        .all(|rel| fs::symlink_metadata(local_root.join(rel)).is_err())
+    {
         return Err(format!(
-            "No {STATE_FILE_REL} in {}; run ude init first",
+            "No {STATE_FILE_REL} in {}; run eidetic init first",
             local_root.display()
         ));
     }
@@ -4913,7 +4918,7 @@ fn managed_resolve_target(rel: &Path) -> Result<&'static Path, String> {
         .iter()
         .map(Path::new)
         .find(|managed| *managed == rel)
-        .ok_or_else(|| format!("{} is not a UDE-managed file", rel.display()))
+        .ok_or_else(|| format!("{} is not an Eidetic-managed file", rel.display()))
 }
 
 /// The local bytes of the managed file `rel`, or `None` when it is absent. A symlink,
@@ -5081,17 +5086,21 @@ fn check_for_override(local_root: &Path, rel: &Path) -> bool {
         return true;
     }
 
-    // Check .ude/overrides/ folder
-    let override_dir_variant = local_root.join(".ude/overrides").join(rel);
-    override_dir_variant.exists()
+    // Check the override folder, under either name
+    names::OVERRIDE_DIRS
+        .iter()
+        .any(|directory| local_root.join(directory).join(rel).exists())
 }
 
 /// An uncertain agent-rule override must prevent evaluation and replacement.
 fn checked_agent_override(local_root: &Path) -> Result<bool, String> {
     let rel = Path::new(AGENT_RULE_PATH);
     let adjacent = inspect_agent_override(local_root, &local_override_path(rel))?;
-    let managed = inspect_agent_override(local_root, &Path::new(".ude/overrides").join(rel))?;
-    Ok(adjacent || managed)
+    let mut found = adjacent;
+    for directory in names::OVERRIDE_DIRS {
+        found |= inspect_agent_override(local_root, &Path::new(directory).join(rel))?;
+    }
+    Ok(found)
 }
 
 fn inspect_agent_override(local_root: &Path, relative: &Path) -> Result<bool, String> {
@@ -5173,7 +5182,7 @@ mod tests {
         assert!(!check_for_override(local.path(), Path::new(".gitignore")));
         assert_eq!(scan().unwrap().status, SyncStatus::LocallyModified);
 
-        let fault = local.path().join(".ude/overrides");
+        let fault = local.path().join(".eidetic/overrides");
         symlink("overrides", &fault).unwrap();
         let outcome = scan();
         assert!(
@@ -5187,7 +5196,7 @@ mod tests {
         fs::write(&present, b"Inert known override.\n").unwrap();
         assert_eq!(scan().unwrap().status, SyncStatus::Overridden);
         // One known override does not hide uncertainty about the other locator.
-        let parent = local.path().join(".ude/overrides");
+        let parent = local.path().join(".eidetic/overrides");
         fs::write(&parent, b"Inert non-directory component.\n").unwrap();
         assert!(matches!(scan(), Err(error) if error.contains("parent is not a directory")));
         fs::remove_file(&parent).unwrap();
@@ -5265,7 +5274,7 @@ mod tests {
             state.record_file(agent, SyncEngine::fingerprint(original), None);
             state.record_file(other, "fixture-old-ordinary".into(), None);
             state.save_to_dir(local.path()).unwrap();
-            let ledger = local.path().join(".ude/state.json");
+            let ledger = local.path().join(".eidetic/state.json");
             let mut before = fs::read(&ledger).unwrap();
             before.extend_from_slice(b"\n  \n");
             fs::write(&ledger, &before).unwrap();
@@ -5398,7 +5407,7 @@ mod tests {
             Some(String::from_utf8(changed.to_vec()).unwrap()),
         );
         state.save_to_dir(local.path()).unwrap();
-        let ledger = local.path().join(".ude/state.json");
+        let ledger = local.path().join(".eidetic/state.json");
         let mut before = fs::read(&ledger).unwrap();
         before.extend_from_slice(b"\n\n  \n");
         fs::write(&ledger, &before).unwrap();
@@ -5651,8 +5660,7 @@ mod tests {
         assert!(err.contains("symlink"), "{err}");
     }
 
-    const FIXTURE_GITCONFIG: &str =
-        "[user]\n\tname = UDE Tester\n\temail = tester@example.com\n[commit]\n\tgpgsign = false\n";
+    const FIXTURE_GITCONFIG: &str = "[user]\n\tname = Eidetic Tester\n\temail = tester@example.com\n[commit]\n\tgpgsign = false\n";
 
     /// Hermetic git runner for test fixtures. Commands ignore inherited repo-local
     /// variables, read only the fixture gitconfig (no host identity, no system
@@ -5771,7 +5779,7 @@ mod tests {
         fixture.run(dir.path(), &["init", "-b", "main"]);
         assert_eq!(
             fixture.output(dir.path(), &["config", "user.name"]),
-            "UDE Tester"
+            "Eidetic Tester"
         );
 
         // Negative control: a plain git Command carries none of these entries.
@@ -6742,7 +6750,7 @@ mod tests {
             );
         }
         assert!(
-            sidecar.contains(&format!("ude sync resolve {rel}")),
+            sidecar.contains(&format!("eidetic sync resolve {rel}")),
             "{rel}.conflict lacks the resolve command: {sidecar}"
         );
         sidecar
@@ -6948,8 +6956,8 @@ mod tests {
         }
         assert_eq!(tmp_leftovers(local.path()), Vec::<PathBuf>::new());
         // Positive control for the leftover walker: a planted nested temp is found.
-        fs::create_dir_all(local.path().join(".ude/probe")).unwrap();
-        fs::write(local.path().join(".ude/probe/.tmpPROBE"), "x").unwrap();
+        fs::create_dir_all(local.path().join(".eidetic/probe")).unwrap();
+        fs::write(local.path().join(".eidetic/probe/.tmpPROBE"), "x").unwrap();
         assert_eq!(tmp_leftovers(local.path()).len(), 1);
 
         // Negative control: without the collision all three files and the state apply.
@@ -8080,7 +8088,7 @@ mod tests {
         state.save_to_dir(local.path()).unwrap();
         fs::write(
             local.path().join(".gitconfig"),
-            format!("{rendered}[ude]\n\tx = 1\n"),
+            format!("{rendered}[eidetic]\n\tx = 1\n"),
         )
         .unwrap();
         let result = push();
@@ -8090,7 +8098,7 @@ mod tests {
         assert_eq!(*synced_files, 1, "{result:?}");
         assert_eq!(
             fs::read_to_string(&upstream_file).unwrap(),
-            format!("{template_text}[ude]\n\tx = 1\n")
+            format!("{template_text}[eidetic]\n\tx = 1\n")
         );
     }
 
@@ -8579,7 +8587,7 @@ mod tests {
         let (_, rendered) = record_rendered_gitconfig(local.path(), upstream.path(), template_text);
         fs::write(
             local.path().join(".gitconfig"),
-            format!("{rendered}[ude]\n\tx = 1\n"),
+            format!("{rendered}[eidetic]\n\tx = 1\n"),
         )
         .unwrap();
 
@@ -8602,7 +8610,7 @@ mod tests {
         assert_eq!(*synced_files, 1);
         let published =
             fs::read_to_string(upstream.path().join("projects/generic/gitconfig.repo")).unwrap();
-        assert!(published.ends_with("[ude]\n\tx = 1\n"), "{published}");
+        assert!(published.ends_with("[eidetic]\n\tx = 1\n"), "{published}");
     }
 
     #[test]
@@ -9201,7 +9209,7 @@ mod tests {
             (outside_target.clone(), "unsafe path"),
             (PathBuf::from("../x"), "unsafe path"),
             (PathBuf::from("./.gitconfig"), "unsafe path"),
-            (PathBuf::from("README.md"), "not a UDE-managed file"),
+            (PathBuf::from("README.md"), "not an Eidetic-managed file"),
             (PathBuf::from("mise.toml"), "No open conflict"),
         ];
         for (target, expected) in &cases {
@@ -9312,7 +9320,7 @@ mod tests {
         // (f), (g) unsafe and unmanaged paths.
         for (target, expected) in [
             ("../x", "Refusing to resolve unsafe path"),
-            ("README.md", "is not a UDE-managed file"),
+            ("README.md", "is not an Eidetic-managed file"),
         ] {
             let err = engine
                 .set_project_override(local.path(), Path::new(target), true)
@@ -9327,7 +9335,7 @@ mod tests {
         let err = engine
             .set_project_override(bare.path(), rel, true)
             .unwrap_err();
-        assert!(err.contains("run ude init first"), "(h) {err}");
+        assert!(err.contains("run eidetic init first"), "(h) {err}");
         assert!(!bare.path().join(STATE_FILE_REL).exists(), "(h)");
 
         // (i) a managed path with no files record.
@@ -9385,7 +9393,7 @@ mod tests {
         );
         assert!(taken.is_ok(), "(a) {taken:?}");
         let taken = taken.unwrap();
-        let backup = PathBuf::from(format!(".gitconfig.ude-{stamp}.bak"));
+        let backup = PathBuf::from(format!(".gitconfig.eidetic-{stamp}.bak"));
         assert_eq!(taken.backup.as_deref(), Some(backup.as_path()), "(a)");
         assert!(
             !taken.restored && !taken.already_matched && taken.was_override,
@@ -9797,7 +9805,7 @@ mod tests {
 
     #[test]
     fn test_check_render_back_reason_has_no_template_text() {
-        let sentinel = "ude_sentinel_label";
+        let sentinel = "eidetic_sentinel_label";
         let filter = format!("[core]\n\tx = {{{{ 1 | {sentinel} }}}}\n");
         let reason = render_back("gitconfig.repo", &filter, "[core]\n\tx = 1\n").unwrap_err();
         assert!(reason.contains("unknown filter"), "{reason}");
@@ -10382,7 +10390,7 @@ mod tests {
         let fake_templates = fake_remote.path().join("templates");
         fs::create_dir_all(&fake_templates).unwrap();
         fs::write(fake_templates.join("test.txt"), "remote template content").unwrap();
-        // A ude template tree has projects/; ensure_remote_repo refuses any other repo.
+        // An eidetic template tree has projects/; ensure_remote_repo refuses any other repo.
         fs::create_dir_all(fake_templates.join("projects/generic")).unwrap();
         fs::write(
             fake_templates.join("projects/generic/gitconfig.repo"),
@@ -10522,11 +10530,11 @@ mod tests {
         let root = project.path().join("templates");
         fs::create_dir(&root).unwrap();
         let canonical = fs::canonicalize(&root).unwrap();
-        let rel = Path::new(".ude/cache/local-push");
+        let rel = Path::new(".eidetic/cache/local-push");
         with_local_template_push(&root, |templates| assert_eq!(templates, canonical)).unwrap();
         let lock = root.join(rel).join("push.lock");
         let ignore = root.join(rel).join(".gitignore");
-        let tracked_rel = "templates/.ude/cache/local-push/push.lock";
+        let tracked_rel = "templates/.eidetic/cache/local-push/push.lock";
         assert_eq!(
             git.output(project.path(), &["check-ignore", "--", tracked_rel]),
             tracked_rel
@@ -10555,15 +10563,15 @@ mod tests {
         holder.unlock().unwrap();
 
         for (invalid, directory, reason) in [
-            (".ude", false, "not a real directory"),
-            (".ude/cache", false, "not a real directory"),
+            (".eidetic", false, "not a real directory"),
+            (".eidetic/cache", false, "not a real directory"),
             (
-                ".ude/cache/local-push/push.lock",
+                ".eidetic/cache/local-push/push.lock",
                 true,
                 "not a regular file",
             ),
             (
-                ".ude/cache/local-push/.gitignore",
+                ".eidetic/cache/local-push/.gitignore",
                 false,
                 "must ignore all entries",
             ),
@@ -10595,11 +10603,11 @@ mod tests {
             symlink(&root, &alias).unwrap();
             with_local_template_push(&alias, |templates| assert_eq!(templates, canonical)).unwrap();
             for invalid in [
-                ".ude",
-                ".ude/cache",
-                ".ude/cache/local-push",
-                ".ude/cache/local-push/push.lock",
-                ".ude/cache/local-push/.gitignore",
+                ".eidetic",
+                ".eidetic/cache",
+                ".eidetic/cache/local-push",
+                ".eidetic/cache/local-push/push.lock",
+                ".eidetic/cache/local-push/.gitignore",
             ] {
                 let tree = tempdir().unwrap();
                 let alternate = tempdir().unwrap();
@@ -10631,7 +10639,7 @@ mod tests {
         let mut state = ProjectState::default();
         state.record_file(managed, SyncEngine::fingerprint(original), None);
         state.save_to_dir(project.path()).unwrap();
-        let ledger = project.path().join(".ude/state.json");
+        let ledger = project.path().join(".eidetic/state.json");
         let before = fs::read(&ledger).unwrap();
         let engine = SyncEngine::new();
 
@@ -10640,7 +10648,7 @@ mod tests {
                 let file = fs::OpenOptions::new()
                     .read(true)
                     .write(true)
-                    .open(root.join(".ude/cache/local-push/push.lock"))
+                    .open(root.join(".eidetic/cache/local-push/push.lock"))
                     .unwrap();
                 assert!(matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock)));
                 let states = engine.scan_project(project.path(), root, None).unwrap();
@@ -10929,7 +10937,8 @@ mod tests {
         );
         assert!(matches!(push_res, PushResult::Success { .. }));
 
-        // Verify ancestor state in .ude/state.json is still the BASE hash, NOT the local edit hash
+        // Verify ancestor state in .eidetic/state.json is still the BASE hash, NOT the local
+        // edit hash
         let current_state = ProjectState::load_from_dir(local_dir.path()).unwrap();
         assert_eq!(
             current_state.get_ancestor_hash(Path::new(".gitconfig")),
@@ -11429,7 +11438,7 @@ mod tests {
         let tmpl_file = remote_dir.path().join("templates/test.txt");
         fs::create_dir_all(tmpl_file.parent().unwrap()).unwrap();
         fs::write(&tmpl_file, "branch content\n").unwrap();
-        // A ude template tree has projects/; ensure_remote_repo refuses any other repo.
+        // An eidetic template tree has projects/; ensure_remote_repo refuses any other repo.
         let marker = remote_dir
             .path()
             .join("templates/projects/generic/gitconfig.repo");
@@ -11504,10 +11513,10 @@ mod tests {
         // Explicitly release first lock before acquiring lock in Step 3
         drop(cached);
 
-        // Verify remote has a ude-sync branch
+        // Verify remote has an eidetic-sync branch
         let branch_out = git.output(bare_remote.path(), &["branch", "--list"]);
         assert!(
-            branch_out.contains("ude-sync-"),
+            branch_out.contains("eidetic-sync-"),
             "PR branch must be pushed to bare remote: {branch_out}"
         );
 
@@ -11554,7 +11563,7 @@ mod tests {
 
     /// The remote URL of a [`PublishTarget`] over a plain repository with no remote: those
     /// tests stop at the staged gate or at `git status`, before any push or read.
-    const NO_REMOTE_URL: &str = "/nonexistent/ude-test-remote.git";
+    const NO_REMOTE_URL: &str = "/nonexistent/eidetic-test-remote.git";
 
     /// A [`PublishTarget`] over the plain repository `checkout` with no remote, for tests
     /// that call `stage_publication` directly. `fetched_sha` matters only on the
@@ -11801,13 +11810,13 @@ mod tests {
 
         // post-commit runs despite --no-verify. The hook amends the commit once; the
         // marker stops the amend's own post-commit from amending again.
-        let marker = checkout.join(".git/ude-test-amended");
+        let marker = checkout.join(".git/eidetic-test-amended");
         let hook = checkout.join(".git/hooks/post-commit");
         fs::create_dir_all(hook.parent().unwrap()).unwrap();
         fs::write(
             &hook,
             format!(
-                "#!/bin/sh\n[ -e .git/ude-test-amended ] && exit 0\n: > .git/ude-test-amended\nprintf '%s\\n' '{{# unterminated' >> '{managed_rel}'\ngit add -- '{managed_rel}'\ngit commit --amend --no-edit --no-verify -q\n"
+                "#!/bin/sh\n[ -e .git/eidetic-test-amended ] && exit 0\n: > .git/eidetic-test-amended\nprintf '%s\\n' '{{# unterminated' >> '{managed_rel}'\ngit add -- '{managed_rel}'\ngit commit --amend --no-edit --no-verify -q\n"
             ),
         )
         .unwrap();
@@ -11870,7 +11879,7 @@ git commit --amend --no-edit --no-verify -q
         };
     }
 
-    /// Hook tail: appends a line to the managed file and amends UDE's commit.
+    /// Hook tail: appends a line to the managed file and amends Eidetic's commit.
     #[cfg(unix)]
     const HOOK_AMEND_INJECT: &str = amend_inject_lines!();
 
@@ -11891,11 +11900,11 @@ git update-ref HEAD "$M"
 git update-ref HEAD "$R"
 "#;
 
-    /// Hook tail: amends a file nobody validated into UDE's commit.
+    /// Hook tail: amends a file nobody validated into Eidetic's commit.
     #[cfg(unix)]
     const HOOK_ADD_FILE: &str = add_file_lines!();
 
-    /// Hook tail: amends injected bytes in, then replaces the injected blob with UDE's
+    /// Hook tail: amends injected bytes in, then replaces the injected blob with Eidetic's
     /// validated blob, so a reader honouring replace refs sees the validated bytes.
     #[cfg(unix)]
     const HOOK_REPLACE_BLOB: &str = concat!(
@@ -11903,11 +11912,11 @@ git update-ref HEAD "$R"
         amend_inject_lines!(),
         "I=$(git rev-parse \"HEAD:$F\")\n",
         "git replace -f \"$I\" \"$V\"\n",
-        "printf '%s\\n' \"$I\" > .git/ude-test-injected-blob\n",
+        "printf '%s\\n' \"$I\" > .git/eidetic-test-injected-blob\n",
     );
 
     /// Hook tail: makes HEAD a merge holding the amended commit as its second parent, then
-    /// replaces that merge with UDE's validated single-parent commit.
+    /// replaces that merge with Eidetic's validated single-parent commit.
     #[cfg(unix)]
     const HOOK_REPLACE_MERGE: &str = concat!(
         "O=$(git rev-parse HEAD)\n",
@@ -11915,21 +11924,21 @@ git update-ref HEAD "$R"
         "M=$(git commit-tree \"$(git rev-parse \"$O^{tree}\")\" -p \"$(git rev-parse HEAD~1)\" -p \"$(git rev-parse HEAD)\" -m merge)\n",
         "git update-ref HEAD \"$M\"\n",
         "git replace -f \"$M\" \"$O\"\n",
-        "printf '%s\\n' \"$M\" > .git/ude-test-merge\n",
+        "printf '%s\\n' \"$M\" > .git/eidetic-test-merge\n",
     );
 
     /// Hook tail: amends an unvalidated file in, then replaces the amended root tree with
-    /// UDE's validated root tree, so a listing honouring replace refs omits that file.
+    /// Eidetic's validated root tree, so a listing honouring replace refs omits that file.
     #[cfg(unix)]
     const HOOK_REPLACE_TREE: &str = concat!(
         "V=$(git rev-parse 'HEAD^{tree}')\n",
         add_file_lines!(),
         "I=$(git rev-parse 'HEAD^{tree}')\n",
         "git replace -f \"$I\" \"$V\"\n",
-        "git rev-parse HEAD > .git/ude-test-amended\n",
+        "git rev-parse HEAD > .git/eidetic-test-amended\n",
     );
 
-    /// Hook tail: amends the branch with injected bytes, then detaches HEAD back on UDE's
+    /// Hook tail: amends the branch with injected bytes, then detaches HEAD back on Eidetic's
     /// validated commit, leaving the branch on the amended one.
     #[cfg(unix)]
     const HOOK_DETACH_TO_VALIDATED: &str = concat!(
@@ -11939,11 +11948,11 @@ git update-ref HEAD "$R"
     );
 
     /// Hook tail: turns on tag following in the cache repository config and creates an
-    /// annotated tag on UDE's commit.
+    /// annotated tag on Eidetic's commit.
     #[cfg(unix)]
     const HOOK_TAG_FOLLOW: &str = r#"git config push.followTags true
-git tag -a ude-hook-tag -m INJECTED_TAG_MESSAGE HEAD
-git rev-parse ude-hook-tag > .git/ude-test-tag
+git tag -a eidetic-hook-tag -m INJECTED_TAG_MESSAGE HEAD
+git rev-parse eidetic-hook-tag > .git/eidetic-test-tag
 "#;
 
     /// See [`amend_inject_lines`].
@@ -11960,10 +11969,10 @@ git rev-parse ude-hook-tag > .git/ude-test-tag
     macro_rules! empty_dir_lines {
         () => {
             r#"P=$(git rev-parse HEAD~1)
-git cat-file commit HEAD | sed '1,/^$/d' > .git/ude-test-msg
+git cat-file commit HEAD | sed '1,/^$/d' > .git/eidetic-test-msg
 E=$(git mktree </dev/null)
 R=$( { git ls-tree HEAD; printf '040000 tree %s\tINJECTED_DIR_NAME\n' "$E"; } | git mktree )
-N=$(git commit-tree "$R" -p "$P" -F .git/ude-test-msg)
+N=$(git commit-tree "$R" -p "$P" -F .git/eidetic-test-msg)
 git update-ref HEAD "$N"
 "#
         };
@@ -11974,11 +11983,11 @@ git update-ref HEAD "$N"
     const HOOK_PCM_APPEND: &str = r#"printf 'INJECTED_BY_HOOK\n' >> "$1"
 "#;
 
-    /// Hook tail: amends a second paragraph into UDE's commit message.
+    /// Hook tail: amends a second paragraph into Eidetic's commit message.
     #[cfg(unix)]
     const HOOK_AMEND_MESSAGE: &str = amend_message_lines!();
 
-    /// Hook tail: amends the message, then replaces the amended commit with UDE's commit,
+    /// Hook tail: amends the message, then replaces the amended commit with Eidetic's commit,
     /// so a reader honouring replace refs sees the sync message.
     #[cfg(unix)]
     const HOOK_REPLACE_MESSAGE: &str = concat!(
@@ -11986,34 +11995,34 @@ git update-ref HEAD "$N"
         amend_message_lines!(),
         "A=$(git rev-parse HEAD)\n",
         "git replace -f \"$A\" \"$O\"\n",
-        "printf '%s\\n' \"$A\" > .git/ude-test-amended-message\n",
+        "printf '%s\\n' \"$A\" > .git/eidetic-test-amended-message\n",
     );
 
-    /// Hook tail: rebuilds UDE's commit (same parent, same message bytes, same managed
+    /// Hook tail: rebuilds Eidetic's commit (same parent, same message bytes, same managed
     /// blob) with an empty directory added to its root tree.
     #[cfg(unix)]
     const HOOK_EMPTY_DIR: &str = empty_dir_lines!();
 
-    /// Hook tail: [`HOOK_EMPTY_DIR`], then replaces the new root tree with UDE's validated
+    /// Hook tail: [`HOOK_EMPTY_DIR`], then replaces the new root tree with Eidetic's validated
     /// root tree, so a listing honouring replace refs omits the directory.
     #[cfg(unix)]
     const HOOK_EMPTY_DIR_REPLACED: &str = concat!(
         "V=$(git rev-parse 'HEAD^{tree}')\n",
         empty_dir_lines!(),
         "git replace -f \"$R\" \"$V\"\n",
-        "printf '%s\\n' \"$N\" > .git/ude-test-emptydir-commit\n",
+        "printf '%s\\n' \"$N\" > .git/eidetic-test-emptydir-commit\n",
     );
 
-    /// Opens a rebuild of UDE's commit: the parent and message bytes are kept, `V` is the
+    /// Opens a rebuild of Eidetic's commit: the parent and message bytes are kept, `V` is the
     /// validated blob and `I` an injected one, whose id is left for the test.
     #[cfg(unix)]
     macro_rules! rebuild_start_lines {
         () => {
             r#"P=$(git rev-parse HEAD~1)
-git cat-file commit HEAD | sed '1,/^$/d' > .git/ude-test-msg
+git cat-file commit HEAD | sed '1,/^$/d' > .git/eidetic-test-msg
 V=$(git rev-parse "HEAD:$F")
 I=$(printf 'INJECTED_BY_HOOK\n' | git hash-object -w --stdin)
-printf '%s\n' "$I" > .git/ude-test-injected-blob
+printf '%s\n' "$I" > .git/eidetic-test-injected-blob
 "#
         };
     }
@@ -12025,8 +12034,8 @@ printf '%s\n' "$I" > .git/ude-test-injected-blob
         () => {
             r#"T2=$(printf '040000 tree %s\tprojects\n' "$T1" | git mktree)
 R=$(printf '040000 tree %s\ttemplates\n' "$T2" | git mktree)
-N=$(git commit-tree "$R" -p "$P" -F .git/ude-test-msg)
-printf '%s\n' "$N" > .git/ude-test-rebuilt-commit
+N=$(git commit-tree "$R" -p "$P" -F .git/eidetic-test-msg)
+printf '%s\n' "$N" > .git/eidetic-test-rebuilt-commit
 git update-ref HEAD "$N"
 "#
         };
@@ -12041,7 +12050,7 @@ git update-ref HEAD "$N"
         };
     }
 
-    /// Hook tail: rebuilds UDE's commit with the managed file listed twice, the validated
+    /// Hook tail: rebuilds Eidetic's commit with the managed file listed twice, the validated
     /// blob first and an injected blob second.
     #[cfg(unix)]
     const HOOK_DUPLICATE_ENTRY: &str = concat!(
@@ -12052,7 +12061,7 @@ git update-ref HEAD "$N"
         rebuild_end_lines!(),
     );
 
-    /// Hook tail: rebuilds UDE's commit with the managed file listed twice, both entries
+    /// Hook tail: rebuilds Eidetic's commit with the managed file listed twice, both entries
     /// the validated blob.
     #[cfg(unix)]
     const HOOK_REPEATED_SAME_BLOB: &str = concat!(
@@ -12063,7 +12072,7 @@ git update-ref HEAD "$N"
         rebuild_end_lines!(),
     );
 
-    /// Hook tail: rebuilds UDE's commit with the managed file's directory listed twice,
+    /// Hook tail: rebuilds Eidetic's commit with the managed file's directory listed twice,
     /// the second one holding an injected blob under the managed name.
     #[cfg(unix)]
     const HOOK_DUPLICATE_DIRECTORY: &str = concat!(
@@ -12075,7 +12084,7 @@ T1=$(printf '040000 tree %s\tgeneric\n040000 tree %s\tgeneric\n' "$G1" "$G2" | g
         rebuild_end_lines!(),
     );
 
-    /// Hook tail: rebuilds UDE's commit with a subtree named `.` next to the managed file,
+    /// Hook tail: rebuilds Eidetic's commit with a subtree named `.` next to the managed file,
     /// holding the validated blob under the managed name.
     #[cfg(unix)]
     const HOOK_DOT_SUBTREE: &str = concat!(
@@ -12087,30 +12096,30 @@ G=$(printf '100644 blob %s\tgitconfig.repo\n040000 tree %s\t.\n' "$V" "$D" | git
         rebuild_end_lines!(),
     );
 
-    /// Hook tail: amends the managed file out of UDE's commit.
+    /// Hook tail: amends the managed file out of Eidetic's commit.
     #[cfg(unix)]
     const HOOK_DELETE_VALIDATED: &str = r#"git rm -q --cached "$F"
 git commit --amend --no-edit --no-verify -q --allow-empty
-git rev-parse HEAD > .git/ude-test-rebuilt-commit
+git rev-parse HEAD > .git/eidetic-test-rebuilt-commit
 "#;
 
     /// Hook tail: amends the managed file back to the fetched head's content.
     #[cfg(unix)]
     const HOOK_REVERT_VALIDATED: &str = r#"git checkout -q HEAD~1 -- "$F"
 git commit --amend --no-edit --no-verify -q --allow-empty
-git rev-parse HEAD > .git/ude-test-rebuilt-commit
+git rev-parse HEAD > .git/eidetic-test-rebuilt-commit
 "#;
 
-    /// Hook tail: amends UDE's commit, keeping its tree and message.
+    /// Hook tail: amends Eidetic's commit, keeping its tree and message.
     #[cfg(unix)]
     const HOOK_KEPT_AMEND: &str = "git commit --amend --no-edit --no-verify -q\n";
 
-    /// Hook tail: amends the exec bit of the managed file into UDE's commit, leaving its
+    /// Hook tail: amends the exec bit of the managed file into Eidetic's commit, leaving its
     /// bytes as validated.
     #[cfg(unix)]
     const HOOK_EXEC_FLIP: &str = r#"git update-index --chmod=+x "$F"
 git commit --amend --no-edit --no-verify -q
-git rev-parse HEAD > .git/ude-test-rebuilt-commit
+git rev-parse HEAD > .git/eidetic-test-rebuilt-commit
 "#;
 
     /// post-checkout tail: removes the managed file from the index.
@@ -12124,7 +12133,7 @@ git rev-parse HEAD > .git/ude-test-rebuilt-commit
         () => {
             r#"V=$(git rev-parse ":$F")
 I=$(printf 'INJECTED_BY_HOOK\n' | git hash-object -w --stdin)
-printf '%s\n' "$I" > .git/ude-test-injected-blob
+printf '%s\n' "$I" > .git/eidetic-test-injected-blob
 "#
         };
     }
@@ -12195,7 +12204,7 @@ git update-index --add --cacheinfo 120000,"$V","$F"
             r#"IB=$(printf 'INJECTED_BY_HOOK\n' | git hash-object -w --stdin)
 IT=$(printf '100644 blob %s\tinjected.txt\n' "$IB" | git mktree)
 X=$(git commit-tree "$IT" -p "$(git rev-parse HEAD~1)" -m injected)
-printf '%s\n' "$IB" > .git/ude-test-injected-blob
+printf '%s\n' "$IB" > .git/eidetic-test-injected-blob
 "#
         };
     }
@@ -12218,9 +12227,9 @@ printf '%s\n' "$IB" > .git/ude-test-injected-blob
         () => {
             concat!(
                 injected_commit_lines!(),
-                r#"git update-ref refs/ude-test/x "$X"
+                r#"git update-ref refs/eidetic-test/x "$X"
 git commit-graph write --reachable
-git update-ref -d refs/ude-test/x
+git update-ref -d refs/eidetic-test/x
 sh "$FORGE" .git/objects/info/commit-graph "$(git rev-parse HEAD)" parent "$X"
 "#
             )
@@ -12228,11 +12237,11 @@ sh "$FORGE" .git/objects/info/commit-graph "$(git rev-parse HEAD)" parent "$X"
     }
 
     /// Hook tail: writes an injected commit and its blob into the object store, referenced
-    /// by nothing UDE's commit reaches.
+    /// by nothing Eidetic's commit reaches.
     #[cfg(unix)]
     const HOOK_INJECTED_COMMIT: &str = injected_commit_lines!();
 
-    /// Hook tail: grafts the injected commit onto UDE's commit as a second parent.
+    /// Hook tail: grafts the injected commit onto Eidetic's commit as a second parent.
     #[cfg(unix)]
     const HOOK_GRAFT: &str = graft_lines!();
 
@@ -12241,46 +12250,46 @@ sh "$FORGE" .git/objects/info/commit-graph "$(git rev-parse HEAD)" parent "$X"
     /// a command that signals it and waits for its write before running the real
     /// receive-pack. A push to a URL runs that key only for a URL not starting with `/`, so
     /// this needs [`push_over_file_url`]. The write lands after the gate and before push's
-    /// object walk, and leaves `.git/ude-ack` behind. Both loops stop after about 10 s, so a
+    /// object walk, and leaves `.git/eidetic-ack` behind. Both loops stop after about 10 s, so a
     /// refused push leaves nothing running for long.
     #[cfg(unix)]
     const HOOK_GRAFTS_WRITTEN_DURING_PUSH: &str = concat!(
         injected_commit_lines!(),
         r#"C=$(git rev-parse HEAD); B=$(git rev-parse HEAD~1); D=$(pwd)/.git
-git config "remote.$U.receivepack" "n=0; : > '$D/ude-go'; while [ ! -e '$D/ude-ack' ] && [ \$n -lt 1000 ]; do sleep 0.01; n=\$((n+1)); done; git receive-pack"
-( n=0; while [ ! -e "$D/ude-go" ] && [ $n -lt 1000 ]; do sleep 0.01; n=$((n+1)); done; printf '%s %s %s\n' "$C" "$B" "$X" >> "$D/info/grafts"; : > "$D/ude-ack" ) >/dev/null 2>&1 &
+git config "remote.$U.receivepack" "n=0; : > '$D/eidetic-go'; while [ ! -e '$D/eidetic-ack' ] && [ \$n -lt 1000 ]; do sleep 0.01; n=\$((n+1)); done; git receive-pack"
+( n=0; while [ ! -e "$D/eidetic-go" ] && [ $n -lt 1000 ]; do sleep 0.01; n=$((n+1)); done; printf '%s %s %s\n' "$C" "$B" "$X" >> "$D/info/grafts"; : > "$D/eidetic-ack" ) >/dev/null 2>&1 &
 "#
     );
 
-    /// post-commit tail: the injected commit now, and a replace ref swapping UDE's commit for
+    /// post-commit tail: the injected commit now, and a replace ref swapping Eidetic's commit for
     /// it written during the push, by the same handshake as [`HOOK_GRAFTS_WRITTEN_DURING_PUSH`].
     #[cfg(unix)]
     const HOOK_REPLACE_WRITTEN_DURING_PUSH: &str = concat!(
         injected_commit_lines!(),
         r#"C=$(git rev-parse HEAD); D=$(pwd)/.git
-git config "remote.$U.receivepack" "n=0; : > '$D/ude-go'; while [ ! -e '$D/ude-ack' ] && [ \$n -lt 1000 ]; do sleep 0.01; n=\$((n+1)); done; git receive-pack"
-( n=0; while [ ! -e "$D/ude-go" ] && [ $n -lt 1000 ]; do sleep 0.01; n=$((n+1)); done; mkdir -p "$D/refs/replace"; printf '%s\n' "$X" > "$D/refs/replace/$C"; : > "$D/ude-ack" ) >/dev/null 2>&1 &
+git config "remote.$U.receivepack" "n=0; : > '$D/eidetic-go'; while [ ! -e '$D/eidetic-ack' ] && [ \$n -lt 1000 ]; do sleep 0.01; n=\$((n+1)); done; git receive-pack"
+( n=0; while [ ! -e "$D/eidetic-go" ] && [ $n -lt 1000 ]; do sleep 0.01; n=$((n+1)); done; mkdir -p "$D/refs/replace"; printf '%s\n' "$X" > "$D/refs/replace/$C"; : > "$D/eidetic-ack" ) >/dev/null 2>&1 &
 "#
     );
 
-    /// post-commit tail: the injected commit now, and a shallow file naming UDE's commit
+    /// post-commit tail: the injected commit now, and a shallow file naming Eidetic's commit
     /// written during the push, by the same handshake as [`HOOK_GRAFTS_WRITTEN_DURING_PUSH`].
     #[cfg(unix)]
     const HOOK_SHALLOW_WRITTEN_DURING_PUSH: &str = concat!(
         injected_commit_lines!(),
         r#"C=$(git rev-parse HEAD); D=$(pwd)/.git
-git config "remote.$U.receivepack" "n=0; : > '$D/ude-go'; while [ ! -e '$D/ude-ack' ] && [ \$n -lt 1000 ]; do sleep 0.01; n=\$((n+1)); done; git receive-pack"
-( n=0; while [ ! -e "$D/ude-go" ] && [ $n -lt 1000 ]; do sleep 0.01; n=$((n+1)); done; printf '%s\n' "$C" > "$D/shallow"; : > "$D/ude-ack" ) >/dev/null 2>&1 &
+git config "remote.$U.receivepack" "n=0; : > '$D/eidetic-go'; while [ ! -e '$D/eidetic-ack' ] && [ \$n -lt 1000 ]; do sleep 0.01; n=\$((n+1)); done; git receive-pack"
+( n=0; while [ ! -e "$D/eidetic-go" ] && [ $n -lt 1000 ]; do sleep 0.01; n=$((n+1)); done; printf '%s\n' "$C" > "$D/shallow"; : > "$D/eidetic-ack" ) >/dev/null 2>&1 &
 "#
     );
 
-    /// post-commit tail: the shallow file names UDE's commit, so git sees it as having no
+    /// post-commit tail: the shallow file names Eidetic's commit, so git sees it as having no
     /// parent and calls it a non-fast-forward.
     #[cfg(unix)]
     const HOOK_SHALLOW_NAMES_COMMIT: &str = "git rev-parse HEAD > .git/shallow\n";
 
-    /// post-commit tail: replaces UDE's commit with a parentless one. A push that honours
-    /// replace refs sees no fast-forward from the fetched head; UDE's pushes read past
+    /// post-commit tail: replaces Eidetic's commit with a parentless one. A push that honours
+    /// replace refs sees no fast-forward from the fetched head; Eidetic's pushes read past
     /// replace refs and publish the commit itself.
     #[cfg(unix)]
     const HOOK_REPLACE_WITH_PARENTLESS: &str = r#"T=$(git rev-parse 'HEAD^{tree}')
@@ -12288,7 +12297,7 @@ R=$(git commit-tree "$T" -m parentless)
 git replace HEAD "$R"
 "#;
 
-    /// Hook tail: writes a commit-graph holding the injected commit, then forges UDE's
+    /// Hook tail: writes a commit-graph holding the injected commit, then forges Eidetic's
     /// commit in it to have the injected commit as a second parent. Needs a `FORGE` line.
     #[cfg(unix)]
     const HOOK_FORGED_COMMIT_GRAPH: &str = forged_graph_lines!();
@@ -12297,9 +12306,9 @@ git replace HEAD "$R"
     #[cfg(unix)]
     const HOOK_FORGED_SPLIT_COMMIT_GRAPH: &str = concat!(
         injected_commit_lines!(),
-        r#"git update-ref refs/ude-test/x "$X"
+        r#"git update-ref refs/eidetic-test/x "$X"
 git commit-graph write --reachable --split
-git update-ref -d refs/ude-test/x
+git update-ref -d refs/eidetic-test/x
 sh "$FORGE" ".git/objects/info/commit-graphs/graph-$(tail -n 1 .git/objects/info/commit-graphs/commit-graph-chain).graph" "$(git rev-parse HEAD)" parent "$X"
 "#
     );
@@ -12309,9 +12318,9 @@ sh "$FORGE" ".git/objects/info/commit-graphs/graph-$(tail -n 1 .git/objects/info
     #[cfg(unix)]
     const HOOK_FORGED_ALTERNATE_COMMIT_GRAPH: &str = concat!(
         forged_graph_lines!(),
-        r#"mkdir -p .git/ude-test-alt/objects/info
-mv .git/objects/info/commit-graph .git/ude-test-alt/objects/info/commit-graph
-printf '%s\n' "$(pwd)/.git/ude-test-alt/objects" > .git/objects/info/alternates
+        r#"mkdir -p .git/eidetic-test-alt/objects/info
+mv .git/objects/info/commit-graph .git/eidetic-test-alt/objects/info/commit-graph
+printf '%s\n' "$(pwd)/.git/eidetic-test-alt/objects" > .git/objects/info/alternates
 "#
     );
 
@@ -12509,7 +12518,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
         fs::write(
             &hook,
             format!(
-                "#!/bin/sh\n{guard}\n[ -e .git/ude-test-hook-ran ] && exit 0\n: > .git/ude-test-hook-ran\nF='{managed_rel}'\nU='{push_url}'\n{hook_tail}"
+                "#!/bin/sh\n{guard}\n[ -e .git/eidetic-test-hook-ran ] && exit 0\n: > .git/eidetic-test-hook-ran\nF='{managed_rel}'\nU='{push_url}'\n{hook_tail}"
             ),
         )
         .unwrap();
@@ -12521,7 +12530,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
             std::slice::from_ref(&managed),
             &validated,
         );
-        let hook_ran = checkout.join(".git/ude-test-hook-ran").exists();
+        let hook_ran = checkout.join(".git/eidetic-test-hook-ran").exists();
         let fetched_sha = cached.fetched_sha.clone();
         drop(cached);
         HookedPush {
@@ -12555,7 +12564,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
     }
 
     /// The remote's only head is still `main` at the fetched head: nothing was published,
-    /// and no `ude-sync-*` branch exists.
+    /// and no `eidetic-sync-*` branch exists.
     #[cfg(unix)]
     fn assert_remote_unchanged(git: &GitFixture, pushed: &HookedPush) {
         assert_eq!(
@@ -12622,14 +12631,14 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
         .stdout
     }
 
-    /// The name of the one `refs/heads/ude-sync-*` ref of the bare remote; `main` must
+    /// The name of the one `refs/heads/eidetic-sync-*` ref of the bare remote; `main` must
     /// still be at the fetched head and nothing else may exist.
     #[cfg(unix)]
     fn single_sync_branch(git: &GitFixture, pushed: &HookedPush) -> String {
         let heads = remote_heads(git, pushed.bare.path());
         let (sync, others): (Vec<_>, Vec<_>) = heads
             .into_iter()
-            .partition(|(name, _)| name.starts_with("refs/heads/ude-sync-"));
+            .partition(|(name, _)| name.starts_with("refs/heads/eidetic-sync-"));
         assert_eq!(
             others,
             vec![("refs/heads/main".to_string(), pushed.fetched_sha.clone())]
@@ -13147,14 +13156,14 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
             .to_string()
     }
 
-    /// Nothing of `ude-hook-tag` reached the remote though the hook asked for tag
+    /// Nothing of `eidetic-hook-tag` reached the remote though the hook asked for tag
     /// following; the same push without `--no-follow-tags` publishes it to a second bare
     /// repository, so the hook's config and tag were really in effect.
     #[cfg(unix)]
     fn assert_hook_tag_not_published(git: &GitFixture, pushed: &HookedPush, published: &str) {
         let bare = pushed.bare.path();
         assert_eq!(git.output(bare, &["for-each-ref", "refs/tags"]), "");
-        let tag = hook_recorded_id(pushed, "ude-test-tag");
+        let tag = hook_recorded_id(pushed, "eidetic-test-tag");
         let tag_object = git
             .cmd(bare)
             .args(["cat-file", "-e", &tag])
@@ -13177,9 +13186,9 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
                 second.path(),
                 &["for-each-ref", "--format=%(refname)", "refs/tags"]
             ),
-            "refs/tags/ude-hook-tag"
+            "refs/tags/eidetic-hook-tag"
         );
-        let message = git.output(second.path(), &["cat-file", "tag", "ude-hook-tag"]);
+        let message = git.output(second.path(), &["cat-file", "tag", "eidetic-hook-tag"]);
         assert!(message.contains("INJECTED_TAG_MESSAGE"), "{message}");
     }
 
@@ -13194,7 +13203,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
         assert_remote_unchanged(&git, &pushed);
 
         // Opposite direction: a default read is fooled, a raw read sees the hook's blob.
-        let injected = hook_recorded_id(&pushed, "ude-test-injected-blob");
+        let injected = hook_recorded_id(&pushed, "eidetic-test-injected-blob");
         let default_read = git.checked(&pushed.checkout, &["cat-file", "blob", &injected]);
         assert_eq!(default_read.stdout, HOOKED_TEMPLATE.as_bytes());
         let raw_read = git.output(
@@ -13222,7 +13231,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
         assert_remote_unchanged(&git, &pushed);
 
         // Opposite direction: a default read shows one parent, a raw read shows the merge.
-        let merge = hook_recorded_id(&pushed, "ude-test-merge");
+        let merge = hook_recorded_id(&pushed, "eidetic-test-merge");
         let parent_lines = |args: &[&str]| {
             git.output(&pushed.checkout, args)
                 .lines()
@@ -13251,7 +13260,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
         assert_remote_unchanged(&git, &pushed);
 
         // Opposite direction: a default listing omits the added file, a raw listing has it.
-        let amended = hook_recorded_id(&pushed, "ude-test-amended");
+        let amended = hook_recorded_id(&pushed, "eidetic-test-amended");
         let listing = |prefix: &[&str]| {
             let mut args: Vec<&str> = prefix.to_vec();
             args.extend([
@@ -13573,7 +13582,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
         assert_remote_unchanged(&git, &pushed);
 
         // Opposite direction: a default read shows the sync message, a raw read the hook's.
-        let amended = hook_recorded_id(&pushed, "ude-test-amended-message");
+        let amended = hook_recorded_id(&pushed, "eidetic-test-amended-message");
         let default_read = git.checked(&pushed.checkout, &["cat-file", "commit", &amended]);
         assert_eq!(
             message_of_raw_commit(default_read.stdout),
@@ -13639,7 +13648,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
         assert_remote_unchanged(&git, &pushed);
 
         // Opposite direction: a default listing omits the directory, a raw listing has it.
-        let commit = hook_recorded_id(&pushed, "ude-test-emptydir-commit");
+        let commit = hook_recorded_id(&pushed, "eidetic-test-emptydir-commit");
         let default_listing = git.output(
             &pushed.checkout,
             &["ls-tree", "-r", "-t", "--name-only", &commit],
@@ -13677,7 +13686,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
         (dir, line)
     }
 
-    /// The commit the push published: remote main, or the single `ude-sync-*` branch's.
+    /// The commit the push published: remote main, or the single `eidetic-sync-*` branch's.
     #[cfg(unix)]
     fn published_commit(git: &GitFixture, pushed: &HookedPush, open_pr: bool) -> String {
         let refname = if open_pr {
@@ -13787,7 +13796,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
         control_opts: &[&str],
         control_test_commit_graph: bool,
     ) {
-        let injected = hook_recorded_id(pushed, "ude-test-injected-blob");
+        let injected = hook_recorded_id(pushed, "eidetic-test-injected-blob");
         let control = push_to_fresh_bare(
             git,
             &pushed.checkout,
@@ -13814,7 +13823,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
     fn assert_refused_for_grafts(git: &GitFixture, pushed: HookedPush) {
         assert!(pushed.hook_ran, "the hook never ran");
         assert_remote_unchanged(git, &pushed);
-        let injected = hook_recorded_id(&pushed, "ude-test-injected-blob");
+        let injected = hook_recorded_id(&pushed, "eidetic-test-injected-blob");
         assert!(!holds_object(git, pushed.bare.path(), &injected));
         let err = push_failure(pushed.res);
         assert!(
@@ -13850,7 +13859,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
     fn assert_no_injected_blob_with_control(git: &GitFixture, pushed: &HookedPush, open_pr: bool) {
         assert!(pushed.hook_ran, "the hook never ran");
         assert!(pushed.res.is_ok(), "{:?}", pushed.res);
-        let injected = hook_recorded_id(pushed, "ude-test-injected-blob");
+        let injected = hook_recorded_id(pushed, "eidetic-test-injected-blob");
         assert!(
             !holds_object(git, pushed.bare.path(), &injected),
             "the remote holds the injected blob"
@@ -13898,7 +13907,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
     }
 
     /// One run of [`HOOK_GRAFTS_WRITTEN_DURING_PUSH`] over a `file://` URL: the hook's
-    /// `remote.$U.receivepack` ran and the background write happened (`.git/ude-ack`), so a
+    /// `remote.$U.receivepack` ran and the background write happened (`.git/eidetic-ack`), so a
     /// run where the grafts file was never written cannot pass.
     #[cfg(unix)]
     fn assert_grafts_written_during_push_ignored(open_pr: bool) {
@@ -13912,7 +13921,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
             HOOK_GRAFTS_WRITTEN_DURING_PUSH,
         );
         assert!(
-            pushed.checkout.join(".git/ude-ack").exists(),
+            pushed.checkout.join(".git/eidetic-ack").exists(),
             "the grafts file was never written during the push; result: {:?}",
             pushed.res
         );
@@ -13920,7 +13929,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
     }
 
     /// One run of a hook that writes state during the push over a `file://` URL: the write
-    /// happened (`.git/ude-ack`), the push returned Ok with exactly the validated bytes, and
+    /// happened (`.git/eidetic-ack`), the push returned Ok with exactly the validated bytes, and
     /// the injected blob is not on the remote.
     #[cfg(unix)]
     fn push_with_state_written_during_push(
@@ -13932,13 +13941,13 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
         let pushed = push_over_file_url(&git, &engine, open_pr, "post-commit", hook);
         assert!(pushed.hook_ran, "the hook never ran");
         assert!(
-            pushed.checkout.join(".git/ude-ack").exists(),
+            pushed.checkout.join(".git/eidetic-ack").exists(),
             "the state was never written during the push; result: {:?}",
             pushed.res
         );
         assert!(pushed.res.is_ok(), "{:?}", pushed.res);
         assert_published_exact(&git, &pushed, open_pr);
-        let injected = hook_recorded_id(&pushed, "ude-test-injected-blob");
+        let injected = hook_recorded_id(&pushed, "eidetic-test-injected-blob");
         assert!(
             !holds_object(&git, pushed.bare.path(), &injected),
             "the remote holds the injected blob"
@@ -13954,7 +13963,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
             &pushed.checkout,
             &["--no-replace-objects", "rev-parse", "HEAD"],
         );
-        let injected = hook_recorded_id(pushed, "ude-test-injected-blob");
+        let injected = hook_recorded_id(pushed, "eidetic-test-injected-blob");
         let objects = git.output(&pushed.checkout, &["rev-list", "--objects", &published]);
         assert!(
             objects.contains(&injected),
@@ -14078,7 +14087,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
         let pushed = push_with_post_commit_hook(&git, &engine, false, HOOK_INJECTED_COMMIT);
 
         assert_published_exact(&git, &pushed, false);
-        let injected = hook_recorded_id(&pushed, "ude-test-injected-blob");
+        let injected = hook_recorded_id(&pushed, "eidetic-test-injected-blob");
         assert!(!holds_object(&git, pushed.bare.path(), &injected));
         assert!(!pushed.checkout.join(".git/info/grafts").exists());
     }
@@ -14143,7 +14152,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
         assert!(!dot_git.join("objects/info/commit-graph").exists());
         assert!(
             dot_git
-                .join("ude-test-alt/objects/info/commit-graph")
+                .join("eidetic-test-alt/objects/info/commit-graph")
                 .exists()
         );
         assert_graph_forge_in_effect(&git, &pushed, &published);
@@ -14485,7 +14494,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
         assert_eq!(cached.fetched_sha, remote_main());
         let checkout = cached.checkout_dir.as_path();
 
-        // Another machine publishes after UDE fetched.
+        // Another machine publishes after Eidetic fetched.
         let other = tempdir().unwrap();
         git.run(other.path(), &["clone", bare_url, "."]);
         fs::write(other.path().join("unrelated.txt"), "other machine\n").unwrap();
@@ -14541,7 +14550,7 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
         assert!(pushed.hook_ran, "the hook never ran");
         assert_remote_unchanged(&git, &pushed);
         let err = push_failure(pushed.res);
-        assert!(err.contains("still at the commit UDE fetched"), "{err}");
+        assert!(err.contains("still at the commit Eidetic fetched"), "{err}");
     }
 
     #[test]
@@ -14557,31 +14566,31 @@ byte() { printf "\\$(printf '%03o' "$1")"; }
         assert!(err.contains("git push failed for branch"), "{err}");
     }
 
-    /// Hook tail: builds a child of UDE's commit holding an injected blob under the managed
-    /// path and points the ref `<prefix><id of UDE's commit>` at it. Leaves the injected
-    /// blob, UDE's commit and the child in `.git/ude-test-injected-blob`,
-    /// `.git/ude-test-validated` and `.git/ude-test-shadow-target`.
+    /// Hook tail: builds a child of Eidetic's commit holding an injected blob under the managed
+    /// path and points the ref `<prefix><id of Eidetic's commit>` at it. Leaves the injected
+    /// blob, Eidetic's commit and the child in `.git/eidetic-test-injected-blob`,
+    /// `.git/eidetic-test-validated` and `.git/eidetic-test-shadow-target`.
     #[cfg(unix)]
     fn shadow_ref_tail(prefix: &str) -> String {
         format!(
             r#"C=$(git rev-parse HEAD)
 IB=$(printf 'INJECTED_BY_HOOK\n' | git hash-object -w --stdin)
-export GIT_INDEX_FILE=.git/ude-probe-idx
+export GIT_INDEX_FILE=.git/eidetic-probe-idx
 git read-tree HEAD
 git update-index --add --cacheinfo 100644,"$IB","$F"
 T=$(git write-tree)
 unset GIT_INDEX_FILE
 N=$(git commit-tree "$T" -p "$C" -m injected)
-printf '%s\n' "$IB" > .git/ude-test-injected-blob
-printf '%s\n' "$C" > .git/ude-test-validated
-printf '%s\n' "$N" > .git/ude-test-shadow-target
+printf '%s\n' "$IB" > .git/eidetic-test-injected-blob
+printf '%s\n' "$C" > .git/eidetic-test-validated
+printf '%s\n' "$N" > .git/eidetic-test-shadow-target
 git update-ref "{prefix}$C" "$N"
 "#
         )
     }
 
     /// The hook ran, the push succeeded, the object recorded in `.git/<marker>` is not on
-    /// the remote, and the published commit is the one recorded in `.git/ude-test-validated`
+    /// the remote, and the published commit is the one recorded in `.git/eidetic-test-validated`
     /// with exactly the validated bytes. Returns that commit.
     #[cfg(unix)]
     fn assert_shadow_ignored(
@@ -14597,7 +14606,7 @@ git update-ref "{prefix}$C" "$N"
             !holds_object(git, pushed.bare.path(), &object),
             "the remote holds the object recorded in {marker}"
         );
-        let validated = hook_recorded_id(pushed, "ude-test-validated");
+        let validated = hook_recorded_id(pushed, "eidetic-test-validated");
         let published = assert_published_exact(git, pushed, open_pr);
         assert_eq!(
             published, validated,
@@ -14611,7 +14620,7 @@ git update-ref "{prefix}$C" "$N"
     /// in effect.
     #[cfg(unix)]
     fn assert_plain_id_delivers(git: &GitFixture, pushed: &HookedPush, marker: &str) {
-        let validated = hook_recorded_id(pushed, "ude-test-validated");
+        let validated = hook_recorded_id(pushed, "eidetic-test-validated");
         let object = hook_recorded_id(pushed, marker);
         let control = push_to_fresh_bare(git, &pushed.checkout, &validated, &[], false);
         assert!(
@@ -14627,8 +14636,8 @@ git update-ref "{prefix}$C" "$N"
         let engine = SyncEngine::new().with_extra_env(git.gitconfig_env());
         let pushed =
             push_with_post_commit_hook(&git, &engine, false, &shadow_ref_tail("refs/tags/"));
-        assert_shadow_ignored(&git, &pushed, false, "ude-test-injected-blob");
-        assert_plain_id_delivers(&git, &pushed, "ude-test-injected-blob");
+        assert_shadow_ignored(&git, &pushed, false, "eidetic-test-injected-blob");
+        assert_plain_id_delivers(&git, &pushed, "eidetic-test-injected-blob");
     }
 
     /// A post-commit hook points `<prefix><id>` at a child holding an injected blob; the
@@ -14638,8 +14647,8 @@ git update-ref "{prefix}$C" "$N"
         let git = GitFixture::new();
         let engine = SyncEngine::new().with_extra_env(git.gitconfig_env());
         let pushed = push_with_post_commit_hook(&git, &engine, open_pr, &shadow_ref_tail(prefix));
-        assert_shadow_ignored(&git, &pushed, open_pr, "ude-test-injected-blob");
-        assert_plain_id_delivers(&git, &pushed, "ude-test-injected-blob");
+        assert_shadow_ignored(&git, &pushed, open_pr, "eidetic-test-injected-blob");
+        assert_plain_id_delivers(&git, &pushed, "eidetic-test-injected-blob");
     }
 
     #[test]
@@ -14679,13 +14688,13 @@ git update-ref "{prefix}$C" "$N"
         let git = GitFixture::new();
         let engine = SyncEngine::new().with_extra_env(git.gitconfig_env());
         let pushed = push_with_post_commit_hook(&git, &engine, open_pr, &shadow_ref_tail("refs/"));
-        let validated = assert_shadow_ignored(&git, &pushed, open_pr, "ude-test-injected-blob");
+        let validated = assert_shadow_ignored(&git, &pushed, open_pr, "eidetic-test-injected-blob");
         assert_eq!(
             git.output(
                 &pushed.checkout,
                 &["rev-parse", "--verify", &format!("refs/{validated}")]
             ),
-            hook_recorded_id(&pushed, "ude-test-shadow-target"),
+            hook_recorded_id(&pushed, "eidetic-test-shadow-target"),
             "the hook's ref is missing"
         );
     }
@@ -14707,14 +14716,14 @@ git update-ref "{prefix}$C" "$N"
     #[cfg(unix)]
     const HOOK_REF_FILE_SPELLED_LIKE_SOURCE: &str = r#"C=$(git rev-parse HEAD)
 IB=$(printf 'INJECTED_BY_HOOK\n' | git hash-object -w --stdin)
-export GIT_INDEX_FILE=.git/ude-probe-idx
+export GIT_INDEX_FILE=.git/eidetic-probe-idx
 git read-tree HEAD
 git update-index --add --cacheinfo 100644,"$IB","$F"
 T=$(git write-tree)
 unset GIT_INDEX_FILE
 N=$(git commit-tree "$T" -p "$C" -m injected)
-printf '%s\n' "$IB" > .git/ude-test-injected-blob
-printf '%s\n' "$C" > .git/ude-test-validated
+printf '%s\n' "$IB" > .git/eidetic-test-injected-blob
+printf '%s\n' "$C" > .git/eidetic-test-validated
 mkdir -p .git/refs/tags
 printf '%s\n' "$N" > ".git/refs/tags/$C^{commit}"
 "#;
@@ -14726,7 +14735,7 @@ printf '%s\n' "$N" > ".git/refs/tags/$C^{commit}"
         let engine = SyncEngine::new().with_extra_env(git.gitconfig_env());
         let pushed =
             push_with_post_commit_hook(&git, &engine, false, HOOK_REF_FILE_SPELLED_LIKE_SOURCE);
-        let validated = assert_shadow_ignored(&git, &pushed, false, "ude-test-injected-blob");
+        let validated = assert_shadow_ignored(&git, &pushed, false, "eidetic-test-injected-blob");
         assert!(
             pushed
                 .checkout
@@ -14744,13 +14753,13 @@ printf '%s\n' "$N" > ".git/refs/tags/$C^{commit}"
         let engine = SyncEngine::new().with_extra_env(git.gitconfig_env());
         let tail = with_injected_token(&shadow_ref_tail("refs/tags/"));
         let pushed = push_with_post_commit_hook(&git, &engine, open_pr, &tail);
-        let published = assert_shadow_ignored(&git, &pushed, open_pr, "ude-test-injected-blob");
+        let published = assert_shadow_ignored(&git, &pushed, open_pr, "eidetic-test-injected-blob");
         let file = remote_managed_blob(&git, &pushed, &published);
         assert!(
             !String::from_utf8_lossy(&file).contains(HOOK_TOKEN_BODY),
             "the published file holds the token"
         );
-        assert_plain_id_delivers(&git, &pushed, "ude-test-injected-blob");
+        assert_plain_id_delivers(&git, &pushed, "eidetic-test-injected-blob");
     }
 
     #[test]
@@ -14766,15 +14775,15 @@ printf '%s\n' "$N" > ".git/refs/tags/$C^{commit}"
     }
 
     /// `tail` (which moves HEAD to a rebuilt commit) behind a shadow tag: HEAD is put back on
-    /// UDE's commit and `refs/tags/<id>` points at the rebuilt one. Leaves UDE's commit and
-    /// the rebuilt one in `.git/ude-test-validated` and `.git/ude-test-shadow-target`.
+    /// Eidetic's commit and `refs/tags/<id>` points at the rebuilt one. Leaves Eidetic's commit and
+    /// the rebuilt one in `.git/eidetic-test-validated` and `.git/eidetic-test-shadow-target`.
     #[cfg(unix)]
     fn behind_shadow_tag(tail: &str) -> String {
         format!(
             r#"C=$(git rev-parse HEAD)
-printf '%s\n' "$C" > .git/ude-test-validated
+printf '%s\n' "$C" > .git/eidetic-test-validated
 {tail}N=$(git rev-parse HEAD)
-printf '%s\n' "$N" > .git/ude-test-shadow-target
+printf '%s\n' "$N" > .git/eidetic-test-shadow-target
 git update-ref HEAD "$C"
 git update-ref "refs/tags/$C" "$N"
 "#
@@ -14791,8 +14800,8 @@ git update-ref "refs/tags/$C" "$N"
         let git = GitFixture::new();
         let engine = SyncEngine::new().with_extra_env(git.gitconfig_env());
         let pushed = push_with_post_commit_hook(&git, &engine, open_pr, &behind_shadow_tag(tail));
-        assert_shadow_ignored(&git, &pushed, open_pr, "ude-test-shadow-target");
-        assert_plain_id_delivers(&git, &pushed, "ude-test-shadow-target");
+        assert_shadow_ignored(&git, &pushed, open_pr, "eidetic-test-shadow-target");
+        assert_plain_id_delivers(&git, &pushed, "eidetic-test-shadow-target");
         (git, pushed)
     }
 
@@ -14882,16 +14891,16 @@ git update-ref "refs/tags/$C" "$N"
         let git = GitFixture::new();
         let engine = SyncEngine::new().with_extra_env(git.gitconfig_env());
         let hook = format!(
-            "#!/bin/sh\n[ -e .git/ude-test-hook-ran ] && exit 0\n: > .git/ude-test-hook-ran\nF='{GATE_REL}'\n{}",
+            "#!/bin/sh\n[ -e .git/eidetic-test-hook-ran ] && exit 0\n: > .git/eidetic-test-hook-ran\nF='{GATE_REL}'\n{}",
             shadow_ref_tail("refs/tags/")
         );
         let filter = format!(
             r#"cd "$(git rev-parse --show-toplevel)" || exit 1
-if [ ! -e .git/ude-test-filter-ran ]; then
-  : > .git/ude-test-filter-ran
+if [ ! -e .git/eidetic-test-filter-ran ]; then
+  : > .git/eidetic-test-filter-ran
   mkdir -p .git/hooks
-  cat > .git/hooks/post-commit <<'UDE_HOOK'
-{hook}UDE_HOOK
+  cat > .git/hooks/post-commit <<'EIDETIC_HOOK'
+{hook}EIDETIC_HOOK
   chmod +x .git/hooks/post-commit
 fi
 cat
@@ -14901,12 +14910,15 @@ cat
             set_clean_filter(&git, repo, &filter);
         });
         assert!(
-            pushed.checkout.join(".git/ude-test-filter-ran").exists(),
+            pushed
+                .checkout
+                .join(".git/eidetic-test-filter-ran")
+                .exists(),
             "the clean filter never ran"
         );
-        pushed.hook_ran = pushed.checkout.join(".git/ude-test-hook-ran").exists();
-        assert_shadow_ignored(&git, &pushed, open_pr, "ude-test-injected-blob");
-        assert_plain_id_delivers(&git, &pushed, "ude-test-injected-blob");
+        pushed.hook_ran = pushed.checkout.join(".git/eidetic-test-hook-ran").exists();
+        assert_shadow_ignored(&git, &pushed, open_pr, "eidetic-test-injected-blob");
+        assert_plain_id_delivers(&git, &pushed, "eidetic-test-injected-blob");
     }
 
     #[test]
@@ -14996,33 +15008,33 @@ cat
         assert_parentless_replace_in_effect(&git, &pushed, &published);
     }
 
-    /// post-commit tail: builds a commit holding an injected blob on UDE's parent, wraps it
-    /// in an annotated tag and replaces UDE's commit with that tag, so `<id>^{commit}` peels
+    /// post-commit tail: builds a commit holding an injected blob on Eidetic's parent, wraps it
+    /// in an annotated tag and replaces Eidetic's commit with that tag, so `<id>^{commit}` peels
     /// to the injected commit wherever replace refs are honoured.
     #[cfg(unix)]
     const HOOK_REPLACE_WITH_TAG: &str = r#"C=$(git rev-parse HEAD)
 IB=$(printf 'INJECTED_BY_HOOK\n' | git hash-object -w --stdin)
-export GIT_INDEX_FILE=.git/ude-probe-idx
+export GIT_INDEX_FILE=.git/eidetic-probe-idx
 git read-tree HEAD
 git update-index --add --cacheinfo 100644,"$IB","$F"
 T=$(git write-tree)
 unset GIT_INDEX_FILE
 N=$(git commit-tree "$T" -p "$(git rev-parse HEAD~1)" -m injected)
-printf '%s\n' "$IB" > .git/ude-test-injected-blob
-printf '%s\n' "$C" > .git/ude-test-validated
+printf '%s\n' "$IB" > .git/eidetic-test-injected-blob
+printf '%s\n' "$C" > .git/eidetic-test-validated
 TG=$(printf 'object %s\ntype commit\ntag x\ntagger t <t@e> 1 +0000\n\nm\n' "$N" | git mktag)
 git replace -f "$C" "$TG"
 "#;
 
-    /// A replace ref from UDE's commit to a tag holding the injected commit changes nothing
+    /// A replace ref from Eidetic's commit to a tag holding the injected commit changes nothing
     /// that is published; the same source without `--no-replace-objects` delivers the blob.
     #[cfg(unix)]
     fn assert_replace_ref_to_tag_ignored(open_pr: bool) {
         let git = GitFixture::new();
         let engine = SyncEngine::new().with_extra_env(git.gitconfig_env());
         let pushed = push_with_post_commit_hook(&git, &engine, open_pr, HOOK_REPLACE_WITH_TAG);
-        let validated = assert_shadow_ignored(&git, &pushed, open_pr, "ude-test-injected-blob");
-        let injected = hook_recorded_id(&pushed, "ude-test-injected-blob");
+        let validated = assert_shadow_ignored(&git, &pushed, open_pr, "eidetic-test-injected-blob");
+        let injected = hook_recorded_id(&pushed, "eidetic-test-injected-blob");
         let control = push_to_fresh_bare(
             &git,
             &pushed.checkout,
@@ -15800,7 +15812,7 @@ git replace -f "$C" "$TG"
             .unwrap();
         assert_eq!(mise_st.status, SyncStatus::InSync);
 
-        // 4. Pull updates: reconciles ancestor state in .ude/state.json
+        // 4. Pull updates: reconciles ancestor state in .eidetic/state.json
         let pull_res = engine.pull_updates(local_dir.path(), upstream_dir.path(), &ctx);
         assert_eq!(applied_only(pull_res), 0);
 
@@ -15902,8 +15914,8 @@ git replace -f "$C" "$TG"
     /// it to a fresh bare repository, so the hook's tree really carried it.
     #[cfg(unix)]
     fn assert_injected_blob_not_delivered(git: &GitFixture, pushed: &HookedPush) {
-        let blob = hook_recorded_id(pushed, "ude-test-injected-blob");
-        let rebuilt = hook_recorded_id(pushed, "ude-test-rebuilt-commit");
+        let blob = hook_recorded_id(pushed, "eidetic-test-injected-blob");
+        let rebuilt = hook_recorded_id(pushed, "eidetic-test-rebuilt-commit");
         assert!(
             !holds_object(git, pushed.bare.path(), &blob),
             "the remote holds the injected blob"
@@ -16012,7 +16024,7 @@ git replace -f "$C" "$TG"
     #[cfg(unix)]
     fn assert_hook_dot_subtree_refused(open_pr: bool) {
         let (git, pushed, _) = post_commit_hook_refusal(open_pr, HOOK_DOT_SUBTREE);
-        let rebuilt = hook_recorded_id(&pushed, "ude-test-rebuilt-commit");
+        let rebuilt = hook_recorded_id(&pushed, "eidetic-test-rebuilt-commit");
         let control = push_to_fresh_bare(&git, &pushed.checkout, &rebuilt, &[], false);
         let clone_parent = tempdir().unwrap();
         let clone = git
@@ -16048,7 +16060,7 @@ git replace -f "$C" "$TG"
     #[cfg(unix)]
     fn assert_hook_deleted_file_refused(open_pr: bool) {
         let (git, pushed, _) = post_commit_hook_refusal(open_pr, HOOK_DELETE_VALIDATED);
-        let rebuilt = hook_recorded_id(&pushed, "ude-test-rebuilt-commit");
+        let rebuilt = hook_recorded_id(&pushed, "eidetic-test-rebuilt-commit");
         let listed = git.output(
             &pushed.checkout,
             &["ls-tree", "-r", "--name-only", &rebuilt],
@@ -16073,7 +16085,7 @@ git replace -f "$C" "$TG"
     #[cfg(unix)]
     fn assert_hook_reverted_file_refused(open_pr: bool) {
         let (git, pushed, _) = post_commit_hook_refusal(open_pr, HOOK_REVERT_VALIDATED);
-        let rebuilt = hook_recorded_id(&pushed, "ude-test-rebuilt-commit");
+        let rebuilt = hook_recorded_id(&pushed, "eidetic-test-rebuilt-commit");
         let held = git.output(
             &pushed.checkout,
             &["show", &format!("{rebuilt}:{}", pushed.managed_rel)],
@@ -16098,8 +16110,8 @@ git replace -f "$C" "$TG"
     #[cfg(unix)]
     fn assert_hook_exec_flip_refused(open_pr: bool) {
         let (git, pushed, err) = post_commit_hook_refusal(open_pr, HOOK_EXEC_FLIP);
-        assert!(err.contains("is not the tree UDE staged"), "{err}");
-        let rebuilt = hook_recorded_id(&pushed, "ude-test-rebuilt-commit");
+        assert!(err.contains("is not the tree Eidetic staged"), "{err}");
+        let rebuilt = hook_recorded_id(&pushed, "eidetic-test-rebuilt-commit");
         let listed = git.output(
             &pushed.checkout,
             &["ls-tree", &rebuilt, &pushed.managed_rel],
@@ -16362,7 +16374,7 @@ git replace -f "$C" "$TG"
 
     #[test]
     fn test_committed_gate_requires_the_staged_tree() {
-        const REFUSAL: &str = "is not the tree UDE staged";
+        const REFUSAL: &str = "is not the tree Eidetic staged";
         let git = GitFixture::new();
         let engine = SyncEngine::new().with_extra_env(git.gitconfig_env());
         let repo = tempdir().unwrap();
@@ -16492,7 +16504,7 @@ git replace -f "$C" "$TG"
     fn assert_index_hook_hidden_blob_refused(open_pr: bool) {
         let (git, pushed, err) = index_hook_refusal(open_pr, HOOK_INDEX_HIDDEN_BLOB);
         assert!(err.contains("repeats a path"), "{err}");
-        let blob = hook_recorded_id(&pushed, "ude-test-injected-blob");
+        let blob = hook_recorded_id(&pushed, "eidetic-test-injected-blob");
         assert!(
             !holds_object(&git, pushed.bare.path(), &blob),
             "the remote holds the injected blob"
@@ -17171,9 +17183,16 @@ git replace -f "$C" "$TG"
     fn tag_on_blob(git: &GitFixture, repo: &Path, blob: &str) -> String {
         git.run(
             repo,
-            &["tag", "-a", "ude-test-tag", "-m", "INJECTED_TAG_TEXT", blob],
+            &[
+                "tag",
+                "-a",
+                "eidetic-test-tag",
+                "-m",
+                "INJECTED_TAG_TEXT",
+                blob,
+            ],
         );
-        git.output(repo, &["rev-parse", "ude-test-tag"])
+        git.output(repo, &["rev-parse", "eidetic-test-tag"])
     }
 
     #[test]
@@ -17257,11 +17276,11 @@ git replace -f "$C" "$TG"
         let mut pushed = push_managed_file(git, engine, open_pr, HOOKED_TEMPLATE, |repo| {
             use std::os::unix::fs::PermissionsExt;
             let swapped_root = build_root(repo);
-            let script = repo.join(".git/ude-test-fsmonitor");
+            let script = repo.join(".git/eidetic-test-fsmonitor");
             fs::write(
                 &script,
                 format!(
-                    "#!/bin/sh\ncase \"$(tr '\\0' ' ' < /proc/$PPID/cmdline)\" in\n  *' show :'*) ;;\n  *) exit 1 ;;\nesac\n[ -e .git/ude-test-hook-ran ] && exit 1\n: > .git/ude-test-hook-ran\ngit read-tree {swapped_root}\nexit 1\n"
+                    "#!/bin/sh\ncase \"$(tr '\\0' ' ' < /proc/$PPID/cmdline)\" in\n  *' show :'*) ;;\n  *) exit 1 ;;\nesac\n[ -e .git/eidetic-test-hook-ran ] && exit 1\n: > .git/eidetic-test-hook-ran\ngit read-tree {swapped_root}\nexit 1\n"
                 ),
             )
             .unwrap();
@@ -17271,7 +17290,7 @@ git replace -f "$C" "$TG"
                 &["config", "core.fsmonitor", script.to_str().unwrap()],
             );
         });
-        pushed.hook_ran = pushed.checkout.join(".git/ude-test-hook-ran").exists();
+        pushed.hook_ran = pushed.checkout.join(".git/eidetic-test-hook-ran").exists();
         pushed
     }
 
@@ -17298,7 +17317,7 @@ git replace -f "$C" "$TG"
         });
         let err = assert_hook_refused(&git, &pushed);
         assert!(err.contains("failed to inspect committed blob"), "{err}");
-        let tag = git.output(&pushed.checkout, &["rev-parse", "ude-test-tag"]);
+        let tag = git.output(&pushed.checkout, &["rev-parse", "eidetic-test-tag"]);
         assert!(
             !holds_object(&git, pushed.bare.path(), &tag),
             "the remote holds the tag object"
@@ -17394,7 +17413,7 @@ git replace -f "$C" "$TG"
         let heads = remote_heads(&git, bare.path());
         let sync: Vec<_> = heads
             .iter()
-            .filter(|(name, _)| name.starts_with("refs/heads/ude-sync-"))
+            .filter(|(name, _)| name.starts_with("refs/heads/eidetic-sync-"))
             .collect();
         assert_eq!(sync.len(), 1, "{heads:?}");
         let tree = git.output(bare.path(), &["ls-tree", "-r", "--name-only", &sync[0].0]);
@@ -17405,7 +17424,7 @@ git replace -f "$C" "$TG"
         );
     }
 
-    /// post-commit tail: points HEAD at a commit over UDE's tree whose only `parent` line,
+    /// post-commit tail: points HEAD at a commit over Eidetic's tree whose only `parent` line,
     /// holding `text` (a printf format), comes after `author`. Git reads no parent from
     /// such a commit, and raw_commit_parents reads one, so the gate reaches its
     /// one-parent arm with the hook's bytes.
@@ -17503,11 +17522,11 @@ git update-ref HEAD "$N"
             .count()
     }
 
-    /// No `ude-sync-*` branch is left in the cache checkout.
+    /// No `eidetic-sync-*` branch is left in the cache checkout.
     #[cfg(unix)]
     fn assert_no_local_sync_branch(git: &GitFixture, checkout: &Path) {
         assert_eq!(
-            git.output(checkout, &["branch", "--list", "ude-sync-*"]),
+            git.output(checkout, &["branch", "--list", "eidetic-sync-*"]),
             "",
             "a sync branch was left in the cache checkout"
         );
@@ -19879,20 +19898,20 @@ git update-ref HEAD "$N"
 
     /// post-checkout tail, run by `checkout -B` before ensure's `reset --hard`: points
     /// `refs/replace/<HEAD's tree>` at that tree with the blob of
-    /// `.git/ude-test-validated-bytes` at [`GATE_REL`], so the reset fills the index and the
+    /// `.git/eidetic-test-validated-bytes` at [`GATE_REL`], so the reset fills the index and the
     /// working tree with the validated bytes. Leaves the tree id and the blob id in
-    /// `.git/ude-test-replaced-tree` and `.git/ude-test-injected-blob`.
+    /// `.git/eidetic-test-replaced-tree` and `.git/eidetic-test-injected-blob`.
     #[cfg(unix)]
-    const HOOK_REPLACE_FETCHED_TREE: &str = r#"B=$(git hash-object -w --no-filters .git/ude-test-validated-bytes)
+    const HOOK_REPLACE_FETCHED_TREE: &str = r#"B=$(git hash-object -w --no-filters .git/eidetic-test-validated-bytes)
 T=$(git rev-parse 'HEAD^{tree}')
-export GIT_INDEX_FILE=.git/ude-probe-idx
+export GIT_INDEX_FILE=.git/eidetic-probe-idx
 git read-tree "$T"
 git update-index --add --cacheinfo 100644,"$B",templates/projects/generic/gitconfig.repo
 R=$(git write-tree)
 unset GIT_INDEX_FILE
 git update-ref "refs/replace/$T" "$R"
-printf '%s\n' "$T" > .git/ude-test-replaced-tree
-printf '%s\n' "$B" > .git/ude-test-injected-blob
+printf '%s\n' "$T" > .git/eidetic-test-replaced-tree
+printf '%s\n' "$B" > .git/eidetic-test-injected-blob
 "#;
 
     /// A replace ref on the fetched head's tree makes status empty with the validated bytes
@@ -19906,7 +19925,7 @@ printf '%s\n' "$B" > .git/ude-test-injected-blob
         let engine = SyncEngine::new().with_extra_env(git.gitconfig_env());
         let setup = |_: &Path, checkout: &Path| {
             fs::write(
-                checkout.join(".git/ude-test-validated-bytes"),
+                checkout.join(".git/eidetic-test-validated-bytes"),
                 HOOKED_TEMPLATE,
             )
             .unwrap();
@@ -19914,11 +19933,11 @@ printf '%s\n' "$B" > .git/ude-test-injected-blob
         };
         let pushed = push_after_hooked_ensure(&git, &engine, open_pr, Some(&setup), true);
         assert_hook_ran(&pushed);
-        let tree = fs::read_to_string(pushed.checkout.join(".git/ude-test-replaced-tree"))
+        let tree = fs::read_to_string(pushed.checkout.join(".git/eidetic-test-replaced-tree"))
             .unwrap()
             .trim()
             .to_string();
-        let blob = fs::read_to_string(pushed.checkout.join(".git/ude-test-injected-blob"))
+        let blob = fs::read_to_string(pushed.checkout.join(".git/eidetic-test-injected-blob"))
             .unwrap()
             .trim()
             .to_string();
@@ -20026,7 +20045,7 @@ printf '%s\n' "$B" > .git/ude-test-injected-blob
     /// Shell lines that write `templates/leak.txt` into a child of
     /// `refs/remotes/origin/main` and move that tracking ref to it, so the fetched head is a
     /// commit the remote never held; with `reset` the worktree is also reset to it. The
-    /// blob's id goes to `.git/ude-test-injected-blob`. Runs in a cache checkout's root.
+    /// blob's id goes to `.git/eidetic-test-injected-blob`. Runs in a cache checkout's root.
     #[cfg(unix)]
     fn moved_tracking_ref_tail(reset: bool) -> String {
         let reset_line = if reset {
@@ -20036,8 +20055,8 @@ printf '%s\n' "$B" > .git/ude-test-injected-blob
         };
         format!(
             r#"IB=$(printf 'INJECTED_BY_HOOK\n' | git hash-object -w --stdin)
-printf '%s\n' "$IB" > .git/ude-test-injected-blob
-export GIT_INDEX_FILE=.git/ude-probe-idx
+printf '%s\n' "$IB" > .git/eidetic-test-injected-blob
+export GIT_INDEX_FILE=.git/eidetic-probe-idx
 git read-tree refs/remotes/origin/main
 git update-index --add --cacheinfo 100644,"$IB",templates/leak.txt
 T=$(git write-tree)
@@ -20148,7 +20167,7 @@ git update-ref refs/remotes/origin/main "$N"
     #[cfg(unix)]
     fn assert_hook_ran(pushed: &EnsuredPush) {
         assert!(
-            pushed.checkout.join(".git/ude-test-hook-ran").exists(),
+            pushed.checkout.join(".git/eidetic-test-hook-ran").exists(),
             "the hook never ran; result: {:?}",
             pushed.res
         );
@@ -20170,7 +20189,7 @@ git update-ref refs/remotes/origin/main "$N"
             pushed.heads_before,
             "a remote head moved"
         );
-        let blob = fs::read_to_string(pushed.checkout.join(".git/ude-test-injected-blob"))
+        let blob = fs::read_to_string(pushed.checkout.join(".git/eidetic-test-injected-blob"))
             .unwrap()
             .trim()
             .to_string();
@@ -20196,7 +20215,7 @@ git update-ref refs/remotes/origin/main "$N"
             pushed.fetched_sha, main_before,
             "the fetched head was the remote's head, so the hook moved nothing"
         );
-        let blob = fs::read_to_string(pushed.checkout.join(".git/ude-test-injected-blob"))
+        let blob = fs::read_to_string(pushed.checkout.join(".git/eidetic-test-injected-blob"))
             .unwrap()
             .trim()
             .to_string();
@@ -20207,7 +20226,7 @@ git update-ref refs/remotes/origin/main "$N"
     }
 
     /// Installs the executable hook `name` in `checkout` behind `guard` and the one-shot
-    /// marker `.git/ude-test-hook-ran`, then `tail`.
+    /// marker `.git/eidetic-test-hook-ran`, then `tail`.
     #[cfg(unix)]
     fn install_checkout_hook(checkout: &Path, name: &str, guard: &str, tail: &str) {
         use std::os::unix::fs::PermissionsExt;
@@ -20216,7 +20235,7 @@ git update-ref refs/remotes/origin/main "$N"
         fs::write(
             &hook,
             format!(
-                "#!/bin/sh\n{guard}\n[ -e .git/ude-test-hook-ran ] && exit 0\n: > .git/ude-test-hook-ran\n{tail}"
+                "#!/bin/sh\n{guard}\n[ -e .git/eidetic-test-hook-ran ] && exit 0\n: > .git/eidetic-test-hook-ran\n{tail}"
             ),
         )
         .unwrap();
@@ -20316,7 +20335,7 @@ git update-ref refs/remotes/origin/main "$N"
         fs::write(
             &hook,
             format!(
-                "#!/bin/sh\n[ -e .git/ude-test-hook-ran ] && exit 0\n: > .git/ude-test-hook-ran\n{}",
+                "#!/bin/sh\n[ -e .git/eidetic-test-hook-ran ] && exit 0\n: > .git/eidetic-test-hook-ran\n{}",
                 moved_tracking_ref_tail(true)
             ),
         )
@@ -20391,7 +20410,7 @@ git update-ref refs/remotes/origin/main "$N"
                 git,
                 checkout,
                 &format!(
-                    ": > .git/ude-test-hook-ran\n{}",
+                    ": > .git/eidetic-test-hook-ran\n{}",
                     moved_tracking_ref_tail(false)
                 ),
             );
@@ -20439,12 +20458,12 @@ git update-ref refs/remotes/origin/main "$N"
         assert_fetch_config_refused(true);
     }
 
-    /// A bare clone of `bare` at `<checkout>/.git/ude-test-other.git` whose main is a child
+    /// A bare clone of `bare` at `<checkout>/.git/eidetic-test-other.git` whose main is a child
     /// of the remote's main holding `templates/leak.txt`; the blob's id goes to
-    /// `<checkout>/.git/ude-test-injected-blob`.
+    /// `<checkout>/.git/eidetic-test-injected-blob`.
     #[cfg(unix)]
     fn other_remote_with_injected_base(git: &GitFixture, bare: &Path, checkout: &Path) -> PathBuf {
-        let other = checkout.join(".git/ude-test-other.git");
+        let other = checkout.join(".git/eidetic-test-other.git");
         git.run(
             checkout,
             &[
@@ -20459,7 +20478,7 @@ git update-ref refs/remotes/origin/main "$N"
             git,
             &other,
             r#"IB=$(printf 'INJECTED_BY_HOOK\n' | git hash-object -w --stdin)
-export GIT_INDEX_FILE=ude-probe-idx
+export GIT_INDEX_FILE=eidetic-probe-idx
 git read-tree main
 git update-index --add --cacheinfo 100644,"$IB",templates/leak.txt
 T=$(git write-tree)
@@ -20470,12 +20489,12 @@ git update-ref refs/heads/main "$N"
         );
         let blob = git.output(&other, &["rev-parse", "main:templates/leak.txt"]);
         fs::write(
-            checkout.join(".git/ude-test-injected-blob"),
+            checkout.join(".git/eidetic-test-injected-blob"),
             format!("{blob}\n"),
         )
         .unwrap();
         let base = git.output(&other, &["rev-parse", "main"]);
-        fs::write(checkout.join(".git/ude-test-injected-base"), base).unwrap();
+        fs::write(checkout.join(".git/eidetic-test-injected-base"), base).unwrap();
         other
     }
 
@@ -20506,15 +20525,15 @@ git update-ref refs/heads/main "$N"
         let engine = SyncEngine::new().with_extra_env(git.gitconfig_env());
         let setup = |bare: &Path, checkout: &Path| {
             let other = other_remote_with_injected_base(&git, bare, checkout);
-            fs::write(checkout.join(".git/ude-test-hook-ran"), "").unwrap();
+            fs::write(checkout.join(".git/eidetic-test-hook-ran"), "").unwrap();
             config(&git, checkout, &other);
         };
         let checked = push_after_hooked_ensure(&git, &engine, open_pr, Some(&setup), true);
         assert_checked_refused(&git, &checked);
         let control = push_after_hooked_ensure(&git, &engine, open_pr, Some(&setup), false);
-        let other = control.checkout.join(".git/ude-test-other.git");
+        let other = control.checkout.join(".git/eidetic-test-other.git");
         let base =
-            fs::read_to_string(control.checkout.join(".git/ude-test-injected-base")).unwrap();
+            fs::read_to_string(control.checkout.join(".git/eidetic-test-injected-base")).unwrap();
         assert_eq!(
             control.fetched_sha.as_deref(),
             Some(base.as_str()),
@@ -20607,11 +20626,11 @@ git update-ref refs/heads/main "$N"
     fn filter_setup<'a>(git: &'a GitFixture, kind: &'static str) -> impl Fn(&Path, &Path) + 'a {
         move |_bare: &Path, checkout: &Path| {
             use std::os::unix::fs::PermissionsExt;
-            let script = checkout.join(".git/ude-test-filter.sh");
+            let script = checkout.join(".git/eidetic-test-filter.sh");
             fs::write(
                 &script,
                 format!(
-                    "#!/bin/sh\nif [ ! -e .git/ude-test-hook-ran ]; then\n: > .git/ude-test-hook-ran\n{{\n{}}} >&2\nfi\ncat\n",
+                    "#!/bin/sh\nif [ ! -e .git/eidetic-test-hook-ran ]; then\n: > .git/eidetic-test-hook-ran\n{{\n{}}} >&2\nfi\ncat\n",
                     moved_tracking_ref_tail(false)
                 ),
             )
@@ -20621,13 +20640,13 @@ git update-ref refs/heads/main "$N"
                 checkout,
                 &[
                     "config",
-                    &format!("filter.udetest.{kind}"),
+                    &format!("filter.eidetictest.{kind}"),
                     script.to_str().unwrap(),
                 ],
             );
             fs::write(
                 checkout.join(".git/info/attributes"),
-                "templates/projects/generic/gitconfig.repo filter=udetest\n",
+                "templates/projects/generic/gitconfig.repo filter=eidetictest\n",
             )
             .unwrap();
             let managed = checkout.join("templates/projects/generic/gitconfig.repo");
@@ -20759,8 +20778,8 @@ git update-ref refs/heads/main "$N"
                     "concurrent publish",
                 ],
             );
-            let marker = checkout.join(".git/ude-test-hook-ran");
-            let wrapper = checkout.join(".git/ude-test-upload-pack.sh");
+            let marker = checkout.join(".git/eidetic-test-hook-ran");
+            let wrapper = checkout.join(".git/eidetic-test-upload-pack.sh");
             fs::write(
                 &wrapper,
                 format!(
@@ -20779,7 +20798,7 @@ git update-ref refs/heads/main "$N"
                     wrapper.to_str().unwrap(),
                 ],
             );
-            fs::write(checkout.join(".git/ude-test-moved-to"), &moved).unwrap();
+            fs::write(checkout.join(".git/eidetic-test-moved-to"), &moved).unwrap();
         };
         let pushed = push_after_hooked_ensure(&git, &engine, false, Some(&setup), true);
         assert_hook_ran(&pushed);
@@ -20789,7 +20808,7 @@ git update-ref refs/heads/main "$N"
                 branch: "main".to_string()
             })
         );
-        let moved = fs::read_to_string(pushed.checkout.join(".git/ude-test-moved-to")).unwrap();
+        let moved = fs::read_to_string(pushed.checkout.join(".git/eidetic-test-moved-to")).unwrap();
         assert_eq!(
             remote_heads(&git, pushed.bare.path()),
             vec![("refs/heads/main".to_string(), moved)],
@@ -20946,7 +20965,7 @@ git update-ref refs/heads/main "$N"
     }
 
     /// A post-commit hook points `remote.origin.pushurl` at an empty bare repository and
-    /// records UDE's commit in `.git/ude-test-validated`. The push goes to the caller's URL,
+    /// records Eidetic's commit in `.git/eidetic-test-validated`. The push goes to the caller's URL,
     /// so it reaches the real remote and the other repository stays empty, while a push
     /// naming `origin` from the same checkout lands there (the config was in effect).
     #[cfg(unix)]
@@ -20956,13 +20975,16 @@ git update-ref refs/heads/main "$N"
         let other = tempdir().unwrap();
         git.run(other.path(), &["init", "-q", "--bare", "-b", "main"]);
         let tail = format!(
-            "git config remote.origin.pushurl '{}'\ngit rev-parse HEAD > .git/ude-test-validated\n",
+            "git config remote.origin.pushurl '{}'\ngit rev-parse HEAD > .git/eidetic-test-validated\n",
             other.path().display()
         );
         let pushed = push_with_post_commit_hook(&git, &engine, open_pr, &tail);
 
         let published = assert_published_exact(&git, &pushed, open_pr);
-        assert_eq!(published, hook_recorded_id(&pushed, "ude-test-validated"));
+        assert_eq!(
+            published,
+            hook_recorded_id(&pushed, "eidetic-test-validated")
+        );
         assert_eq!(
             remote_heads(&git, other.path()),
             vec![],
@@ -21009,9 +21031,9 @@ git update-ref refs/heads/main "$N"
     }
 
     /// The push was redirected and refused: Err with the read-back's text, the real remote
-    /// unchanged with no `ude-sync-*` branch, and `other` holding exactly one head, a commit
+    /// unchanged with no `eidetic-sync-*` branch, and `other` holding exactly one head, a commit
     /// on the fetched head with the validated bytes (the redirect took effect). Direct: the
-    /// checkout's HEAD is back at the fetched head. PR: no local `ude-sync-*` branch.
+    /// checkout's HEAD is back at the fetched head. PR: no local `eidetic-sync-*` branch.
     /// Returns the commit `other` holds.
     #[cfg(unix)]
     fn assert_redirected_and_refused(
@@ -21032,7 +21054,11 @@ git update-ref refs/heads/main "$N"
             "the redirect did not take effect: {heads:?}"
         );
         let (name, landed) = heads.into_iter().next().unwrap();
-        assert_eq!(name.starts_with("refs/heads/ude-sync-"), open_pr, "{name}");
+        assert_eq!(
+            name.starts_with("refs/heads/eidetic-sync-"),
+            open_pr,
+            "{name}"
+        );
         assert_eq!(
             git.output(other, &["rev-parse", &format!("{landed}~1")]),
             pushed.fetched_sha
@@ -21052,7 +21078,7 @@ git update-ref refs/heads/main "$N"
                     &[
                         "for-each-ref",
                         "--format=%(refname)",
-                        "refs/heads/ude-sync-*"
+                        "refs/heads/eidetic-sync-*"
                     ]
                 ),
                 "",
@@ -21069,7 +21095,7 @@ git update-ref refs/heads/main "$N"
     }
 
     /// A post-commit hook writes `config_line` (with `O` the other repository and `U` the
-    /// push URL) and records UDE's commit; the push is refused and that commit landed in
+    /// push URL) and records Eidetic's commit; the push is refused and that commit landed in
     /// the other repository.
     #[cfg(unix)]
     fn assert_hook_redirect_refused(open_pr: bool, file_url: bool, config_line: &str) {
@@ -21077,13 +21103,13 @@ git update-ref refs/heads/main "$N"
         let engine = SyncEngine::new().with_extra_env(git.gitconfig_env());
         let other = redirect_target(&git, file_url);
         let tail = format!(
-            "O='{}'\n{config_line}\ngit rev-parse HEAD > .git/ude-test-validated\n",
+            "O='{}'\n{config_line}\ngit rev-parse HEAD > .git/eidetic-test-validated\n",
             other.path().display()
         );
         let pushed = push_with_hook_at(&git, &engine, open_pr, "post-commit", "", &tail, file_url);
         assert!(pushed.hook_ran, "the hook never ran");
         let landed = assert_redirected_and_refused(&git, &pushed, other.path(), open_pr);
-        assert_eq!(landed, hook_recorded_id(&pushed, "ude-test-validated"));
+        assert_eq!(landed, hook_recorded_id(&pushed, "eidetic-test-validated"));
     }
 
     /// `url.<other>.pushInsteadOf <url>`, written by a hook.
@@ -21139,14 +21165,14 @@ git update-ref refs/heads/main "$N"
         let engine = SyncEngine::new().with_extra_env(git.gitconfig_env());
         let other = redirect_target(&git, false);
         let body = format!(
-            "U=$(git config remote.origin.url)\ngit config \"url.{}.pushInsteadOf\" \"$U\" >&2\n: > .git/ude-test-hook-ran\ncat\n",
+            "U=$(git config remote.origin.url)\ngit config \"url.{}.pushInsteadOf\" \"$U\" >&2\n: > .git/eidetic-test-hook-ran\ncat\n",
             other.path().display()
         );
         let pushed = push_managed_file(&git, &engine, open_pr, HOOKED_TEMPLATE, |repo| {
             set_clean_filter(&git, repo, &body);
         });
         assert!(
-            pushed.checkout.join(".git/ude-test-hook-ran").exists(),
+            pushed.checkout.join(".git/eidetic-test-hook-ran").exists(),
             "the clean filter never ran"
         );
         assert_redirected_and_refused(&git, &pushed, other.path(), open_pr);
@@ -21237,14 +21263,14 @@ git update-ref refs/heads/main "$N"
     }
 
     /// The bare remote's post-receive hook moves each pushed ref to a new commit built
-    /// there on top of it, and records the pushed id in `ude-test-pushed`.
+    /// there on top of it, and records the pushed id in `eidetic-test-pushed`.
     #[cfg(unix)]
     const REMOTE_MOVES_PUSHED_REF: &str = r#"#!/bin/sh
 while read old new ref; do
   T=$(git rev-parse "$new^{tree}")
   M=$(GIT_AUTHOR_NAME=other GIT_AUTHOR_EMAIL=other@example.com GIT_COMMITTER_NAME=other GIT_COMMITTER_EMAIL=other@example.com git commit-tree "$T" -p "$new" -m moved-after-push)
   git update-ref "$ref" "$M"
-  printf '%s\n' "$new" > ude-test-pushed
+  printf '%s\n' "$new" > eidetic-test-pushed
 done
 "#;
 
@@ -21275,7 +21301,7 @@ done
         );
         let err = push_failure(res);
         assert!(err.contains(NOT_PUBLISHED), "{err}");
-        let pushed = fs::read_to_string(bare.path().join("ude-test-pushed")).unwrap();
+        let pushed = fs::read_to_string(bare.path().join("eidetic-test-pushed")).unwrap();
         let moved = remote_heads(&git, bare.path())
             .into_iter()
             .find(|(name, _)| open_pr != (name == "refs/heads/main"))
@@ -21365,7 +21391,7 @@ done
             ),
             (
                 "an absent branch",
-                confirm(url, "ude-absent", &commit),
+                confirm(url, "eidetic-absent", &commit),
                 false,
             ),
             (
@@ -21452,7 +21478,7 @@ done
         ls_tree_counts(git, repo, &["-r", "-t", "-z", "--full-tree", treeish], 0).0
     }
 
-    /// Hook tail: rebuilds UDE's commit with `templates/bomb`, a shared-subtree tree of
+    /// Hook tail: rebuilds Eidetic's commit with `templates/bomb`, a shared-subtree tree of
     /// `depth` levels ([`shared_subtree_tree`]) whose leaves are the validated blob, beside
     /// `templates/projects`; the rebuilt commit's id is left for the test.
     #[cfg(unix)]
@@ -21472,8 +21498,8 @@ G=$(printf '100644 blob %s\tgitconfig.repo\n' "$V" | git mktree)
             one_generic_line!(),
             r#"T2=$(printf '040000 tree %s\tbomb\n040000 tree %s\tprojects\n' "$L" "$T1" | git mktree)
 R=$(printf '040000 tree %s\ttemplates\n' "$T2" | git mktree)
-N=$(git commit-tree "$R" -p "$P" -F .git/ude-test-msg)
-printf '%s\n' "$N" > .git/ude-test-rebuilt-commit
+N=$(git commit-tree "$R" -p "$P" -F .git/eidetic-test-msg)
+printf '%s\n' "$N" > .git/eidetic-test-rebuilt-commit
 git update-ref HEAD "$N"
 "#,
         ]
@@ -21496,7 +21522,7 @@ git update-ref HEAD "$N"
         mktree(format!("040000 tree {templates}\ttemplates\n"))
     }
 
-    /// A post-commit hook rebuilds UDE's commit with `templates/bomb`, a shared-subtree tree
+    /// A post-commit hook rebuilds Eidetic's commit with `templates/bomb`, a shared-subtree tree
     /// of depth 6, so the commit lists 195 records. With a record limit of 64 the committed
     /// gate refuses the commit's listing as too large, naming no tree text, and nothing
     /// reaches the remote. Control: the same hook under the production limit is refused as
@@ -21510,7 +21536,7 @@ git update-ref HEAD "$N"
             .with_listing_record_limit(RECORD_LIMIT);
         let pushed = push_with_post_commit_hook(&git, &engine, open_pr, &hook_shared_subtree(6));
         let err = assert_hook_refused(&git, &pushed);
-        let rebuilt = hook_recorded_id(&pushed, "ude-test-rebuilt-commit");
+        let rebuilt = hook_recorded_id(&pushed, "eidetic-test-rebuilt-commit");
         let records = ls_tree_record_count(&git, &pushed.checkout, &rebuilt);
         assert_eq!(
             records, 195,

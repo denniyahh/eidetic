@@ -1,4 +1,4 @@
-# Universal Development Environment — Architecture & Design Contract
+# Eidetic — Architecture & Design Contract
 
 ## 1. The Core Taxonomy: The 2x2 Matrix
 
@@ -34,7 +34,7 @@ The development environment acts not merely as a one-time template generator, bu
 ```mermaid
 sequenceDiagram
     participant Central as Central Config Repo (Upstream)
-    participant Engine as UDE Engine / Reconciler
+    participant Engine as Eidetic Engine / Reconciler
     participant Local as Local Host & Workspaces
     participant TS as TypeSafe System One (Jev)
 
@@ -57,13 +57,13 @@ sequenceDiagram
 
 1. **Default Strategy: Option A (3-Way Merge & Explicit Diff Rejection)**
    - The central upstream git repository is the default source of truth.
-   - When `ude sync push` or `ude sync pull` detects divergence:
+   - When `eidetic sync push` or `eidetic sync pull` detects divergence:
      - The engine performs a 3-way diff (Ancestor Snapshot vs. Central Upstream vs. Local State).
      - If local and upstream modified the same content orthogonally, changes merge cleanly.
      - If conflicting modifications exist, the engine **refuses silent overwrite**, generates a structured conflict diff, and requires explicit operator resolution.
 2. **Override Fallback: Option B (Layered Override Pattern)**
    - For environments or forks that need permanent, un-pushed local adaptations (e.g. host-specific paths, private team instructions), the engine supports the Layered Override pattern.
-   - Suffixes like `*.local` (e.g., `CLAUDE.local.md`, `mise.local.toml`) or dedicated override folders (`.ude/overrides/`) are automatically applied on top of the base template during rendering.
+   - Suffixes like `*.local` (e.g., `CLAUDE.local.md`, `mise.local.toml`) or dedicated override folders (`.eidetic/overrides/`) are automatically applied on top of the base template during rendering.
    - Layered overrides are permanently excluded from upstream push operations.
 
 ---
@@ -78,19 +78,19 @@ Local changes synchronized back to the central repository pass through a **Sanit
    - The pusher's own home and XDG config paths (for example `/home/alice`, `C:\Users\alice`, `/Users/alice`) are parameterized into portable variables:
      - `{{ user.home }}`
      - `{{ user.xdg_config }}`
-   - These are the only placeholders `ude sync push` writes; other machine values (data directories, git identity, other users' paths) are not parameterized.
+   - These are the only placeholders `eidetic sync push` writes; other machine values (data directories, git identity, other users' paths) are not parameterized.
 3. **Publish Boundary Guard:**
    - Projects targeting open-source upstreams enforce contribution boundaries: personal workflow files (`.agents/`, `.planning/`, `scratch/`, `mise.local.toml`) cannot leak into upstream commits or PRs.
 
 ### What the publication gate promises
 
-**Scope.** Code running in the cache checkout (a hook, including one that global or system `core.hooksPath` names; a filter; a config-defined command; or a process one of them left) writing state in that checkout's own repository (`.git`: hooks, config, refs, index, objects, info, shallow) while `ude sync push` runs through `ensure_remote_repo_for_push` and `push_to_remote`. Global and system git config is outside this scope except where a row below names a key of it.
+**Scope.** Code running in the cache checkout (a hook, including one that global or system `core.hooksPath` names; a filter; a config-defined command; or a process one of them left) writing state in that checkout's own repository (`.git`: hooks, config, refs, index, objects, info, shallow) while `eidetic sync push` runs through `ensure_remote_repo_for_push` and `push_to_remote`. Global and system git config is outside this scope except where a row below names a key of it.
 
 **What was run.** Every test named below runs against a remote reached by a local path or file URL, with git 2.56.0 on Linux. NOT-12 lists what was not run; not run is not the same as not defended.
 
 **The promises, within that scope.**
 
-1. What is sent: UDE's push sends the validated commit: exactly one commit on the remote's head as read from outside the checkout, whose tree is the tree UDE staged, whose message is the sync message, and whose changed blobs are the validated bytes, and no object outside it; apart from two cases pending the operator (NOT-10): a `.git/shallow` file written after the gate, and a loose object file overwritten during the push after the gate read it.
+1. What is sent: Eidetic's push sends the validated commit: exactly one commit on the remote's head as read from outside the checkout, whose tree is the tree Eidetic staged, whose message is the sync message, and whose changed blobs are the validated bytes, and no object outside it; apart from two cases pending the operator (NOT-10): a `.git/shallow` file written after the gate, and a loose object file overwritten during the push after the gate read it.
 2. What Ok means: Ok after a push means the caller's URL, read from outside the checkout, reports the target ref at that commit. Ok with nothing to push means the head read that way holds every recorded path and none of the deleted ones.
 3. What a refusal prints: the committed gate's refusals print no bytes a hook chose, apart from a failed git command's stderr excerpt (NOT-09).
 
@@ -114,9 +114,9 @@ Local changes synchronized back to the central repository pass through a **Sanit
 
 | ID | Not defended | Reason and status |
 |----|--------------|-------------------|
-| NOT-01 | Code in the checkout running its own `git push`, `curl` or anything else with the user's credentials | The gate governs UDE's push. The reasoning that such code can already push anything with the user's credentials stands for this and only this: the operator ruled on 2026-11-02 that it does not extend to UDE's own push |
-| NOT-02 | Global or system git config keys that redirect the read or the push: `url.*.insteadOf`, `url.*.pushInsteadOf`, `remote.<url>.url`, `remote.<url>.pushurl`, `core.sshCommand`, `http.proxy` and any other such key, also in a file that `GIT_CONFIG_GLOBAL` in UDE's environment names. What they deliver to another repository, and an Ok where the read follows the key as the push does | Accepted by the operator: the residual recorded on 2026-11-02 for `url.*.insteadOf`, widened on 2026-11-03 to every global redirect key, with the promise kept to the cache checkout and its hooks. Measured with plain git: global `url.*.insteadOf` makes `git ls-remote` run from `/` report the other repository; global `remote.<url>.url` does the same for a `file://` URL (git refuses a path starting with `/` as a remote name, with a warning, and reads the real repository); global `url.*.pushInsteadOf` moves the push and not the read, so that push gets no Ok (DEF-13). Reasoned, not run: UDE's push end to end under global `remote.<url>.url` |
-| NOT-03 | Anything else written outside the cache checkout's repository: the `git` on PATH, the `ude` binary, UDE's config, the project's own files, and global or system git config other than its redirect keys (NOT-02). Hooks and filters that global config names run in the checkout and are in scope (the clone-path tests of DEF-06 use global `core.hooksPath`) | Outside the scope the operator kept on 2026-11-03: the promise covers the cache checkout and its hooks. Project files are scanned when push_updates reads them. Not run |
+| NOT-01 | Code in the checkout running its own `git push`, `curl` or anything else with the user's credentials | The gate governs Eidetic's push. The reasoning that such code can already push anything with the user's credentials stands for this and only this: the operator ruled on 2026-11-02 that it does not extend to Eidetic's own push |
+| NOT-02 | Global or system git config keys that redirect the read or the push: `url.*.insteadOf`, `url.*.pushInsteadOf`, `remote.<url>.url`, `remote.<url>.pushurl`, `core.sshCommand`, `http.proxy` and any other such key, also in a file that `GIT_CONFIG_GLOBAL` in Eidetic's environment names. What they deliver to another repository, and an Ok where the read follows the key as the push does | Accepted by the operator: the residual recorded on 2026-11-02 for `url.*.insteadOf`, widened on 2026-11-03 to every global redirect key, with the promise kept to the cache checkout and its hooks. Measured with plain git: global `url.*.insteadOf` makes `git ls-remote` run from `/` report the other repository; global `remote.<url>.url` does the same for a `file://` URL (git refuses a path starting with `/` as a remote name, with a warning, and reads the real repository); global `url.*.pushInsteadOf` moves the push and not the read, so that push gets no Ok (DEF-13). Reasoned, not run: Eidetic's push end to end under global `remote.<url>.url` |
+| NOT-03 | Anything else written outside the cache checkout's repository: the `git` on PATH, the `eidetic` binary, Eidetic's config, the project's own files, and global or system git config other than its redirect keys (NOT-02). Hooks and filters that global config names run in the checkout and are in scope (the clone-path tests of DEF-06 use global `core.hooksPath`) | Outside the scope the operator kept on 2026-11-03: the promise covers the cache checkout and its hooks. Project files are scanned when push_updates reads them. Not run |
 | NOT-04 | Delivery of the validated commit to a redirected repository before the read-back refuses, by keys in the checkout's config: `url.*.pushInsteadOf`, `url.*.insteadOf`, `remote.<url>.pushurl`, also `core.sshCommand` or `http.proxy` | No Ok, and only validated bytes travel. The first three were run; the last two are reasoned. Accepted by the operator on 2026-11-03, for every key in this row |
 | NOT-05 | Credentials: a hook-written `credential.helper`, `core.askPass` or `http.extraHeader` | A hook can ask `git credential fill` itself. Not run |
 | NOT-06 | A secret the scanner does not flag, in a blob or in the commit header | The scanner's measured limits: the entropy check never flags hex-only or single-case secrets, and lets through about 3 to 7% of random mixed-case keys and 18 to 23% of base36 keys; most vendored rules have no behavioural fixture; the commit header is scanned, not bound to validated bytes |
@@ -124,11 +124,11 @@ Local changes synchronized back to the central repository pass through a **Sanit
 | NOT-08 | Which repository `gh pr create` opens the PR in: it reads the checkout's remote config | The branch was confirmed at the caller's URL first. Not run: no `gh` against a real host here |
 | NOT-09 | Bytes in the stderr excerpt of a git command that failed, including a hook's own text and control bytes; name-bearing refusals of the staged gate | Measured: a pre-push hook printing to stderr and exiting 1 reaches the terminal, with its ESC byte, through `with_excerpt`. A hook can write to the terminal itself, and the excerpt is how a remote's refusal reaches the user. The staged gate's refusals are open |
 | NOT-10 | A file mode set before the tree id is recorded publishes (test_index_hook_exec_flip_reaches_the_remote pins it); the binding refuses every push when a hook changes only a file mode, and every push from an existing cache whose fetched head already lists a path twice in a subtree the push does not change; `.git/shallow` written after the gate; a loose object file overwritten during the push, after the gate read it; `NUL` on Windows | Pending the operator |
-| NOT-11 | `ude sync status` and `ude sync pull`: no head check, so a hook in the cache can make a local pull write its content into this machine's project | The extra read was accepted per push only. Nothing reaches the remote. Not run in this form |
+| NOT-11 | `eidetic sync status` and `eidetic sync pull`: no head check, so a hook in the cache can make a local pull write its content into this machine's project | The extra read was accepted per push only. Nothing reaches the remote. Not run in this form |
 | NOT-12 | Not run here: a hosted remote, https, ssh, Windows, and a server that skips its connectivity check | Unreachable here, so no test ran on them. This row records missing runs, not undefended channels: a DEF row's outcome failing on one of them is a defect against that row |
 | NOT-13 | Anything after the read-back returns: another publisher moving the ref, a host rewriting history | Ok says what the remote reported when read |
 | NOT-14 | Availability: a hook that always changes the tree or the message makes every push refuse; failure paths leaving a local branch or commit behind | Fail closed by design; the second is open |
-| NOT-15 | A token-bearing URL on argv for each push and read, where it was on argv only at the first clone | Accepted by the operator on 2026-11-03. Text UDE prints still has the userinfo redacted |
+| NOT-15 | A token-bearing URL on argv for each push and read, where it was on argv only at the first clone | Accepted by the operator on 2026-11-03. Text Eidetic prints still has the userinfo redacted |
 
 **Classifying a later finding.** Each finding gets exactly one of three outcomes. (1) It names a channel in a DEF row, shows that row's outcome failing on any transport or platform, and fits no NOT row: a defect, which re-opens that row. A class row holds for every instance of its class, so a new instance of DEF-01, DEF-06, DEF-12 or DEF-13 that fits no NOT row is a defect, not new scope. (2) It names a channel and outcome in a NOT row and fits no DEF row's failing outcome: not a finding; the row's status stands until the operator changes it. NOT-12 records runs that do not exist, so it never decides a finding under (2) and never stops one under (1). (3) Anything (1) and (2) do not decide goes to the operator: a finding that names neither kind of row, or one that fits both a DEF row and a NOT row, a new instance of a class row included. Record it and ask the operator whether it joins the DEF rows or the NOT rows, or which of the two rows holds. It re-opens nothing, and it does not join either list by default.
 
@@ -136,7 +136,7 @@ Local changes synchronized back to the central repository pass through a **Sanit
 
 ## 4. Semantic Intelligence: TypeSafe System One Integration
 
-UDE distinguishes between **deterministic code execution** (which must remain fast, predictable, and local) and **semantic judgments** (where semantic understanding is needed).
+Eidetic distinguishes between **deterministic code execution** (which must remain fast, predictable, and local) and **semantic judgments** (where semantic understanding is needed).
 
 ```mermaid
 flowchart TD
@@ -158,7 +158,7 @@ flowchart TD
     SystemOne -->|Typed Judgment & Confidence| Deterministic
 ```
 
-### The Three TypeSafe Primitives in UDE
+### The Three TypeSafe Primitives in Eidetic
 
 1. **Semantic Drift Classifier (`Choice` primitive):**
    - **Instruction:** Evaluates local edits made to prompt/rule markdown files.
@@ -169,4 +169,4 @@ flowchart TD
 2. **Deep Secret Screening (`Noul` primitive):**
    - Complements rigid regex scans by evaluating whether an unflagged suspicious string in a staged rule represents a live secret/credential versus dummy documentation example.
 3. **Graceful Fallback:**
-   - TypeSafe integration is strictly additive. When `TYPESAFE_API_KEY` is not present, UDE falls back directly to deterministic AST/regex guards and standard 3-way diffing.
+   - TypeSafe integration is strictly additive. When `TYPESAFE_API_KEY` is not present, Eidetic falls back directly to deterministic AST/regex guards and standard 3-way diffing.

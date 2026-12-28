@@ -6,21 +6,21 @@ Eidetic helps developers understand, compare and reproduce development environme
 
 ## Current implementation
 
-Eidetic incorporates the Universal Development Environment (UDE) project. The CLI still runs as `ude` and uses `.ude.toml` and `.ude/state.json`. The sections below describe the existing UDE implementation and the read-only system inventory. Saved snapshots, history and cloning are proposed work.
+Eidetic incorporates the Universal Development Environment (UDE) project. The command is `eidetic`, and it uses `.eidetic.toml` and `.eidetic/state.json`. A project set up when the command was called `ude` still works; see [names from before the rename](docs/SPECIFICATION.md#33-names-from-before-the-rename). The sections below describe the existing implementation and the read-only system inventory. Saved snapshots, history and cloning are proposed work.
 
-- [UDE CLI and sync specification](docs/SPECIFICATION.md)
+- [Eidetic CLI and sync specification](docs/SPECIFICATION.md)
 - [Environment history and profile examples](docs/ENVIRONMENT_HISTORY.md)
 - [Original Eidetic design brief](docs/EIDETIC_ORIGINAL.md)
 - [Original architecture options](SPECIFICATION.md) and [decision log](DECISIONS.md)
 
 ### System inventory
 
-`ude scan` lists what is installed and configured on a Fedora machine: requested system packages, applications, tools, language runtimes, selected configuration, project manifests and user services. It needs no setup and saves nothing. It shows names and versions, but no file contents. The [specification](docs/SPECIFICATION.md#24-system-inventory-ude-scan) lists what it reads and what it does not cover.
+`eidetic scan` lists what is installed and configured on a Fedora machine: requested system packages, applications, tools, language runtimes, selected configuration, project manifests and user services. It needs no setup and saves nothing. It shows names and versions, but no file contents. The [specification](docs/SPECIFICATION.md#24-system-inventory-eidetic-scan) lists what it reads and what it does not cover.
 
 ```sh
-ude scan
-ude scan --include projects --root ~/example-project
-ude scan --exclude user-services --exclude flatpak/user --format json
+eidetic scan
+eidetic scan --include projects --root ~/example-project
+eidetic scan --exclude user-services --exclude flatpak/user --format json
 ```
 
 ### Declared profiles and targets
@@ -28,9 +28,9 @@ ude scan --exclude user-services --exclude flatpak/user --format json
 Use a local JSON declaration to inspect exact profile revisions and target assignments:
 
 ```sh
-ude profiles resolve --input intent.json --profile development --revision r2
-ude profiles target --input intent.json --target laptop --format json
-ude profiles preview --input intent.json --profile development --base-revision r1 --proposed-revision r2
+eidetic profiles resolve --input intent.json --profile development --revision r2
+eidetic profiles target --input intent.json --target laptop --format json
+eidetic profiles preview --input intent.json --profile development --base-revision r1 --proposed-revision r2
 ```
 
 ```json
@@ -73,7 +73,7 @@ ude profiles preview --input intent.json --profile development --base-revision r
 
 A linked revision uses a `parent` reference with the same `profile_id` and `revision_id` fields. A local `set` overrides inherited intent. An `omit` entry carries only a `key` and `op`. Reports include the exact origin of each effective entry. Target kinds are `workstation`, `vm`, `container`, and `other`. A target may have a `label`. History defaults to an empty array and preserves declared order.
 
-The provisional format accepts caller-managed, non-secret identifiers and values with 1 to 64 ASCII letters, digits, periods, dashes, or underscores. The regular input file is limited to 1 MiB. All three commands default to text and accept `--format json`. They read the supplied declaration without collecting observations or recording changes in UDE state.
+The provisional format accepts caller-managed, non-secret identifiers and values with 1 to 64 ASCII letters, digits, periods, dashes, or underscores. The regular input file is limited to 1 MiB. All three commands default to text and accept `--format json`. They read the supplied declaration without collecting observations or recording changes in Eidetic state.
 
 Use the equals form for command-line identifiers that start with a dash, such as `--profile=-team`, `--revision=-r1`, or `--target=-vm`. The same syntax applies to `--base-revision=-r1` and `--proposed-revision=-r2`.
 
@@ -85,7 +85,7 @@ An auditable, iterable, and bidirectionally synchronizable AI development enviro
 
 ## 1. Core Architecture: The 2x2 Matrix
 
-UDE separates configuration state cleanly across two independent axes:
+Eidetic separates configuration state cleanly across two independent axes:
 - **Scope Axis:** **Universal (Machine-Global)** vs. **Project-Specific (Repo-Local)**
 - **Actor Axis:** **Agent-Generic (Human & Toolchain Baseline)** vs. **Agent-Specific (AI Agent Adaptations)**
 
@@ -112,30 +112,30 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for detailed architecture and d
 
 ## 2. Bidirectional Sync & Drift Reconciliation
 
-UDE connects local host environments and project checkouts with the central configuration repository:
-- **Downstream Sync (`ude sync pull` / `ude project init`)**: Idempotently materializes and updates environment baselines.
-- **Upstream Sync (`ude sync push`)**: Captures local rule/prompt/tool refinements back upstream with automated sanitization:
+Eidetic connects local host environments and project checkouts with the central configuration repository:
+- **Downstream Sync (`eidetic sync pull` / `eidetic project init`)**: Idempotently materializes and updates environment baselines.
+- **Upstream Sync (`eidetic sync push`)**: Captures local rule/prompt/tool refinements back upstream with automated sanitization:
   - **Conflict Strategy**: Option A (3-way merge with explicit conflict rejection) by default; Option B (Layered `.local` / `.override` layers) for permanent unpushed local adaptations.
   - **Sanitization Gate**: Scrubbing of high-entropy secrets and automatic parameterization of user paths (`{{ user.home }}`).
   - **Semantic Intelligence**: Optional TypeSafe System One (Jev) semantic drift classification and credential screening.
 
 ### Exit codes
 
-`ude doctor` uses the same exit codes in text and JSON. `ude sync status` reports managed-file drift through its exit code. `ude scan` exits 0 when it produced a report, even an incomplete one, and 2 when it did not. Read `incomplete` in its JSON report.
+`eidetic doctor` uses the same exit codes in text and JSON. `eidetic sync status` reports managed-file drift through its exit code. `eidetic scan` exits 0 when it produced a report, even an incomplete one, and 2 when it did not. Read `incomplete` in its JSON report.
 
-| Code | `ude doctor` | `ude sync status` |
+| Code | `eidetic doctor` | `eidetic sync status` |
 | --- | --- | --- |
 | 0 | Checks pass or report informational findings, such as missing optional tools. | Managed files need no action. Local overrides and unmanaged files are informational. |
 | 1 | At least one warning needs attention. | At least one managed file has a change, deletion or conflict to review. |
 | 2 | A check failed or a critical security invariant was violated. | Status could not complete because of an operational failure, such as invalid sync state. |
 
-`ude sync status` previously exited 0 when it reported drift. Scripts that used its exit code now need to handle 1. Use an `if` condition to capture the real code when `set -e` is active.
+`eidetic sync status` previously exited 0 when it reported drift. Scripts that used its exit code now need to handle 1. Use an `if` condition to capture the real code when `set -e` is active.
 
-<!-- ude-sync-status-example -->
+<!-- eidetic-sync-status-example -->
 ```sh
 set -e
 
-if ude sync status; then
+if eidetic sync status; then
     printf '%s\n' 'Sync status is clean.'
 else
     result=$?
@@ -152,7 +152,7 @@ fi
 ## 3. Repository Structure
 
 ```text
-universal-dev-env/
+eidetic/
 ├── README.md                           # Project mission and roadmap
 ├── copier.yaml                         # Copier project template configuration
 ├── docs/
@@ -172,9 +172,9 @@ universal-dev-env/
 
 - [x] **Phase 1: 2x2 Matrix & Sync Contract Specification** — Define the four quadrants, bidirectional reconciliation lifecycle, sanitization gate, and TypeSafe judgment integration.
 - [x] **Phase 2: Canonical Template Matrix Reorganization** — Align `templates/` into the four-quadrant structure with Minijinja parameterization.
-- [x] **Phase 3: Rust CLI Engine (`ude`) Scaffolding** — Implement core engine crate with manifest parsing, path resolution, and template renderer.
-- [x] **Phase 4: Non-Destructive Auditor (`ude doctor`)** — Implement host and project integrity scanner asserting signing keys, hooks, and agent rules mesh.
-- [x] **Phase 5: Bidirectional Reconciler (`ude sync`)** — Implement 3-way diffing, `.local` overlay handling, secret sanitization, and upstream push with high-assurance negative controls.
+- [x] **Phase 3: Rust CLI Engine (`eidetic`) Scaffolding** — Implement core engine crate with manifest parsing, path resolution, and template renderer.
+- [x] **Phase 4: Non-Destructive Auditor (`eidetic doctor`)** — Implement host and project integrity scanner asserting signing keys, hooks, and agent rules mesh.
+- [x] **Phase 5: Bidirectional Reconciler (`eidetic sync`)** — Implement 3-way diffing, `.local` overlay handling, secret sanitization, and upstream push with high-assurance negative controls.
 
 ## 5. Development: Supply-Chain Scanning
 

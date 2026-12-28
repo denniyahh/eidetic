@@ -25,39 +25,42 @@ const FIXTURE_GIT_LOCAL_ENV_VARS: [&str; 15] = [
 ];
 
 const FIXTURE_GITCONFIG: &str =
-    "[user]\n\tname = UDE Tester\n\temail = tester@example.com\n[commit]\n\tgpgsign = false\n";
+    "[user]\n\tname = Eidetic Tester\n\temail = tester@example.com\n[commit]\n\tgpgsign = false\n";
 
-/// The only `ude` Command constructor in this file: drops the host
+/// The only `eidetic` Command constructor in this file: drops the host
 /// `TYPESAFE_API_KEY` so no test run can reach the TypeSafe API with the
 /// operator's key or have its exit code depend on a remote verdict, and points
-/// `XDG_CONFIG_HOME` at [`ude_default_config_home`] so no run reads the host's
-/// `~/.config/ude/config.toml` as its global config layer. A caller that needs a
+/// `XDG_CONFIG_HOME` at [`eidetic_default_config_home`] so no run reads the host's
+/// `~/.config/eidetic/config.toml` as its global config layer. A caller that needs a
 /// global layer sets `XDG_CONFIG_HOME` inside its own temp root (the last value wins).
-fn ude_command(bin: &str) -> Command {
+fn eidetic_command(bin: &str) -> Command {
     let mut cmd = Command::new(bin);
     cmd.env_remove("TYPESAFE_API_KEY");
-    cmd.env("XDG_CONFIG_HOME", ude_default_config_home());
+    cmd.env("XDG_CONFIG_HOME", eidetic_default_config_home());
     // Git discovery stops at the temp dir: a TMPDIR inside a checkout would otherwise
     // put every "no git" test inside that repository, and init would write to it.
     cmd.env("GIT_CEILING_DIRECTORIES", std::env::temp_dir());
     cmd
 }
 
-/// The global config directory a bare [`ude_command`] run resolves:
-/// `<temp dir>/ude-e2e-no-global-config-<pid>`.
+/// The global config directory a bare [`eidetic_command`] run resolves:
+/// `<temp dir>/eidetic-e2e-no-global-config-<pid>`.
 ///
 /// It is absolute, because directories 6.0.0 ignores a relative `XDG_CONFIG_HOME` and
 /// falls back to `$HOME/.config` (the host's config). It is per test, because nextest
 /// runs each test in its own process; under plain `cargo test` the e2e tests share one
-/// such path, which is harmless because nothing creates it. It is never created: ude
+/// such path, which is harmless because nothing creates it. It is never created: eidetic
 /// only reads under its config dir, so the global layer is NotFound and empty.
-fn ude_default_config_home() -> PathBuf {
-    std::env::temp_dir().join(format!("ude-e2e-no-global-config-{}", std::process::id()))
+fn eidetic_default_config_home() -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "eidetic-e2e-no-global-config-{}",
+        std::process::id()
+    ))
 }
 
 fn taxonomy_command(root: &Path) -> Command {
     assert!(root.is_absolute());
-    let mut command = ude_command(env!("CARGO_BIN_EXE_ude"));
+    let mut command = eidetic_command(env!("CARGO_BIN_EXE_eidetic"));
     command
         .current_dir(root)
         .env("HOME", root.join("home"))
@@ -70,7 +73,7 @@ fn taxonomy_command(root: &Path) -> Command {
     command
 }
 
-/// A `ude scan` command that can see only paths under `root`.
+/// An `eidetic scan` command that can see only paths under `root`.
 #[cfg(unix)]
 fn scan_command(root: &Path) -> Command {
     let mut command = taxonomy_command(root);
@@ -115,7 +118,7 @@ fn scan_stdout(root: &Path, args: &[&str]) -> String {
     assert_eq!(
         output.status.code(),
         Some(0),
-        "ude scan exits 0 for an isolated home\n{}",
+        "eidetic scan exits 0 for an isolated home\n{}",
         outputs(&output)
     );
     assert!(output.stderr.is_empty(), "{}", outputs(&output));
@@ -780,7 +783,7 @@ fn test_profiles_preview_target_impact() {
     };
     write_preview_fixture(root, &declaration);
     for path in [
-        ".ude", "home", "profile", "config", "cache", "state", "data",
+        ".eidetic", "home", "profile", "config", "cache", "state", "data",
     ] {
         fs::create_dir(root.join(path)).unwrap();
         fs::write(root.join(path).join("sentinel"), "original").unwrap();
@@ -2104,7 +2107,7 @@ fn test_scan_cli_output_error() {
             .args(["--format", format])
             .stdout(full)
             .output()
-            .expect("run ude scan");
+            .expect("run eidetic scan");
         assert_eq!(output.status.code(), Some(2), "{}", outputs(&output));
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(stderr.starts_with("scan.output-error"), "{stderr}");
@@ -2148,14 +2151,14 @@ fn test_taxonomy_demo_reports_fedora() {
     let help = taxonomy_command(root.path())
         .arg("--help")
         .output()
-        .expect("run ude help");
-    assert!(help.status.success(), "ude help failed");
+        .expect("run eidetic help");
+    assert!(help.status.success(), "eidetic help failed");
     let help = String::from_utf8(help.stdout).expect("UTF-8 help");
     for command in ["doctor", "init", "project", "scan", "sync", "taxonomy"] {
         assert!(
             help.lines()
                 .any(|line| line.split_whitespace().next() == Some(command)),
-            "ude help must list {command}"
+            "eidetic help must list {command}"
         );
     }
 
@@ -2847,7 +2850,7 @@ fn scrubbed_git(dir: &Path, global_config: &Path) -> Command {
 fn test_fixture_commands_stop_git_discovery_at_the_temp_dir() {
     let ceiling = std::env::temp_dir();
     let global = ceiling.join("unused-gitconfig");
-    for cmd in [ude_command("ude"), scrubbed_git(&ceiling, &global)] {
+    for cmd in [eidetic_command("eidetic"), scrubbed_git(&ceiling, &global)] {
         let value = cmd
             .get_envs()
             .find(|(name, _)| *name == "GIT_CEILING_DIRECTORIES")
@@ -2905,11 +2908,11 @@ impl GitFixture {
 
 #[test]
 fn test_cli_e2e_init_and_sync_lifecycle() {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let proj = tempdir().unwrap();
 
-    // 1. Run `ude init` with --path
-    let init_status = ude_command(bin)
+    // 1. Run `eidetic init` with --path
+    let init_status = eidetic_command(bin)
         .args([
             "init",
             "--path",
@@ -2918,26 +2921,26 @@ fn test_cli_e2e_init_and_sync_lifecycle() {
             "rust",
         ])
         .status()
-        .expect("ude init execution");
-    assert!(init_status.success(), "ude init must succeed");
+        .expect("eidetic init execution");
+    assert!(init_status.success(), "eidetic init must succeed");
 
     // Verify state.json was created
-    let state_file = proj.path().join(".ude/state.json");
+    let state_file = proj.path().join(".eidetic/state.json");
     assert!(
         state_file.exists(),
-        ".ude/state.json must be created by init"
+        ".eidetic/state.json must be created by init"
     );
     let state_content = fs::read_to_string(&state_file).unwrap();
     assert!(state_content.contains("\"version\": 3"));
     assert!(state_content.contains(".gitconfig"));
     assert!(state_content.contains("mise.toml"));
 
-    // 2. Run `ude sync status` - all managed files must be InSync
-    let status_output = ude_command(bin)
+    // 2. Run `eidetic sync status` - all managed files must be InSync
+    let status_output = eidetic_command(bin)
         .current_dir(proj.path())
         .args(["sync", "status"])
         .output()
-        .expect("ude sync status execution");
+        .expect("eidetic sync status execution");
     assert!(status_output.status.success());
     let stdout = String::from_utf8_lossy(&status_output.stdout);
     assert!(
@@ -2953,11 +2956,11 @@ fn test_cli_e2e_init_and_sync_lifecycle() {
     let loc_mise = proj.path().join("mise.toml");
     fs::write(&loc_mise, "# Locally modified\n[tools]\nrust = '1.99'\n").unwrap();
 
-    let status_output2 = ude_command(bin)
+    let status_output2 = eidetic_command(bin)
         .current_dir(proj.path())
         .args(["sync", "status"])
         .output()
-        .expect("ude sync status execution");
+        .expect("eidetic sync status execution");
     assert_status_exit(&status_output2, 1, "mise.toml: Locally Modified");
     let stdout2 = String::from_utf8_lossy(&status_output2.stdout);
     assert!(
@@ -2968,10 +2971,10 @@ fn test_cli_e2e_init_and_sync_lifecycle() {
 
 #[test]
 fn test_sync_status_crlf_only_change_in_sync() {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let proj = tempdir().unwrap();
 
-    let init = ude_command(bin)
+    let init = eidetic_command(bin)
         .args([
             "init",
             "--path",
@@ -2980,22 +2983,22 @@ fn test_sync_status_crlf_only_change_in_sync() {
             "rust",
         ])
         .output()
-        .expect("ude init execution");
+        .expect("eidetic init execution");
     assert!(
         init.status.success(),
-        "ude init must succeed: {}",
+        "eidetic init must succeed: {}",
         String::from_utf8_lossy(&init.stderr)
     );
 
     let status = || -> String {
-        let mut cmd = ude_command(bin);
+        let mut cmd = eidetic_command(bin);
         cmd.current_dir(proj.path())
             .args(["sync", "status"])
             .stdin(Stdio::null());
         for name in FIXTURE_GIT_LOCAL_ENV_VARS {
             cmd.env_remove(name);
         }
-        let out = cmd.output().expect("ude sync status execution");
+        let out = cmd.output().expect("eidetic sync status execution");
         String::from_utf8_lossy(&out.stdout).to_string()
     };
 
@@ -3024,11 +3027,11 @@ fn test_sync_status_crlf_only_change_in_sync() {
 
 #[test]
 fn test_cli_project_init_and_doctor_host_flags() {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let proj = tempdir().unwrap();
 
-    // Verify `ude project init <path>` subcommand syntax works
-    let init_status = ude_command(bin)
+    // Verify `eidetic project init <path>` subcommand syntax works
+    let init_status = eidetic_command(bin)
         .args([
             "project",
             "init",
@@ -3037,15 +3040,15 @@ fn test_cli_project_init_and_doctor_host_flags() {
             "node",
         ])
         .status()
-        .expect("ude project init execution");
-    assert!(init_status.success(), "ude project init must succeed");
-    assert!(proj.path().join(".ude/state.json").exists());
+        .expect("eidetic project init execution");
+    assert!(init_status.success(), "eidetic project init must succeed");
+    assert!(proj.path().join(".eidetic/state.json").exists());
 
-    // Verify `ude doctor --host` executes
-    let doctor_output = ude_command(bin)
+    // Verify `eidetic doctor --host` executes
+    let doctor_output = eidetic_command(bin)
         .args(["doctor", "--host"])
         .output()
-        .expect("ude doctor --host execution");
+        .expect("eidetic doctor --host execution");
     let code = doctor_output.status.code().unwrap_or(-1);
     // Exit code must be either 0, 1 (warnings), or 2 (critical security failed)
     assert!(
@@ -3056,17 +3059,17 @@ fn test_cli_project_init_and_doctor_host_flags() {
 
 #[test]
 fn test_doctor_critical_security_exit_code_2_and_negative_control() {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let fake_home = tempdir().unwrap();
 
     // Run doctor in an isolated environment missing allowed_signers
-    let doctor_output = ude_command(bin)
+    let doctor_output = eidetic_command(bin)
         .args(["doctor", "--host"])
         .env("HOME", fake_home.path())
         .env("XDG_CONFIG_HOME", fake_home.path().join(".config"))
         .env("GIT_CONFIG_GLOBAL", fake_home.path().join(".gitconfig"))
         .output()
-        .expect("ude doctor execution");
+        .expect("eidetic doctor execution");
 
     // Per docs/SPECIFICATION.md:80, missing allowed signers must exit 2
     assert_eq!(
@@ -3084,7 +3087,7 @@ fn test_doctor_critical_security_exit_code_2_and_negative_control() {
     )
     .unwrap();
 
-    // Configure git signing in isolated environment: the global config the ude
+    // Configure git signing in isolated environment: the global config the eidetic
     // binary reads under HOME=<fake home> (pinned below so both sides use one file)
     let home_gitconfig = fake_home.path().join(".gitconfig");
     run_checked(
@@ -3096,13 +3099,13 @@ fn test_doctor_critical_security_exit_code_2_and_negative_control() {
         &["config", "--global", "commit.gpgsign", "true"],
     );
 
-    let doctor_fixed = ude_command(bin)
+    let doctor_fixed = eidetic_command(bin)
         .args(["doctor", "--host"])
         .env("HOME", fake_home.path())
         .env("XDG_CONFIG_HOME", &config_dir)
         .env("GIT_CONFIG_GLOBAL", &home_gitconfig)
         .output()
-        .expect("ude doctor execution");
+        .expect("eidetic doctor execution");
 
     assert_ne!(
         doctor_fixed.status.code(),
@@ -3189,7 +3192,7 @@ impl DoctorHome {
     }
 
     fn doctor(&self, args: &[&str]) -> Output {
-        let mut command = ude_command(env!("CARGO_BIN_EXE_ude"));
+        let mut command = eidetic_command(env!("CARGO_BIN_EXE_eidetic"));
         for name in FIXTURE_GIT_LOCAL_ENV_VARS {
             command.env_remove(name);
         }
@@ -3228,14 +3231,14 @@ fn with_exit_project(
     run: impl FnOnce(&Path, &dyn Fn(&Path, &[&str]) -> Output) -> Output,
 ) -> Output {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
-    run(&project, &ude)
+    reinit_rust(&eidetic, &project);
+    run(&project, &eidetic)
 }
 
-fn run_exit_init(project: &Path, ude: &dyn Fn(&Path, &[&str]) -> Output) -> Output {
-    ude(
+fn run_exit_init(project: &Path, eidetic: &dyn Fn(&Path, &[&str]) -> Output) -> Output {
+    eidetic(
         project,
         &[
             "init",
@@ -3314,7 +3317,7 @@ fn test_exit_contract_table() {
             code: 2,
             diagnostic: ExitDiagnostic::Stderr(&["invalid value 'yaml'"]),
             run: || {
-                ude_command(env!("CARGO_BIN_EXE_ude"))
+                eidetic_command(env!("CARGO_BIN_EXE_eidetic"))
                     .args(["doctor", "--format", "yaml"])
                     .output()
                     .unwrap()
@@ -3325,7 +3328,7 @@ fn test_exit_contract_table() {
             label: "clean project",
             code: 0,
             diagnostic: ExitDiagnostic::Clean(Some("mise.toml: In Sync")),
-            run: || with_exit_project(|project, ude| ude(project, &["sync", "status"])),
+            run: || with_exit_project(|project, eidetic| eidetic(project, &["sync", "status"])),
         },
         ExitCase {
             command: "sync status",
@@ -3333,9 +3336,9 @@ fn test_exit_contract_table() {
             code: 1,
             diagnostic: ExitDiagnostic::Stderr(&["managed file(s) need attention"]),
             run: || {
-                with_exit_project(|project, ude| {
+                with_exit_project(|project, eidetic| {
                     append_to(&project.join("mise.toml"), "\n# Exit table local edit\n");
-                    ude(project, &["sync", "status"])
+                    eidetic(project, &["sync", "status"])
                 })
             },
         },
@@ -3345,9 +3348,9 @@ fn test_exit_contract_table() {
             code: 2,
             diagnostic: ExitDiagnostic::Stderr(CORRUPT_STATE),
             run: || {
-                with_exit_project(|project, ude| {
-                    fs::write(project.join(".ude/state.json"), b"{not json").unwrap();
-                    ude(project, &["sync", "status"])
+                with_exit_project(|project, eidetic| {
+                    fs::write(project.join(".eidetic/state.json"), b"{not json").unwrap();
+                    eidetic(project, &["sync", "status"])
                 })
             },
         },
@@ -3356,7 +3359,7 @@ fn test_exit_contract_table() {
             label: "nothing to pull",
             code: 0,
             diagnostic: ExitDiagnostic::Clean(Some("No pending upstream updates")),
-            run: || with_exit_project(|project, ude| ude(project, &["sync", "pull"])),
+            run: || with_exit_project(|project, eidetic| eidetic(project, &["sync", "pull"])),
         },
         ExitCase {
             command: "sync pull",
@@ -3364,9 +3367,9 @@ fn test_exit_contract_table() {
             code: 1,
             diagnostic: ExitDiagnostic::Stderr(&["conflicting local and upstream changes"]),
             run: || {
-                with_exit_project(|project, ude| {
+                with_exit_project(|project, eidetic| {
                     introduce_exit_table_conflict(project);
-                    ude(project, &["sync", "pull"])
+                    eidetic(project, &["sync", "pull"])
                 })
             },
         },
@@ -3376,9 +3379,9 @@ fn test_exit_contract_table() {
             code: 2,
             diagnostic: ExitDiagnostic::Stderr(CORRUPT_STATE),
             run: || {
-                with_exit_project(|project, ude| {
-                    fs::write(project.join(".ude/state.json"), b"{not json").unwrap();
-                    ude(project, &["sync", "pull"])
+                with_exit_project(|project, eidetic| {
+                    fs::write(project.join(".eidetic/state.json"), b"{not json").unwrap();
+                    eidetic(project, &["sync", "pull"])
                 })
             },
         },
@@ -3388,9 +3391,9 @@ fn test_exit_contract_table() {
             code: 0,
             diagnostic: ExitDiagnostic::Clean(None),
             run: || {
-                with_exit_project(|project, ude| {
+                with_exit_project(|project, eidetic| {
                     append_to(&project.join(".gitconfig"), "\n# Exit table local edit\n");
-                    ude(project, &["sync", "push"])
+                    eidetic(project, &["sync", "push"])
                 })
             },
         },
@@ -3400,12 +3403,12 @@ fn test_exit_contract_table() {
             code: 1,
             diagnostic: ExitDiagnostic::Stderr(&["Push rejected on"]),
             run: || {
-                with_exit_project(|project, ude| {
+                with_exit_project(|project, eidetic| {
                     append_to(
                         &project.join(".gitconfig"),
                         &format!("\n# {}\n", cli_token()),
                     );
-                    ude(project, &["sync", "push"])
+                    eidetic(project, &["sync", "push"])
                 })
             },
         },
@@ -3416,13 +3419,13 @@ fn test_exit_contract_table() {
             code: 2,
             diagnostic: ExitDiagnostic::Stderr(&["could not compare the project with upstream"]),
             run: || {
-                with_exit_project(|project, ude| {
+                with_exit_project(|project, eidetic| {
                     let local = project.join(".gitconfig");
                     let target = project.join("exit-table-fixture.txt");
                     fs::write(&target, "fixture\n").unwrap();
                     fs::remove_file(&local).unwrap();
                     std::os::unix::fs::symlink(&target, &local).unwrap();
-                    ude(project, &["sync", "push"])
+                    eidetic(project, &["sync", "push"])
                 })
             },
         },
@@ -3433,9 +3436,9 @@ fn test_exit_contract_table() {
             code: 2,
             diagnostic: ExitDiagnostic::Stderr(CORRUPT_STATE),
             run: || {
-                with_exit_project(|project, ude| {
-                    fs::write(project.join(".ude/state.json"), b"{not json").unwrap();
-                    ude(project, &["sync", "push"])
+                with_exit_project(|project, eidetic| {
+                    fs::write(project.join(".eidetic/state.json"), b"{not json").unwrap();
+                    eidetic(project, &["sync", "push"])
                 })
             },
         },
@@ -3444,7 +3447,9 @@ fn test_exit_contract_table() {
             label: "proposal without a remote",
             code: 2,
             diagnostic: ExitDiagnostic::Stderr(&["sync push --pr requires a remote"]),
-            run: || with_exit_project(|project, ude| ude(project, &["sync", "push", "--pr"])),
+            run: || {
+                with_exit_project(|project, eidetic| eidetic(project, &["sync", "push", "--pr"]))
+            },
         },
         ExitCase {
             command: "sync resolve",
@@ -3452,11 +3457,11 @@ fn test_exit_contract_table() {
             code: 0,
             diagnostic: ExitDiagnostic::Clean(Some("Resolved .gitignore")),
             run: || {
-                with_exit_project(|project, ude| {
+                with_exit_project(|project, eidetic| {
                     introduce_exit_table_conflict(project);
-                    let pull = ude(project, &["sync", "pull"]);
+                    let pull = eidetic(project, &["sync", "pull"]);
                     assert_eq!(pull.status.code(), Some(1), "{}", outputs(&pull));
-                    ude(project, &["sync", "resolve", ".gitignore"])
+                    eidetic(project, &["sync", "resolve", ".gitignore"])
                 })
             },
         },
@@ -3466,7 +3471,9 @@ fn test_exit_contract_table() {
             code: 2,
             diagnostic: ExitDiagnostic::Stderr(&["No open conflict"]),
             run: || {
-                with_exit_project(|project, ude| ude(project, &["sync", "resolve", ".gitignore"]))
+                with_exit_project(|project, eidetic| {
+                    eidetic(project, &["sync", "resolve", ".gitignore"])
+                })
             },
         },
         ExitCase {
@@ -3476,9 +3483,9 @@ fn test_exit_contract_table() {
             diagnostic: ExitDiagnostic::Clean(None),
             run: || {
                 let temp = tempdir().unwrap();
-                let ude = sync_cli(temp.path());
+                let eidetic = sync_cli(temp.path());
                 let project = project_with_local_templates(temp.path(), "project");
-                run_exit_init(&project, &ude)
+                run_exit_init(&project, &eidetic)
             },
         },
         ExitCase {
@@ -3488,10 +3495,10 @@ fn test_exit_contract_table() {
             diagnostic: ExitDiagnostic::Stderr(&["is an existing regular file"]),
             run: || {
                 let temp = tempdir().unwrap();
-                let ude = sync_cli(temp.path());
+                let eidetic = sync_cli(temp.path());
                 let file = temp.path().join("fixture.txt");
                 fs::write(&file, []).unwrap();
-                ude(
+                eidetic(
                     temp.path(),
                     &["init", "--path", file.to_str().unwrap(), "--type", "rust"],
                 )
@@ -3505,11 +3512,11 @@ fn test_exit_contract_table() {
             diagnostic: ExitDiagnostic::Stderr(&["git config", "could not lock config file"]),
             run: || {
                 let temp = tempdir().unwrap();
-                let ude = sync_cli_with_env(temp.path(), vec![("LC_ALL".into(), "C".into())]);
+                let eidetic = sync_cli_with_env(temp.path(), vec![("LC_ALL".into(), "C".into())]);
                 let project = project_with_local_templates(temp.path(), "project");
                 GitFixture::new().run(&project, &["init", "-q"]);
                 fs::write(project.join(".git/config.lock"), []).unwrap();
-                run_exit_init(&project, &ude)
+                run_exit_init(&project, &eidetic)
             },
         },
         ExitCase {
@@ -3518,7 +3525,7 @@ fn test_exit_contract_table() {
             code: 0,
             diagnostic: ExitDiagnostic::Clean(Some("Usage:")),
             run: || {
-                ude_command(env!("CARGO_BIN_EXE_ude"))
+                eidetic_command(env!("CARGO_BIN_EXE_eidetic"))
                     .arg("--help")
                     .output()
                     .unwrap()
@@ -3530,7 +3537,7 @@ fn test_exit_contract_table() {
             code: 2,
             diagnostic: ExitDiagnostic::Stderr(&["unexpected argument"]),
             run: || {
-                ude_command(env!("CARGO_BIN_EXE_ude"))
+                eidetic_command(env!("CARGO_BIN_EXE_eidetic"))
                     .arg("--bogus-flag")
                     .output()
                     .unwrap()
@@ -3604,7 +3611,7 @@ fn test_exit_contract_table() {
 #[test]
 fn test_readme_status_example() {
     let (_, marked) = include_str!("../README.md")
-        .split_once("<!-- ude-sync-status-example -->")
+        .split_once("<!-- eidetic-sync-status-example -->")
         .expect("marked status example");
     let script = marked
         .trim_start()
@@ -3612,7 +3619,7 @@ fn test_readme_status_example() {
         .and_then(|block| block.split_once("\n```"))
         .expect("shell status example")
         .0;
-    let bin_dir = Path::new(env!("CARGO_BIN_EXE_ude")).parent().unwrap();
+    let bin_dir = Path::new(env!("CARGO_BIN_EXE_eidetic")).parent().unwrap();
     let inherited_path = std::env::var_os("PATH").unwrap_or_default();
     let path = std::env::join_paths(
         std::iter::once(bin_dir.to_path_buf()).chain(std::env::split_paths(&inherited_path)),
@@ -3620,9 +3627,9 @@ fn test_readme_status_example() {
     .unwrap();
 
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let home = temp.path().join("fake_home");
     let config = home.join(".config");
     let run = || {
@@ -3655,7 +3662,7 @@ fn test_readme_status_example() {
     assert_eq!(drift.status.code(), Some(0), "{}", outputs(&drift));
     assert!(String::from_utf8_lossy(&drift.stdout).contains("Sync drift needs attention."));
 
-    fs::write(project.join(".ude/state.json"), b"{not json").unwrap();
+    fs::write(project.join(".eidetic/state.json"), b"{not json").unwrap();
     let failed = run();
     assert_eq!(failed.status.code(), Some(2), "{}", outputs(&failed));
     let stderr = String::from_utf8_lossy(&failed.stderr);
@@ -4250,14 +4257,14 @@ fn test_doctor_configured_signer_path() {
 
 #[test]
 fn test_init_fails_on_existing_regular_file_and_preserves_custom_gitignore() {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let temp = tempdir().unwrap();
 
     // 1. Defect 5 reproduction: destination is an existing regular file
     let file_dest = temp.path().join("existing_file.txt");
     fs::write(&file_dest, "regular file content").unwrap();
 
-    let init_fail = ude_command(bin)
+    let init_fail = eidetic_command(bin)
         .args([
             "project",
             "init",
@@ -4266,7 +4273,7 @@ fn test_init_fails_on_existing_regular_file_and_preserves_custom_gitignore() {
             "node",
         ])
         .status()
-        .expect("ude init execution");
+        .expect("eidetic init execution");
     assert!(
         !init_fail.success(),
         "init must fail when destination is a regular file"
@@ -4278,7 +4285,7 @@ fn test_init_fails_on_existing_regular_file_and_preserves_custom_gitignore() {
     let custom_rule = "my_custom_secret_build_output/\n";
     fs::write(proj_dir.join(".gitignore"), custom_rule).unwrap();
 
-    let init_success = ude_command(bin)
+    let init_success = eidetic_command(bin)
         .args([
             "project",
             "init",
@@ -4287,7 +4294,7 @@ fn test_init_fails_on_existing_regular_file_and_preserves_custom_gitignore() {
             "rust",
         ])
         .status()
-        .expect("ude init execution");
+        .expect("eidetic init execution");
     assert!(
         init_success.success(),
         "init must succeed for directory destination"
@@ -4300,13 +4307,13 @@ fn test_init_fails_on_existing_regular_file_and_preserves_custom_gitignore() {
     );
     assert!(
         gitignore_after.contains("graphify-out/*"),
-        "UDE required ignores must be appended to existing .gitignore"
+        "Eidetic required ignores must be appended to existing .gitignore"
     );
 }
 
 #[test]
 fn test_doctor_empty_allowed_signers_exits_code_2() {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let fake_home = tempdir().unwrap();
     let config_dir = fake_home.path().join(".config");
     fs::create_dir_all(config_dir.join("git")).unwrap();
@@ -4317,12 +4324,12 @@ fn test_doctor_empty_allowed_signers_exits_code_2() {
     )
     .unwrap();
 
-    let doctor_output = ude_command(bin)
+    let doctor_output = eidetic_command(bin)
         .args(["doctor", "--host"])
         .env("HOME", fake_home.path())
         .env("XDG_CONFIG_HOME", &config_dir)
         .output()
-        .expect("ude doctor execution");
+        .expect("eidetic doctor execution");
 
     assert_eq!(
         doctor_output.status.code(),
@@ -4333,7 +4340,7 @@ fn test_doctor_empty_allowed_signers_exits_code_2() {
 
 #[test]
 fn test_doctor_repo_assertions_detect_unconfigured_include_and_hooks() {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let temp = tempdir().unwrap();
     let repo_dir = temp.path().join("test_repo");
     fs::create_dir_all(&repo_dir).unwrap();
@@ -4345,7 +4352,7 @@ fn test_doctor_repo_assertions_detect_unconfigured_include_and_hooks() {
     // Case 1: missing .gitconfig and missing hooks
     let fake_home = temp.path().join("home");
     fs::create_dir_all(&fake_home).unwrap();
-    let doctor_out = ude_command(bin)
+    let doctor_out = eidetic_command(bin)
         .args([
             "doctor",
             "--repo",
@@ -4357,7 +4364,7 @@ fn test_doctor_repo_assertions_detect_unconfigured_include_and_hooks() {
         .env("XDG_CONFIG_HOME", fake_home.join(".config"))
         .env("GIT_CONFIG_GLOBAL", fake_home.join(".gitconfig"))
         .output()
-        .expect("ude doctor execution");
+        .expect("eidetic doctor execution");
 
     let stdout = String::from_utf8_lossy(&doctor_out.stdout);
     assert!(
@@ -4376,7 +4383,7 @@ fn test_doctor_repo_assertions_detect_unconfigured_include_and_hooks() {
     fs::create_dir_all(&hooks_dir).unwrap();
     fs::write(hooks_dir.join("pre-commit"), "").unwrap();
 
-    let doctor_out2 = ude_command(bin)
+    let doctor_out2 = eidetic_command(bin)
         .args([
             "doctor",
             "--repo",
@@ -4388,7 +4395,7 @@ fn test_doctor_repo_assertions_detect_unconfigured_include_and_hooks() {
         .env("XDG_CONFIG_HOME", fake_home.join(".config"))
         .env("GIT_CONFIG_GLOBAL", fake_home.join(".gitconfig"))
         .output()
-        .expect("ude doctor execution");
+        .expect("eidetic doctor execution");
     let stdout2 = String::from_utf8_lossy(&doctor_out2.stdout);
     assert!(
         stdout2.contains("empty (0 bytes)") || stdout2.contains("does not include root .gitconfig")
@@ -4405,8 +4412,11 @@ fn repo_report_status<'a>(report: &'a serde_json::Value, name: &str) -> &'a serd
         .unwrap_or_else(|| panic!("missing repository report {name}"))["status"]
 }
 
-fn doctor_repo_report(ude: &impl Fn(&Path, &[&str]) -> Output, path: &Path) -> serde_json::Value {
-    let output = ude(path, &["doctor", "--format", "json"]);
+fn doctor_repo_report(
+    eidetic: &impl Fn(&Path, &[&str]) -> Output,
+    path: &Path,
+) -> serde_json::Value {
+    let output = eidetic(path, &["doctor", "--format", "json"]);
     serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|error| panic!("doctor report is not JSON: {error} {}", outputs(&output)))
 }
@@ -4416,10 +4426,10 @@ const DOCTOR_HOOKS: [&str; 3] = ["commit-msg", "pre-commit", "pre-push"];
 
 #[cfg(unix)]
 fn doctor_hook_fixture(root: &Path, git: &GitFixture) -> (DoctorHome, PathBuf) {
-    let ude = sync_cli(root);
+    let eidetic = sync_cli(root);
     let project = project_with_local_templates(root, "project");
     git.run(&project, &["init", "-q"]);
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     for hook in DOCTOR_HOOKS {
         let path = format!("scripts/hooks/{hook}");
         git.run(&project, &["add", "--", &path]);
@@ -4509,10 +4519,10 @@ fn test_doctor_hook_modes_disk_and_index() {
 fn test_doctor_include_resolution_rows() {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     git.run(&project, &["init", "-q"]);
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let other = project.join("other.gitconfig");
     fs::write(&other, "[fixture]\n\tactive = true\n").unwrap();
     let config_file = project.join(".git/config");
@@ -4541,7 +4551,7 @@ fn test_doctor_include_resolution_rows() {
         );
         git.run(&project, &["config", "--local", "include.path", value]);
         let before = fs::read(&config_file).unwrap();
-        let report = doctor_repo_report(&ude, &project);
+        let report = doctor_repo_report(&eidetic, &project);
         assert_eq!(
             fs::read(&config_file).unwrap(),
             before,
@@ -4992,11 +5002,11 @@ fn test_doctor_uses_git_effective_hooks_path() {
 fn linked_doctor_repo(
     root: &Path,
     git: &GitFixture,
-    ude: &impl Fn(&Path, &[&str]) -> Output,
+    eidetic: &impl Fn(&Path, &[&str]) -> Output,
 ) -> (PathBuf, PathBuf) {
     let main = project_with_local_templates(root, "project");
     git.run(&main, &["init", "-q"]);
-    reinit_rust(ude, &main);
+    reinit_rust(eidetic, &main);
     git.run(&main, &["add", "--", ".gitconfig"]);
     commit_without_project_hooks(git, &main, "chore: add doctor fixture config");
     let linked = root.join("linked");
@@ -5018,8 +5028,8 @@ fn linked_doctor_repo(
 fn test_doctor_include_passes_in_linked_worktree() {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
-    let (main, linked) = linked_doctor_repo(temp.path(), &git, &ude);
+    let eidetic = sync_cli(temp.path());
+    let (main, linked) = linked_doctor_repo(temp.path(), &git, &eidetic);
     let config_file = main.join(".git/config");
     let other = main.join("other.gitconfig");
     fs::write(&other, "[fixture]\n\tactive = true\n").unwrap();
@@ -5027,7 +5037,7 @@ fn test_doctor_include_passes_in_linked_worktree() {
     for (value, expected) in [("../.gitconfig", "Pass"), ("../other.gitconfig", "Warning")] {
         git.run(&main, &["config", "--local", "include.path", value]);
         let before = fs::read(&config_file).unwrap();
-        let output = ude(
+        let output = eidetic(
             &main,
             &[
                 "doctor",
@@ -5062,8 +5072,8 @@ fn test_doctor_include_passes_in_linked_worktree() {
 fn test_doctor_worktree_only_include() {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
-    let (main, linked) = linked_doctor_repo(temp.path(), &git, &ude);
+    let eidetic = sync_cli(temp.path());
+    let (main, linked) = linked_doctor_repo(temp.path(), &git, &eidetic);
     git.run(&main, &["config", "--local", "--unset-all", "include.path"]);
     git.run(
         &main,
@@ -5088,7 +5098,7 @@ fn test_doctor_worktree_only_include() {
         git.run(&linked, &["config", "--worktree", "include.path", value]);
         let common_before = fs::read(&common_config).unwrap();
         let worktree_before = fs::read(&worktree_config).unwrap();
-        let report = doctor_repo_report(&ude, &nested);
+        let report = doctor_repo_report(&eidetic, &nested);
         assert_eq!(
             fs::read(&common_config).unwrap(),
             common_before,
@@ -5117,16 +5127,16 @@ fn test_doctor_worktree_only_include() {
 fn test_doctor_from_subdirectory_audits_enclosing_repo() {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     git.run(&project, &["init", "-q"]);
-    reinit_rust(&ude, &project);
-    git.run(&project, &["add", "-f", ".ude/state.json"]);
+    reinit_rust(&eidetic, &project);
+    git.run(&project, &["add", "-f", ".eidetic/state.json"]);
     let subdir = project.join("sub");
     fs::create_dir(&subdir).unwrap();
 
     for output in [
-        ude(
+        eidetic(
             &project,
             &[
                 "doctor",
@@ -5136,7 +5146,7 @@ fn test_doctor_from_subdirectory_audits_enclosing_repo() {
                 "json",
             ],
         ),
-        ude(&subdir, &["doctor", "--format", "json"]),
+        eidetic(&subdir, &["doctor", "--format", "json"]),
     ] {
         let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert!(
@@ -5157,7 +5167,7 @@ fn test_doctor_from_subdirectory_audits_enclosing_repo() {
             "Pass"
         );
         assert_eq!(
-            repo_report_status(&report, "Per-machine sync state (.ude/state.json)")["status"],
+            repo_report_status(&report, "Per-machine sync state (.eidetic/state.json)")["status"],
             "Warning"
         );
     }
@@ -5168,7 +5178,7 @@ fn test_doctor_from_subdirectory_audits_enclosing_repo() {
         format!("gitdir: {}\n", gitfile.path().join("missing").display()),
     )
     .unwrap();
-    let invalid = ude(
+    let invalid = eidetic(
         &project,
         &[
             "doctor",
@@ -5191,13 +5201,13 @@ fn test_doctor_from_subdirectory_audits_enclosing_repo() {
 
 #[test]
 fn test_sync_push_pr_does_not_advance_ancestor_state() {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let temp = tempdir().unwrap();
     let local_proj = temp.path().join("local_proj");
     fs::create_dir_all(&local_proj).unwrap();
 
-    // 1. Initialize project with ude init
-    let init_status = ude_command(bin)
+    // 1. Initialize project with eidetic init
+    let init_status = eidetic_command(bin)
         .args([
             "init",
             "--path",
@@ -5206,11 +5216,11 @@ fn test_sync_push_pr_does_not_advance_ancestor_state() {
             "rust",
         ])
         .status()
-        .expect("ude init execution");
+        .expect("eidetic init execution");
     assert!(init_status.success());
 
     // 2. Read baseline ancestor hash of mise.toml
-    let state_file = local_proj.join(".ude/state.json");
+    let state_file = local_proj.join(".eidetic/state.json");
     let state_before: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&state_file).unwrap()).unwrap();
     let mise_hash_before = state_before["files"]["mise.toml"]["ancestor_hash"]
@@ -5233,7 +5243,7 @@ fn test_sync_push_pr_does_not_advance_ancestor_state() {
     git.run(&remote_dir, &["add", "-A"]);
     git.run(&remote_dir, &["commit", "-m", "base commit"]);
 
-    // 5. Run `ude sync push --remote <remote_dir> --pr` in hermetic environment
+    // 5. Run `eidetic sync push --remote <remote_dir> --pr` in hermetic environment
     let fake_home = temp.path().join("fake_home");
     fs::create_dir_all(&fake_home).unwrap();
     let fake_config = fake_home.join(".config");
@@ -5241,13 +5251,13 @@ fn test_sync_push_pr_does_not_advance_ancestor_state() {
     let gitconfig = fake_config.join("git/config");
     fs::write(
         &gitconfig,
-        "[user]\n  name = UDE Tester\n  email = tester@example.com\n[commit]\n  gpgsign = false\n",
+        "[user]\n  name = Eidetic Tester\n  email = tester@example.com\n[commit]\n  gpgsign = false\n",
     )
     .unwrap();
     let cache_dir = temp.path().join("cache");
     fs::create_dir_all(&cache_dir).unwrap();
 
-    let push_pr_out = ude_command(bin)
+    let push_pr_out = eidetic_command(bin)
         .current_dir(&local_proj)
         .args([
             "sync",
@@ -5261,15 +5271,15 @@ fn test_sync_push_pr_does_not_advance_ancestor_state() {
         .env("GIT_CONFIG_GLOBAL", &gitconfig)
         .env("XDG_CACHE_HOME", &cache_dir)
         .output()
-        .expect("ude sync push --pr execution");
+        .expect("eidetic sync push --pr execution");
     assert!(
         push_pr_out.status.success(),
-        "ude sync push --pr must exit 0! Out: {}\nErr: {}",
+        "eidetic sync push --pr must exit 0! Out: {}\nErr: {}",
         String::from_utf8_lossy(&push_pr_out.stdout),
         String::from_utf8_lossy(&push_pr_out.stderr)
     );
 
-    // 6. Verify: Canonical ancestor state in .ude/state.json must NOT advance to local edit!
+    // 6. Verify: Canonical ancestor state in .eidetic/state.json must NOT advance to local edit!
     let state_after: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&state_file).unwrap()).unwrap();
     let mise_hash_after = state_after["files"]["mise.toml"]["ancestor_hash"]
@@ -5294,10 +5304,10 @@ fn test_sync_local_push_coordinates_on_template_root() {
     let paths = [
         project.join(GITIGNORE_TEMPLATE),
         project.join(AGENTS_TEMPLATE),
-        project.join(".ude/state.json"),
+        project.join(".eidetic/state.json"),
     ];
     let before = paths.each_ref().map(|path| fs::read(path).unwrap());
-    let path = project.join("templates/.ude/cache/local-push/push.lock");
+    let path = project.join("templates/.eidetic/cache/local-push/push.lock");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let held = fs::File::create(&path).unwrap();
     held.try_lock()
@@ -5363,21 +5373,21 @@ fn bounded_fixture_output(mut command: Command) -> Output {
 #[test]
 fn test_sync_push_pr_requires_remote() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
-    assert!(!project.join(".ude.toml").exists());
-    let state = project.join(".ude/state.json");
+    reinit_rust(&eidetic, &project);
+    assert!(!project.join(".eidetic.toml").exists());
+    let state = project.join(".eidetic/state.json");
     let before = fs::read(&state).unwrap();
     let template = project.join(GITIGNORE_TEMPLATE);
     let template_before = fs::read(&template).unwrap();
 
-    let ordinary = ude(&project, &["sync", "push"]);
+    let ordinary = eidetic(&project, &["sync", "push"]);
     assert_eq!(ordinary.status.code(), Some(0), "{}", outputs(&ordinary));
     let proposals = [
-        ude(&project, &["sync", "push", "--pr"]),
-        ude(&project, &["sync", "push", "--pr", "--force"]),
-        ude(&project, &["sync", "push", "--pr", "--remote", ""]),
+        eidetic(&project, &["sync", "push", "--pr"]),
+        eidetic(&project, &["sync", "push", "--pr", "--force"]),
+        eidetic(&project, &["sync", "push", "--pr", "--remote", ""]),
     ];
     assert_eq!(fs::read(&state).unwrap(), before);
     assert_eq!(fs::read(&template).unwrap(), template_before);
@@ -5402,17 +5412,17 @@ fn test_sync_push_pr_requires_remote() {
 #[test]
 fn test_auto_pr_plain_push_requires_remote() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
-    let manifest = project.join(".ude.toml");
+    reinit_rust(&eidetic, &project);
+    let manifest = project.join(".eidetic.toml");
     fs::write(&manifest, "[sync]\nauto_pr = true\n").unwrap();
-    let state = project.join(".ude/state.json");
+    let state = project.join(".eidetic/state.json");
     let state_before = fs::read(&state).unwrap();
     let tree_before = snapshot_tree(&project);
 
     // No --pr flag: the config alone sends the push down the PR path, so it needs a remote.
-    let refused = ude(&project, &["sync", "push"]);
+    let refused = eidetic(&project, &["sync", "push"]);
     let text = outputs(&refused);
     assert_eq!(refused.status.code(), Some(2), "{text}");
     assert!(text.contains("requires a remote"), "{text}");
@@ -5423,20 +5433,20 @@ fn test_auto_pr_plain_push_requires_remote() {
 
     // Negative control: the same project with auto_pr = false pushes directly.
     fs::write(&manifest, "[sync]\nauto_pr = false\n").unwrap();
-    let direct = ude(&project, &["sync", "push"]);
+    let direct = eidetic(&project, &["sync", "push"]);
     assert_eq!(direct.status.code(), Some(0), "{}", outputs(&direct));
 }
 
 #[test]
 fn test_auto_pr_plain_push_takes_pr_path() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = temp.path().join("local_proj");
     fs::create_dir_all(&project).unwrap();
-    reinit_rust(&ude, &project);
-    fs::write(project.join(".ude.toml"), "[sync]\nauto_pr = true\n").unwrap();
+    reinit_rust(&eidetic, &project);
+    fs::write(project.join(".eidetic.toml"), "[sync]\nauto_pr = true\n").unwrap();
 
-    let state_file = project.join(".ude/state.json");
+    let state_file = project.join(".eidetic/state.json");
     let ancestor = || {
         let state: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&state_file).unwrap()).unwrap();
@@ -5461,7 +5471,7 @@ fn test_auto_pr_plain_push_takes_pr_path() {
 
     // A plain push (no --pr) with auto_pr = true has the observables of --pr.
     let remote = remote_dir.to_string_lossy();
-    let out = ude(&project, &["sync", "push", "--remote", &remote]);
+    let out = eidetic(&project, &["sync", "push", "--remote", &remote]);
     let text = outputs(&out);
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert!(text.contains("Proposed changes pushed to branch"), "{text}");
@@ -5475,13 +5485,13 @@ fn test_auto_pr_plain_push_takes_pr_path() {
 #[test]
 fn test_status_omits_excluded_files() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
-    let manifest = project.join(".ude.toml");
+    reinit_rust(&eidetic, &project);
+    let manifest = project.join(".eidetic.toml");
 
     // Negative control: with no exclude key, status lists the scratch scripts.
-    let full = ude(&project, &["sync", "status"]);
+    let full = eidetic(&project, &["sync", "status"]);
     let full_out = String::from_utf8_lossy(&full.stdout).to_string();
     assert!(
         full_out.contains("scratch/new-worktree.sh"),
@@ -5490,7 +5500,7 @@ fn test_status_omits_excluded_files() {
     );
 
     fs::write(&manifest, "[sync]\nexclude = [\"scratch/**\"]\n").unwrap();
-    let out = ude(&project, &["sync", "status"]);
+    let out = eidetic(&project, &["sync", "status"]);
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     assert_eq!(out.status.code(), Some(0), "{}", outputs(&out));
     assert!(stdout.contains("mise.toml: In Sync"), "{}", outputs(&out));
@@ -5498,10 +5508,10 @@ fn test_status_omits_excluded_files() {
 
     // An invalid pattern stops status with exit 2, naming the file and the key.
     fs::write(&manifest, "[sync]\nexclude = [\"a[\"]\n").unwrap();
-    let bad = ude(&project, &["sync", "status"]);
+    let bad = eidetic(&project, &["sync", "status"]);
     let text = outputs(&bad);
     assert_eq!(bad.status.code(), Some(2), "{text}");
-    assert!(text.contains(".ude.toml"), "{text}");
+    assert!(text.contains(".eidetic.toml"), "{text}");
     assert!(text.contains("sync.exclude"), "{text}");
 }
 
@@ -5509,7 +5519,7 @@ fn test_status_omits_excluded_files() {
 fn write_push_fixture_manifest(project: &Path, remote: &str) {
     let value = toml::Value::String(remote.into());
     fs::write(
-        project.join(".ude.toml"),
+        project.join(".eidetic.toml"),
         format!(
             "[environment]\nversion = \"1.0.0\"\nprofile = \"fixture\"\n\
              [matrix.universal]\ngeneric = true\n\
@@ -5524,8 +5534,8 @@ fn write_push_fixture_manifest(project: &Path, remote: &str) {
 #[test]
 fn test_sync_push_pr_requires_remote_before_side_effects() {
     let temp = tempdir().unwrap();
-    let (ude, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
-    let project = typesafe_edited_project(temp.path(), &ude);
+    let (eidetic, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
+    let project = typesafe_edited_project(temp.path(), &eidetic);
     let ordinary_edit = "Fixture ordinary edit";
     append_to(
         &project.join(".gitignore"),
@@ -5534,11 +5544,11 @@ fn test_sync_push_pr_requires_remote_before_side_effects() {
     let tracked = [
         project.join(GITIGNORE_TEMPLATE),
         project.join(AGENTS_TEMPLATE),
-        project.join(".ude/state.json"),
+        project.join(".eidetic/state.json"),
     ];
     let before = tracked.each_ref().map(|path| fs::read(path).unwrap());
     let assert_refusal = |args: &[&str]| {
-        let out = ude(&project, args);
+        let out = eidetic(&project, args);
         let text = outputs(&out);
         assert_eq!(out.status.code(), Some(2), "{text}");
         assert!(text.contains("sync push --pr requires a remote"), "{text}");
@@ -5560,9 +5570,9 @@ fn test_sync_push_pr_requires_remote_before_side_effects() {
     assert_refusal(&["sync", "push", "--pr", "--force"]);
     write_push_fixture_manifest(&project, "");
     assert_refusal(&["sync", "push", "--pr"]);
-    fs::remove_file(project.join(".ude.toml")).unwrap();
+    fs::remove_file(project.join(".eidetic.toml")).unwrap();
 
-    let direct = ude(&project, &["sync", "push"]);
+    let direct = eidetic(&project, &["sync", "push"]);
     assert_eq!(direct.status.code(), Some(0), "{}", outputs(&direct));
     assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), 1);
     assert!(
@@ -5574,13 +5584,13 @@ fn test_sync_push_pr_requires_remote_before_side_effects() {
 
 #[test]
 fn test_sync_push_remote_failure_does_not_advance_ancestor_state() {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let temp = tempdir().unwrap();
     let local_proj = temp.path().join("local_proj");
     fs::create_dir_all(&local_proj).unwrap();
 
     // 1. Initialize project
-    let init_status = ude_command(bin)
+    let init_status = eidetic_command(bin)
         .args([
             "init",
             "--path",
@@ -5589,11 +5599,11 @@ fn test_sync_push_remote_failure_does_not_advance_ancestor_state() {
             "rust",
         ])
         .status()
-        .expect("ude init execution");
+        .expect("eidetic init execution");
     assert!(init_status.success());
 
     // 2. Read baseline ancestor hash of mise.toml
-    let state_file = local_proj.join(".ude/state.json");
+    let state_file = local_proj.join(".eidetic/state.json");
     let state_before: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&state_file).unwrap()).unwrap();
     let mise_hash_before = state_before["files"]["mise.toml"]["ancestor_hash"]
@@ -5648,15 +5658,15 @@ fn test_sync_push_remote_failure_does_not_advance_ancestor_state() {
     let gitconfig = fake_config.join("git/config");
     fs::write(
         &gitconfig,
-        "[user]\n  name = UDE Tester\n  email = tester@example.com\n[commit]\n  gpgsign = false\n",
+        "[user]\n  name = Eidetic Tester\n  email = tester@example.com\n[commit]\n  gpgsign = false\n",
     )
     .unwrap();
     let cache_dir = temp.path().join("cache");
     fs::create_dir_all(&cache_dir).unwrap();
 
-    // 5. Run `ude sync push --remote <bare_remote>`
+    // 5. Run `eidetic sync push --remote <bare_remote>`
     // Remote git push will fail because of the rejecting pre-receive hook
-    let push_fail = ude_command(bin)
+    let push_fail = eidetic_command(bin)
         .current_dir(&local_proj)
         .args(["sync", "push", "--remote", &bare_remote.to_string_lossy()])
         .env("HOME", &fake_home)
@@ -5664,13 +5674,13 @@ fn test_sync_push_remote_failure_does_not_advance_ancestor_state() {
         .env("GIT_CONFIG_GLOBAL", &gitconfig)
         .env("XDG_CACHE_HOME", &cache_dir)
         .output()
-        .expect("ude sync push execution");
+        .expect("eidetic sync push execution");
 
     // A remote hook rejection is a hard failure (exit 2), unlike an upstream race (1).
     assert_eq!(
         push_fail.status.code(),
         Some(2),
-        "ude sync push must exit 2 when the remote rejects the push! Err: {}",
+        "eidetic sync push must exit 2 when the remote rejects the push! Err: {}",
         String::from_utf8_lossy(&push_fail.stderr)
     );
     let stderr = String::from_utf8_lossy(&push_fail.stderr);
@@ -5680,7 +5690,7 @@ fn test_sync_push_remote_failure_does_not_advance_ancestor_state() {
         "CLI must report remote push failure! Out: {stdout}\nErr: {stderr}"
     );
 
-    // 6. Verify ancestor state in .ude/state.json did NOT advance!
+    // 6. Verify ancestor state in .eidetic/state.json did NOT advance!
     let state_after: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&state_file).unwrap()).unwrap();
     let mise_hash_after = state_after["files"]["mise.toml"]["ancestor_hash"]
@@ -5692,7 +5702,7 @@ fn test_sync_push_remote_failure_does_not_advance_ancestor_state() {
     );
 
     // 7. Verify status still reports file as Locally Modified (ready to push)
-    let status_out = ude_command(bin)
+    let status_out = eidetic_command(bin)
         .current_dir(&local_proj)
         .args(["sync", "status", "--remote", &bare_remote.to_string_lossy()])
         .env("HOME", &fake_home)
@@ -5700,7 +5710,7 @@ fn test_sync_push_remote_failure_does_not_advance_ancestor_state() {
         .env("GIT_CONFIG_GLOBAL", &gitconfig)
         .env("XDG_CACHE_HOME", &cache_dir)
         .output()
-        .expect("ude sync status execution");
+        .expect("eidetic sync status execution");
     let status_stdout = String::from_utf8_lossy(&status_out.stdout);
     assert!(
         status_stdout.contains("Locally Modified (ready to push)"),
@@ -5709,7 +5719,7 @@ fn test_sync_push_remote_failure_does_not_advance_ancestor_state() {
 
     // 8. Negative Control: Remove the rejecting hook and push again
     fs::remove_file(&reject_hook).unwrap();
-    let push_success = ude_command(bin)
+    let push_success = eidetic_command(bin)
         .current_dir(&local_proj)
         .args(["sync", "push", "--remote", &bare_remote.to_string_lossy()])
         .env("HOME", &fake_home)
@@ -5717,10 +5727,10 @@ fn test_sync_push_remote_failure_does_not_advance_ancestor_state() {
         .env("GIT_CONFIG_GLOBAL", &gitconfig)
         .env("XDG_CACHE_HOME", &cache_dir)
         .output()
-        .expect("ude sync push execution");
+        .expect("eidetic sync push execution");
     assert!(
         push_success.status.success(),
-        "ude sync push must succeed once remote rejection is cleared! Stderr: {}",
+        "eidetic sync push must succeed once remote rejection is cleared! Stderr: {}",
         String::from_utf8_lossy(&push_success.stderr)
     );
 
@@ -5753,14 +5763,14 @@ fn snapshot_tree(root: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<
 
 #[test]
 fn test_sync_ignores_inherited_git_dir() {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
 
-    // Project created with ude init; its mise.toml seeds the remote template.
+    // Project created with eidetic init; its mise.toml seeds the remote template.
     let local_proj = temp.path().join("local_proj");
     fs::create_dir_all(&local_proj).unwrap();
-    let init = ude_command(bin)
+    let init = eidetic_command(bin)
         .args([
             "init",
             "--path",
@@ -5769,10 +5779,10 @@ fn test_sync_ignores_inherited_git_dir() {
             "rust",
         ])
         .output()
-        .expect("ude init execution");
+        .expect("eidetic init execution");
     assert!(
         init.status.success(),
-        "ude init failed: {}",
+        "eidetic init failed: {}",
         String::from_utf8_lossy(&init.stderr)
     );
     let init_content = fs::read_to_string(local_proj.join("mise.toml")).unwrap();
@@ -5823,13 +5833,13 @@ fn test_sync_ignores_inherited_git_dir() {
     let gitconfig = fake_config.join("git/config");
     fs::write(
         &gitconfig,
-        "[user]\n  name = UDE Tester\n  email = tester@example.com\n[commit]\n  gpgsign = false\n",
+        "[user]\n  name = Eidetic Tester\n  email = tester@example.com\n[commit]\n  gpgsign = false\n",
     )
     .unwrap();
     let cache_dir = temp.path().join("cache");
     fs::create_dir_all(&cache_dir).unwrap();
-    let ude_with_decoy = |args: &[&str]| {
-        ude_command(bin)
+    let eidetic_with_decoy = |args: &[&str]| {
+        eidetic_command(bin)
             .current_dir(&local_proj)
             .args(args)
             .env("GIT_DIR", &decoy)
@@ -5838,26 +5848,26 @@ fn test_sync_ignores_inherited_git_dir() {
             .env("GIT_CONFIG_GLOBAL", &gitconfig)
             .env("XDG_CACHE_HOME", &cache_dir)
             .output()
-            .expect("ude execution")
+            .expect("eidetic execution")
     };
 
     // sync status against the real remote while GIT_DIR points at the decoy. The first
     // run clones into an empty cache; the second takes the existing-cache path (fetch,
     // checkout -B, reset --hard, clean), where an inherited GIT_DIR redirects git.
     for run in ["clone", "fetch"] {
-        let status = ude_with_decoy(&["sync", "status", "--remote", &bare_url]);
+        let status = eidetic_with_decoy(&["sync", "status", "--remote", &bare_url]);
         let status_stdout = String::from_utf8_lossy(&status.stdout);
         assert!(
             status.status.success(),
-            "ude sync status ({run} run) must succeed with an inherited GIT_DIR. Out: {status_stdout}\nErr: {}",
+            "eidetic sync status ({run} run) must succeed with an inherited GIT_DIR. Out: {status_stdout}\nErr: {}",
             String::from_utf8_lossy(&status.stderr)
         );
         assert!(
             status_stdout.contains("Remote Upstream"),
             "status output ({run} run) lacks the remote line: {status_stdout}"
         );
-        let cache_checkouts: Vec<PathBuf> = fs::read_dir(cache_dir.join("ude"))
-            .expect("ude cache dir exists")
+        let cache_checkouts: Vec<PathBuf> = fs::read_dir(cache_dir.join("eidetic"))
+            .expect("eidetic cache dir exists")
             .map(|entry| entry.unwrap().path())
             .filter(|path| {
                 let name = path.file_name().unwrap().to_string_lossy();
@@ -5872,7 +5882,7 @@ fn test_sync_ignores_inherited_git_dir() {
         assert_eq!(
             snapshot_tree(&decoy),
             decoy_before,
-            "ude sync status ({run} run) modified the decoy repository named by GIT_DIR"
+            "eidetic sync status ({run} run) modified the decoy repository named by GIT_DIR"
         );
     }
 
@@ -5883,41 +5893,41 @@ fn test_sync_ignores_inherited_git_dir() {
         format!("{init_content}\n# edit pushed with an inherited GIT_DIR\n"),
     )
     .unwrap();
-    let push = ude_with_decoy(&["sync", "push", "--remote", &bare_url]);
+    let push = eidetic_with_decoy(&["sync", "push", "--remote", &bare_url]);
     assert!(
         push.status.success(),
-        "ude sync push must succeed with an inherited GIT_DIR. Out: {}\nErr: {}",
+        "eidetic sync push must succeed with an inherited GIT_DIR. Out: {}\nErr: {}",
         String::from_utf8_lossy(&push.stdout),
         String::from_utf8_lossy(&push.stderr)
     );
     assert_ne!(
         git.output(&bare_remote, &["rev-parse", "refs/heads/main"]),
         main_before,
-        "ude sync push did not advance the real remote's main. Out: {}",
+        "eidetic sync push did not advance the real remote's main. Out: {}",
         String::from_utf8_lossy(&push.stdout)
     );
     assert_eq!(
         snapshot_tree(&decoy),
         decoy_before,
-        "ude sync push modified the decoy repository named by GIT_DIR"
+        "eidetic sync push modified the decoy repository named by GIT_DIR"
     );
 }
 
-/// Runs `ude sync push` on a local edit with `GIT_GRAFT_FILE` set to a decoy path in UDE's
+/// Runs `eidetic sync push` on a local edit with `GIT_GRAFT_FILE` set to a decoy path in Eidetic's
 /// own process environment and a `git` shim first on `PATH`. Returns the push's output and
 /// one `(GIT_GRAFT_FILE value or "unset", args)` for each git process the shim saw.
 #[cfg(unix)]
 fn push_logging_git_graft_file(open_pr: bool) -> (Output, Vec<(String, String)>) {
     use std::os::unix::fs::PermissionsExt;
 
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
 
-    // Project created with ude init; its mise.toml seeds the remote template.
+    // Project created with eidetic init; its mise.toml seeds the remote template.
     let local_proj = temp.path().join("local_proj");
     fs::create_dir_all(&local_proj).unwrap();
-    let init = ude_command(bin)
+    let init = eidetic_command(bin)
         .args([
             "init",
             "--path",
@@ -5926,10 +5936,10 @@ fn push_logging_git_graft_file(open_pr: bool) -> (Output, Vec<(String, String)>)
             "rust",
         ])
         .output()
-        .expect("ude init execution");
+        .expect("eidetic init execution");
     assert!(
         init.status.success(),
-        "ude init failed: {}",
+        "eidetic init failed: {}",
         String::from_utf8_lossy(&init.stderr)
     );
     let init_content = fs::read_to_string(local_proj.join("mise.toml")).unwrap();
@@ -5957,7 +5967,7 @@ fn push_logging_git_graft_file(open_pr: bool) -> (Output, Vec<(String, String)>)
     let gitconfig = fake_config.join("git/config");
     fs::write(
         &gitconfig,
-        "[user]\n  name = UDE Tester\n  email = tester@example.com\n[commit]\n  gpgsign = false\n",
+        "[user]\n  name = Eidetic Tester\n  email = tester@example.com\n[commit]\n  gpgsign = false\n",
     )
     .unwrap();
     let cache_dir = temp.path().join("cache");
@@ -6012,7 +6022,7 @@ fn push_logging_git_graft_file(open_pr: bool) -> (Output, Vec<(String, String)>)
     if open_pr {
         args.push("--pr");
     }
-    let push = ude_command(bin)
+    let push = eidetic_command(bin)
         .current_dir(&local_proj)
         .args(&args)
         .env("GIT_GRAFT_FILE", &decoy)
@@ -6022,7 +6032,7 @@ fn push_logging_git_graft_file(open_pr: bool) -> (Output, Vec<(String, String)>)
         .env("GIT_CONFIG_GLOBAL", &gitconfig)
         .env("XDG_CACHE_HOME", &cache_dir)
         .output()
-        .expect("ude sync push execution");
+        .expect("eidetic sync push execution");
 
     let lines = fs::read_to_string(&log)
         .unwrap()
@@ -6043,7 +6053,7 @@ fn assert_only_the_push_sees_the_null_device(open_pr: bool) {
     let (push, lines) = push_logging_git_graft_file(open_pr);
     assert!(
         push.status.success(),
-        "ude sync push failed. Out: {}\nErr: {}",
+        "eidetic sync push failed. Out: {}\nErr: {}",
         String::from_utf8_lossy(&push.stdout),
         String::from_utf8_lossy(&push.stderr)
     );
@@ -6072,10 +6082,10 @@ fn test_cli_pr_push_alone_gets_the_null_grafts_file() {
 
 #[test]
 fn test_sync_corrupt_state_fails_loudly() {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let proj = tempdir().unwrap();
 
-    let init = ude_command(bin)
+    let init = eidetic_command(bin)
         .args([
             "init",
             "--path",
@@ -6084,23 +6094,23 @@ fn test_sync_corrupt_state_fails_loudly() {
             "rust",
         ])
         .output()
-        .expect("ude init execution");
+        .expect("eidetic init execution");
     assert!(
         init.status.success(),
-        "ude init must succeed: {}",
+        "eidetic init must succeed: {}",
         String::from_utf8_lossy(&init.stderr)
     );
 
-    let state_file = proj.path().join(".ude/state.json");
-    let original = fs::read(&state_file).expect("init writes .ude/state.json");
+    let state_file = proj.path().join(".eidetic/state.json");
+    let original = fs::read(&state_file).expect("init writes .eidetic/state.json");
 
-    let ude = |args: &[&str]| -> Output {
-        let mut cmd = ude_command(bin);
+    let eidetic = |args: &[&str]| -> Output {
+        let mut cmd = eidetic_command(bin);
         cmd.current_dir(proj.path()).args(args).stdin(Stdio::null());
         for name in FIXTURE_GIT_LOCAL_ENV_VARS {
             cmd.env_remove(name);
         }
-        cmd.output().expect("ude execution")
+        cmd.output().expect("eidetic execution")
     };
     let describe = |out: &Output| {
         format!(
@@ -6115,33 +6125,33 @@ fn test_sync_corrupt_state_fails_loudly() {
     let corrupt = b"{not json";
     fs::write(&state_file, corrupt).unwrap();
     for args in [&["sync", "status"][..], &["sync", "pull"][..]] {
-        let out = ude(args);
+        let out = eidetic(args);
         assert_eq!(
             out.status.code(),
             Some(2),
-            "`ude {}` on a corrupt state.json must exit 2. {}",
+            "`eidetic {}` on a corrupt state.json must exit 2. {}",
             args.join(" "),
             describe(&out)
         );
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             stderr.contains("state.json") && stderr.contains("corrupt"),
-            "`ude {}` must name the corrupt state file. {}",
+            "`eidetic {}` must name the corrupt state file. {}",
             args.join(" "),
             describe(&out)
         );
         assert_eq!(
             fs::read(&state_file).unwrap(),
             corrupt,
-            "`ude {}` modified the corrupt state.json",
+            "`eidetic {}` modified the corrupt state.json",
             args.join(" ")
         );
     }
 
-    // A state file from a newer ude is refused, not reset.
+    // A state file from a newer eidetic is refused, not reset.
     let future = br#"{"version": 99, "files": {}}"#;
     fs::write(&state_file, future).unwrap();
-    let out = ude(&["sync", "status"]);
+    let out = eidetic(&["sync", "status"]);
     assert_eq!(
         out.status.code(),
         Some(2),
@@ -6157,7 +6167,7 @@ fn test_sync_corrupt_state_fails_loudly() {
 
     // Negative control: the original state loads and status succeeds.
     fs::write(&state_file, &original).unwrap();
-    let out = ude(&["sync", "status"]);
+    let out = eidetic(&["sync", "status"]);
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -6166,16 +6176,16 @@ fn test_sync_corrupt_state_fails_loudly() {
     );
 }
 
-/// Runs `ude init --type rust` at `path` and returns the generated mise.toml.
+/// Runs `eidetic init --type rust` at `path` and returns the generated mise.toml.
 fn init_rust_project(bin: &str, path: &Path) -> String {
     fs::create_dir_all(path).unwrap();
-    let init = ude_command(bin)
+    let init = eidetic_command(bin)
         .args(["init", "--path", &path.to_string_lossy(), "--type", "rust"])
         .output()
-        .expect("ude init execution");
+        .expect("eidetic init execution");
     assert!(
         init.status.success(),
-        "ude init failed: {}",
+        "eidetic init failed: {}",
         String::from_utf8_lossy(&init.stderr)
     );
     fs::read_to_string(path.join("mise.toml")).unwrap()
@@ -6215,23 +6225,23 @@ fn state_save_push_fixture(
     root: &Path,
     git: &GitFixture,
 ) -> (impl Fn(&Path, &[&str]) -> Output, PathBuf, PathBuf) {
-    let ude = sync_cli(root);
+    let eidetic = sync_cli(root);
     let project = project_with_local_templates(root, "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let baseline = fs::read_to_string(project.join("mise.toml")).unwrap();
     let bare = seed_mise_remote(git, root, "state-save", &baseline);
-    (ude, project, bare)
+    (eidetic, project, bare)
 }
 
 #[cfg(unix)]
 fn push_with_read_only_state(
-    ude: &impl Fn(&Path, &[&str]) -> Output,
+    eidetic: &impl Fn(&Path, &[&str]) -> Output,
     project: &Path,
     bare: &Path,
 ) -> Output {
     use std::os::unix::fs::PermissionsExt;
 
-    let state_dir = project.join(".ude");
+    let state_dir = project.join(".eidetic");
     let state = state_dir.join("state.json");
     let state_before = fs::read(&state).unwrap();
     let probe = state_dir.join("state-write-probe");
@@ -6239,7 +6249,7 @@ fn push_with_read_only_state(
     fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o500)).unwrap();
     let writable = fs::write(&probe, []);
 
-    let result = ude(
+    let result = eidetic(
         project,
         &["sync", "push", "--remote", bare.to_str().unwrap()],
     );
@@ -6249,7 +6259,7 @@ fn push_with_read_only_state(
     }
     assert!(
         matches!(writable, Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied),
-        "fixture .ude is writable; run as non-root"
+        "fixture .eidetic is writable; run as non-root"
     );
     assert!(
         fs::read(&state).unwrap() == state_before,
@@ -6265,12 +6275,12 @@ fn test_push_exits_2_when_state_cannot_be_saved_after_publishing() {
     let edit = "# Ordinary state-save fixture edit";
     for read_only in [true, false] {
         let temp = tempdir().unwrap();
-        let (ude, project, bare) = state_save_push_fixture(temp.path(), &git);
+        let (eidetic, project, bare) = state_save_push_fixture(temp.path(), &git);
         append_to(&project.join("mise.toml"), &format!("\n{edit}\n"));
         let push = if read_only {
-            push_with_read_only_state(&ude, &project, &bare)
+            push_with_read_only_state(&eidetic, &project, &bare)
         } else {
-            ude(
+            eidetic(
                 &project,
                 &["sync", "push", "--remote", bare.to_str().unwrap()],
             )
@@ -6293,7 +6303,7 @@ fn test_push_exits_2_when_state_cannot_be_saved_after_publishing() {
                 "{stderr}"
             );
             assert!(
-                stderr.contains("run ude sync status before the next push"),
+                stderr.contains("run eidetic sync status before the next push"),
                 "{stderr}"
             );
             assert!(!stderr.to_lowercase().contains("published"), "{stderr}");
@@ -6315,9 +6325,9 @@ fn test_push_exits_2_when_state_cannot_be_saved_after_publishing() {
 fn test_noop_push_leaves_read_only_state_alone() {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let (ude, project, bare) = state_save_push_fixture(temp.path(), &git);
+    let (eidetic, project, bare) = state_save_push_fixture(temp.path(), &git);
     let remote_before = git.output(&bare, &["rev-parse", "main"]);
-    let no_change = push_with_read_only_state(&ude, &project, &bare);
+    let no_change = push_with_read_only_state(&eidetic, &project, &bare);
     assert_eq!(no_change.status.code(), Some(0), "{}", outputs(&no_change));
     assert!(
         String::from_utf8_lossy(&no_change.stdout)
@@ -6335,7 +6345,7 @@ fn test_noop_push_leaves_read_only_state_alone() {
         &project.join("mise.toml"),
         "\n# Ordinary edit to exercise state saving\n",
     );
-    let changed = push_with_read_only_state(&ude, &project, &bare);
+    let changed = push_with_read_only_state(&eidetic, &project, &bare);
     assert_eq!(changed.status.code(), Some(2), "{}", outputs(&changed));
     assert!(
         String::from_utf8_lossy(&changed.stderr)
@@ -6359,7 +6369,7 @@ fn conflict_sidecars(root: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn test_sync_pull_conflict_exits_1_and_writes_sidecar() {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
 
@@ -6370,8 +6380,8 @@ fn test_sync_pull_conflict_exits_1_and_writes_sidecar() {
     fs::write(&gitconfig, FIXTURE_GITCONFIG).unwrap();
     let cache_dir = temp.path().join("cache");
     fs::create_dir_all(&cache_dir).unwrap();
-    let ude = |project: &Path, args: &[&str]| {
-        let mut cmd = ude_command(bin);
+    let eidetic = |project: &Path, args: &[&str]| {
+        let mut cmd = eidetic_command(bin);
         cmd.current_dir(project).args(args);
         for name in FIXTURE_GIT_LOCAL_ENV_VARS {
             cmd.env_remove(name);
@@ -6382,7 +6392,7 @@ fn test_sync_pull_conflict_exits_1_and_writes_sidecar() {
             .env("XDG_CACHE_HOME", &cache_dir)
             .stdin(Stdio::null())
             .output()
-            .expect("ude execution")
+            .expect("eidetic execution")
     };
 
     // Project and remote agree on mise.toml; then both sides append different lines.
@@ -6390,7 +6400,7 @@ fn test_sync_pull_conflict_exits_1_and_writes_sidecar() {
     let init_mise = init_rust_project(bin, &project);
     assert!(
         project.join(".gitconfig").is_file(),
-        "ude init creates .gitconfig"
+        "eidetic init creates .gitconfig"
     );
     let bare = seed_mise_remote(&git, temp.path(), "remote", &init_mise);
     let bare_url = bare.to_string_lossy().to_string();
@@ -6409,7 +6419,7 @@ fn test_sync_pull_conflict_exits_1_and_writes_sidecar() {
     git.run(&clone, &["commit", "-q", "-am", "upstream edit"]);
     git.run(&clone, &["push", "-q", "origin", "main"]);
 
-    let pull = ude(&project, &["sync", "pull", "--remote", &bare_url]);
+    let pull = eidetic(&project, &["sync", "pull", "--remote", &bare_url]);
     let stdout = String::from_utf8_lossy(&pull.stdout);
     let stderr = String::from_utf8_lossy(&pull.stderr);
     assert_eq!(
@@ -6428,7 +6438,7 @@ fn test_sync_pull_conflict_exits_1_and_writes_sidecar() {
         "the conflicted local file must stay byte-identical"
     );
     assert!(
-        format!("{stdout}{stderr}").contains("ude sync resolve mise.toml"),
+        format!("{stdout}{stderr}").contains("eidetic sync resolve mise.toml"),
         "pull output must point at the resolve command. Out: {stdout}\nErr: {stderr}"
     );
     // .gitconfig is unchanged locally and absent from a remote that never had it, so
@@ -6450,7 +6460,7 @@ fn test_sync_pull_conflict_exits_1_and_writes_sidecar() {
         vec![PathBuf::from("mise.toml.conflict")]
     );
 
-    let status = ude(&project, &["sync", "status", "--remote", &bare_url]);
+    let status = eidetic(&project, &["sync", "status", "--remote", &bare_url]);
     let status_out = String::from_utf8_lossy(&status.stdout);
     assert!(
         status_out.contains("mise.toml: Unresolved conflict"),
@@ -6463,7 +6473,7 @@ fn test_sync_pull_conflict_exits_1_and_writes_sidecar() {
     let clean = temp.path().join("clean-project");
     let clean_mise = init_rust_project(bin, &clean);
     let clean_bare = seed_mise_remote(&git, temp.path(), "clean-remote", &clean_mise);
-    let clean_pull = ude(
+    let clean_pull = eidetic(
         &clean,
         &["sync", "pull", "--remote", &clean_bare.to_string_lossy()],
     );
@@ -6513,7 +6523,7 @@ fn test_sync_pull_conflict_exits_1_and_writes_sidecar() {
     assert!(!ignored("mise.toml"));
 }
 
-/// A `ude` runner for sync tests: fake HOME / XDG dirs under `root`, the fixture
+/// An `eidetic` runner for sync tests: fake HOME / XDG dirs under `root`, the fixture
 /// gitconfig as the only global config (no system config), inherited repo-local git
 /// variables removed.
 fn sync_cli(root: &Path) -> impl Fn(&Path, &[&str]) -> Output {
@@ -6526,14 +6536,14 @@ fn sync_cli_with_env(
     extra: Vec<(String, String)>,
 ) -> impl Fn(&Path, &[&str]) -> Output {
     let command = sync_cli_command(root, extra);
-    move |project, args| command(project, args).output().expect("ude execution")
+    move |project, args| command(project, args).output().expect("eidetic execution")
 }
 
 fn sync_cli_command(
     root: &Path,
     extra: Vec<(String, String)>,
 ) -> impl Fn(&Path, &[&str]) -> Command {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let fake_home = root.join("fake_home");
     let fake_config = fake_home.join(".config");
     fs::create_dir_all(fake_config.join("git")).unwrap();
@@ -6542,7 +6552,7 @@ fn sync_cli_command(
     let cache_dir = root.join("cache");
     fs::create_dir_all(&cache_dir).unwrap();
     move |project: &Path, args: &[&str]| {
-        let mut cmd = ude_command(bin);
+        let mut cmd = eidetic_command(bin);
         cmd.current_dir(project).args(args);
         for name in FIXTURE_GIT_LOCAL_ENV_VARS {
             cmd.env_remove(name);
@@ -6632,10 +6642,10 @@ const MISE_TEMPLATE: &str = "templates/projects/agents/mise.toml.jinja";
 
 #[test]
 fn test_sync_resolve_end_to_end() {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
 
     // Conflicting appends to mise.toml locally and upstream.
     let project = temp.path().join("project");
@@ -6651,12 +6661,12 @@ fn test_sync_resolve_end_to_end() {
         &[(MISE_TEMPLATE, &format!("{init_mise}# upstream edit\n"))],
     );
 
-    let pull = ude(&project, &["sync", "pull", "--remote", &bare_url]);
+    let pull = eidetic(&project, &["sync", "pull", "--remote", &bare_url]);
     assert_eq!(pull.status.code(), Some(1), "{}", outputs(&pull));
     assert!(project.join("mise.toml.conflict").is_file());
 
     // Resolve needs no --remote: it works from the recorded upstream version.
-    let resolve = ude(&project, &["sync", "resolve", "mise.toml"]);
+    let resolve = eidetic(&project, &["sync", "resolve", "mise.toml"]);
     assert_eq!(resolve.status.code(), Some(0), "{}", outputs(&resolve));
     assert!(
         String::from_utf8_lossy(&resolve.stdout).contains("Resolved mise.toml"),
@@ -6673,14 +6683,14 @@ fn test_sync_resolve_end_to_end() {
         "resolve keeps the local file as is"
     );
 
-    let status = ude(&project, &["sync", "status", "--remote", &bare_url]);
+    let status = eidetic(&project, &["sync", "status", "--remote", &bare_url]);
     assert!(
         String::from_utf8_lossy(&status.stdout).contains("mise.toml: Locally Modified"),
         "{}",
         outputs(&status)
     );
 
-    let push = ude(&project, &["sync", "push", "--remote", &bare_url]);
+    let push = eidetic(&project, &["sync", "push", "--remote", &bare_url]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
     assert_eq!(
         format!("{}\n", remote_file(&git, &bare, MISE_TEMPLATE)),
@@ -6689,7 +6699,7 @@ fn test_sync_resolve_end_to_end() {
     );
 
     // Negative control: there is nothing left to resolve.
-    let again = ude(&project, &["sync", "resolve", "mise.toml"]);
+    let again = eidetic(&project, &["sync", "resolve", "mise.toml"]);
     assert_eq!(again.status.code(), Some(2), "{}", outputs(&again));
     assert!(
         String::from_utf8_lossy(&again.stderr)
@@ -6704,10 +6714,10 @@ const GITIGNORE_TEMPLATE: &str = "templates/projects/generic/gitignore.repo";
 
 #[test]
 fn test_sync_push_skips_unresolved_conflict_exit_1() {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
 
     // Remote holds the project's init mise.toml and .gitignore.
     let project = temp.path().join("project");
@@ -6731,10 +6741,10 @@ fn test_sync_push_skips_unresolved_conflict_exit_1() {
     let upstream_mise = format!("{init_mise}# upstream edit\n");
     commit_upstream(&git, &bare, &clone, &[(MISE_TEMPLATE, &upstream_mise)]);
 
-    let pull = ude(&project, &["sync", "pull", "--remote", &bare_url]);
+    let pull = eidetic(&project, &["sync", "pull", "--remote", &bare_url]);
     assert_eq!(pull.status.code(), Some(1), "{}", outputs(&pull));
 
-    let push = ude(&project, &["sync", "push", "--remote", &bare_url]);
+    let push = eidetic(&project, &["sync", "push", "--remote", &bare_url]);
     let push_text = outputs(&push);
     assert_eq!(
         push.status.code(),
@@ -6742,8 +6752,9 @@ fn test_sync_push_skips_unresolved_conflict_exit_1() {
         "a push that skipped a conflict must exit 1. {push_text}"
     );
     assert!(
-        push_text
-            .contains("mise.toml: unresolved conflict, skipped (run ude sync resolve mise.toml)"),
+        push_text.contains(
+            "mise.toml: unresolved conflict, skipped (run eidetic sync resolve mise.toml)"
+        ),
         "{push_text}"
     );
     assert_eq!(
@@ -6763,7 +6774,7 @@ fn test_sync_push_skips_unresolved_conflict_exit_1() {
     );
 
     // --force keeps its agent-rule meaning only: the conflict is still skipped.
-    let forced = ude(
+    let forced = eidetic(
         &project,
         &["sync", "push", "--force", "--remote", &bare_url],
     );
@@ -6776,9 +6787,9 @@ fn test_sync_push_skips_unresolved_conflict_exit_1() {
     );
 
     // Negative control: once resolved, the push publishes it and exits 0.
-    let resolve = ude(&project, &["sync", "resolve", "mise.toml"]);
+    let resolve = eidetic(&project, &["sync", "resolve", "mise.toml"]);
     assert_eq!(resolve.status.code(), Some(0), "{}", outputs(&resolve));
-    let resolved_push = ude(&project, &["sync", "push", "--remote", &bare_url]);
+    let resolved_push = eidetic(&project, &["sync", "push", "--remote", &bare_url]);
     assert_eq!(
         resolved_push.status.code(),
         Some(0),
@@ -6791,11 +6802,11 @@ fn test_sync_push_skips_unresolved_conflict_exit_1() {
     );
 }
 
-/// The single remote cache checkout under `<cache>/ude` (named `remote-*`, not the
+/// The single remote cache checkout under `<cache>/eidetic` (named `remote-*`, not the
 /// `.lock` file).
 #[cfg(unix)]
 fn remote_cache_checkout(cache: &Path) -> PathBuf {
-    let checkouts: Vec<PathBuf> = fs::read_dir(cache.join("ude"))
+    let checkouts: Vec<PathBuf> = fs::read_dir(cache.join("eidetic"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| {
@@ -6815,7 +6826,7 @@ fn remote_cache_checkout(cache: &Path) -> PathBuf {
 #[cfg(unix)]
 fn mise_ancestor(project: &Path) -> String {
     let state: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(project.join(".ude/state.json")).unwrap())
+        serde_json::from_str(&fs::read_to_string(project.join(".eidetic/state.json")).unwrap())
             .unwrap();
     state["files"]["mise.toml"]["ancestor_hash"]
         .as_str()
@@ -6827,10 +6838,10 @@ fn mise_ancestor(project: &Path) -> String {
 #[cfg(unix)]
 fn test_force_does_not_bypass_upstream_moved() {
     use std::os::unix::fs::PermissionsExt;
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
 
     let project = temp.path().join("project");
     let init_mise = init_rust_project(bin, &project);
@@ -6840,10 +6851,10 @@ fn test_force_does_not_bypass_upstream_moved() {
     fs::write(project.join("mise.toml"), &local_mise).unwrap();
     let ancestor_before = mise_ancestor(&project);
 
-    let status = ude(&project, &["sync", "status", "--remote", &bare_url]);
+    let status = eidetic(&project, &["sync", "status", "--remote", &bare_url]);
     assert_status_exit(&status, 1, "mise.toml: Locally Modified");
 
-    // Another machine publishes between UDE's fetch and its push: the cache's
+    // Another machine publishes between Eidetic's fetch and its push: the cache's
     // post-checkout hook (run by ensure_remote_repo's `git checkout -B` after the fetch)
     // pushes an empty commit from a second clone.
     let other = temp.path().join("other-clone");
@@ -6864,7 +6875,7 @@ fn test_force_does_not_bypass_upstream_moved() {
     .unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let raced = ude(
+    let raced = eidetic(
         &project,
         &["sync", "push", "--force", "--remote", &bare_url],
     );
@@ -6875,7 +6886,7 @@ fn test_force_does_not_bypass_upstream_moved() {
     );
     assert_eq!(raced.status.code(), Some(1), "{raced_text}");
     assert!(
-        raced_text.contains("upstream changed, run ude sync pull"),
+        raced_text.contains("upstream changed, run eidetic sync pull"),
         "{raced_text}"
     );
     assert_eq!(
@@ -6896,7 +6907,7 @@ fn test_force_does_not_bypass_upstream_moved() {
 
     // Negative control: without the race the same forced push publishes and exits 0.
     fs::remove_file(&hook).unwrap();
-    let pushed = ude(
+    let pushed = eidetic(
         &project,
         &["sync", "push", "--force", "--remote", &bare_url],
     );
@@ -6923,7 +6934,7 @@ struct CliPushWorld {
     init_mise: String,
 }
 
-/// Builds a [`CliPushWorld`]; `ude init` runs through the world's runner, so no command
+/// Builds a [`CliPushWorld`]; `eidetic init` runs through the world's runner, so no command
 /// the world runs reads the host's HOME, XDG directories or global git config.
 #[cfg(unix)]
 fn cli_push_world() -> CliPushWorld {
@@ -6942,7 +6953,12 @@ fn cli_push_world() -> CliPushWorld {
             "rust",
         ],
     );
-    assert_eq!(init.status.code(), Some(0), "ude init: {}", outputs(&init));
+    assert_eq!(
+        init.status.code(),
+        Some(0),
+        "eidetic init: {}",
+        outputs(&init)
+    );
     let init_mise = fs::read_to_string(project.join("mise.toml")).unwrap();
     let bare = seed_mise_remote(&git, temp.path(), "remote", &init_mise);
     let bare_url = bare.to_string_lossy().to_string();
@@ -6963,21 +6979,21 @@ fn cli_push_world() -> CliPushWorld {
 
 #[cfg(unix)]
 impl CliPushWorld {
-    /// Runs `ude` in `dir` as [`sync_cli`] does, with the world's environment.
-    fn ude(&self, dir: &Path, args: &[&str]) -> Output {
+    /// Runs `eidetic` in `dir` as [`sync_cli`] does, with the world's environment.
+    fn eidetic(&self, dir: &Path, args: &[&str]) -> Output {
         sync_cli(self.temp.path())(dir, args)
     }
 
-    /// [`CliPushWorld::ude`] with `extra` applied after the world's variables, as
+    /// [`CliPushWorld::eidetic`] with `extra` applied after the world's variables, as
     /// [`sync_cli_with_env`] does.
-    fn ude_with_env(&self, dir: &Path, args: &[&str], extra: Vec<(String, String)>) -> Output {
+    fn eidetic_with_env(&self, dir: &Path, args: &[&str], extra: Vec<(String, String)>) -> Output {
         sync_cli_with_env(self.temp.path(), extra)(dir, args)
     }
 
-    /// [`CliPushWorld::ude`] from the project with a `git` shim first on `PATH` that logs
+    /// [`CliPushWorld::eidetic`] from the project with a `git` shim first on `PATH` that logs
     /// the working directory and the arguments of each git process it starts, one line
     /// each, as `<dir>\t<args>`. Returns the output and the lines this run logged.
-    fn ude_logging_git(&self, args: &[&str]) -> (Output, Vec<String>) {
+    fn eidetic_logging_git(&self, args: &[&str]) -> (Output, Vec<String>) {
         use std::os::unix::fs::PermissionsExt;
         let host_path = std::env::var_os("PATH").expect("PATH is set");
         let real_git = std::env::split_paths(&host_path)
@@ -7001,7 +7017,7 @@ impl CliPushWorld {
         fs::write(&log, "").unwrap();
         let mut path = vec![shim_dir];
         path.extend(std::env::split_paths(&host_path));
-        let out = self.ude_with_env(
+        let out = self.eidetic_with_env(
             &self.project,
             args,
             vec![(
@@ -7025,7 +7041,7 @@ impl CliPushWorld {
         format!("{}# local edit\n", self.init_mise)
     }
 
-    /// `ude sync push --force --remote <bare>` from the project, then `extra_args`.
+    /// `eidetic sync push --force --remote <bare>` from the project, then `extra_args`.
     fn push(&self, extra_args: &[&str]) -> Output {
         let mut args = vec![
             "sync",
@@ -7035,7 +7051,7 @@ impl CliPushWorld {
             self.bare_url.as_str(),
         ];
         args.extend_from_slice(extra_args);
-        self.ude(&self.project, &args)
+        self.eidetic(&self.project, &args)
     }
 
     /// Every ref of the bare remote with its object id.
@@ -7053,10 +7069,10 @@ impl CliPushWorld {
 
     /// Runs `sync status --remote` once so the cache checkout exists, then installs
     /// `body` as the executable hook `name` there, behind a one-shot marker
-    /// (`.git/ude-test-hook-ran`). Returns the cache checkout.
+    /// (`.git/eidetic-test-hook-ran`). Returns the cache checkout.
     fn install_cache_hook(&self, name: &str, body: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        let status = self.ude(
+        let status = self.eidetic(
             &self.project,
             &["sync", "status", "--remote", &self.bare_url],
         );
@@ -7067,7 +7083,7 @@ impl CliPushWorld {
         fs::write(
             &hook,
             format!(
-                "#!/bin/sh\n[ -e .git/ude-test-hook-ran ] && exit 0\n: > .git/ude-test-hook-ran\n{body}"
+                "#!/bin/sh\n[ -e .git/eidetic-test-hook-ran ] && exit 0\n: > .git/eidetic-test-hook-ran\n{body}"
             ),
         )
         .unwrap();
@@ -7081,8 +7097,8 @@ impl CliPushWorld {
         let root = self.temp.path().join("consumer");
         let project = root.join("project");
         fs::create_dir_all(&project).unwrap();
-        let ude = sync_cli(&root);
-        let init = ude(
+        let eidetic = sync_cli(&root);
+        let init = eidetic(
             &project,
             &[
                 "init",
@@ -7098,7 +7114,7 @@ impl CliPushWorld {
             "consumer init: {}",
             outputs(&init)
         );
-        let pull = ude(&project, &["sync", "pull", "--remote", &self.bare_url]);
+        let pull = eidetic(&project, &["sync", "pull", "--remote", &self.bare_url]);
         let mise = fs::read_to_string(project.join("mise.toml")).unwrap();
         (pull, mise)
     }
@@ -7141,10 +7157,10 @@ fn cycling_token() -> String {
         .collect()
 }
 
-/// post-commit body for the cache checkout: builds a child of UDE's commit whose
-/// template holds `token`, and with `shadow` points `refs/tags/<id of UDE's commit>` at
-/// it. Leaves the token blob and UDE's commit in `.git/ude-test-injected-blob` and
-/// `.git/ude-test-validated`.
+/// post-commit body for the cache checkout: builds a child of Eidetic's commit whose
+/// template holds `token`, and with `shadow` points `refs/tags/<id of Eidetic's commit>` at
+/// it. Leaves the token blob and Eidetic's commit in `.git/eidetic-test-injected-blob` and
+/// `.git/eidetic-test-validated`.
 #[cfg(unix)]
 fn injected_token_hook(token: &str, shadow: bool) -> String {
     let shadow_line = if shadow {
@@ -7156,14 +7172,14 @@ fn injected_token_hook(token: &str, shadow: bool) -> String {
         r#"F='{MISE_TEMPLATE}'
 C=$(git rev-parse HEAD)
 IB=$(printf '%s\n' '{token}' | git hash-object -w --stdin)
-export GIT_INDEX_FILE=.git/ude-probe-idx
+export GIT_INDEX_FILE=.git/eidetic-probe-idx
 git read-tree HEAD
 git update-index --add --cacheinfo 100644,"$IB","$F"
 T=$(git write-tree)
 unset GIT_INDEX_FILE
 N=$(git commit-tree "$T" -p "$C" -m injected)
-printf '%s\n' "$IB" > .git/ude-test-injected-blob
-printf '%s\n' "$C" > .git/ude-test-validated
+printf '%s\n' "$IB" > .git/eidetic-test-injected-blob
+printf '%s\n' "$C" > .git/eidetic-test-validated
 {shadow_line}"#
     )
 }
@@ -7181,8 +7197,8 @@ fn cache_recorded_id(checkout: &Path, name: &str) -> String {
 /// fresh bare repository delivers the token, so the hook's shadow tag was in effect.
 #[cfg(unix)]
 fn assert_plain_id_push_delivers_token(world: &CliPushWorld, checkout: &Path) {
-    let validated = cache_recorded_id(checkout, "ude-test-validated");
-    let blob = cache_recorded_id(checkout, "ude-test-injected-blob");
+    let validated = cache_recorded_id(checkout, "eidetic-test-validated");
+    let blob = cache_recorded_id(checkout, "eidetic-test-injected-blob");
     let control = tempdir().unwrap();
     world
         .git
@@ -7213,10 +7229,10 @@ fn assert_plain_id_push_delivers_token(world: &CliPushWorld, checkout: &Path) {
 #[cfg(unix)]
 fn assert_cli_push_published_edit(world: &CliPushWorld, checkout: &Path, refname: &str) {
     assert!(
-        checkout.join(".git/ude-test-hook-ran").exists(),
+        checkout.join(".git/eidetic-test-hook-ran").exists(),
         "the cache hook never ran"
     );
-    let blob = cache_recorded_id(checkout, "ude-test-injected-blob");
+    let blob = cache_recorded_id(checkout, "eidetic-test-injected-blob");
     assert!(
         !world.remote_holds(&blob),
         "the remote holds the token blob"
@@ -7282,7 +7298,7 @@ fn test_cli_pr_push_ignores_tag_named_after_the_commit() {
         &[
             "for-each-ref",
             "--format=%(refname)",
-            "refs/heads/ude-sync-*",
+            "refs/heads/eidetic-sync-*",
         ],
     );
     assert_eq!(sync_branches.lines().count(), 1, "{sync_branches}\n{text}");
@@ -7383,7 +7399,7 @@ fn test_cli_direct_push_publishes_benign_edit_with_no_hook() {
 /// `refs/remotes/origin/main` and moves that tracking ref to it, so the checkout's fetched
 /// head is a commit the remote never held. With `reset` the checkout is also reset to it
 /// (the clone path, where nothing after the hook resets the worktree). Leaves the leak
-/// blob's id in `.git/ude-test-injected-blob`.
+/// blob's id in `.git/eidetic-test-injected-blob`.
 #[cfg(unix)]
 fn moved_tracking_ref_hook(reset: bool) -> String {
     let reset_line = if reset {
@@ -7393,8 +7409,8 @@ fn moved_tracking_ref_hook(reset: bool) -> String {
     };
     format!(
         r#"IB=$(printf 'INJECTED_BY_HOOK\n' | git hash-object -w --stdin)
-printf '%s\n' "$IB" > .git/ude-test-injected-blob
-export GIT_INDEX_FILE=.git/ude-probe-idx
+printf '%s\n' "$IB" > .git/eidetic-test-injected-blob
+export GIT_INDEX_FILE=.git/eidetic-probe-idx
 git read-tree refs/remotes/origin/main
 git update-index --add --cacheinfo 100644,"$IB",templates/leak.txt
 T=$(git write-tree)
@@ -7418,7 +7434,7 @@ fn assert_cli_push_refused_moved_base(
 ) {
     let text = outputs(push);
     assert!(
-        checkout.join(".git/ude-test-hook-ran").exists(),
+        checkout.join(".git/eidetic-test-hook-ran").exists(),
         "the cache hook never ran. {text}"
     );
     assert_eq!(push.status.code(), Some(2), "{text}");
@@ -7426,7 +7442,7 @@ fn assert_cli_push_refused_moved_base(
         text.contains("fetched head is not the commit the remote branch holds"),
         "refused for another reason. {text}"
     );
-    let blob = cache_recorded_id(checkout, "ude-test-injected-blob");
+    let blob = cache_recorded_id(checkout, "eidetic-test-injected-blob");
     assert!(
         !world.remote_holds(&blob),
         "the remote holds the injected blob. {text}"
@@ -7473,8 +7489,8 @@ fn test_cli_pr_push_refuses_tracking_ref_moved_by_post_checkout_hook() {
     let push = world.push(&["--pr"]);
     assert_cli_push_refused_moved_base(&world, &checkout, &push, &refs_before, &ancestor_before);
     assert!(
-        !world.remote_refs().contains("refs/heads/ude-sync-"),
-        "a ude-sync branch reached the remote. {}",
+        !world.remote_refs().contains("refs/heads/eidetic-sync-"),
+        "an eidetic-sync branch reached the remote. {}",
         outputs(&push)
     );
 }
@@ -7492,7 +7508,7 @@ fn assert_cli_clone_path_moved_base_refused(extra_args: &[&str]) {
     fs::write(
         &hook,
         format!(
-            "#!/bin/sh\n[ -e .git/ude-test-hook-ran ] && exit 0\n: > .git/ude-test-hook-ran\n{}",
+            "#!/bin/sh\n[ -e .git/eidetic-test-hook-ran ] && exit 0\n: > .git/eidetic-test-hook-ran\n{}",
             moved_tracking_ref_hook(true)
         ),
     )
@@ -7508,7 +7524,7 @@ fn assert_cli_clone_path_moved_base_refused(extra_args: &[&str]) {
     )
     .unwrap();
     assert!(
-        !world.temp.path().join("cache/ude").exists(),
+        !world.temp.path().join("cache/eidetic").exists(),
         "a cache checkout exists before the push"
     );
     let refs_before = world.remote_refs();
@@ -7522,7 +7538,7 @@ fn assert_cli_clone_path_moved_base_refused(extra_args: &[&str]) {
         world.bare_url.as_str(),
     ];
     args.extend_from_slice(extra_args);
-    let push = world.ude_with_env(
+    let push = world.eidetic_with_env(
         &world.project,
         &args,
         vec![(
@@ -7557,9 +7573,9 @@ fn test_cli_push_with_relative_remote_path_publishes() {
         world.project.join(&relative).canonicalize().unwrap(),
         world.bare.canonicalize().unwrap()
     );
-    let status = world.ude(&world.project, &["sync", "status", "--remote", &relative]);
+    let status = world.eidetic(&world.project, &["sync", "status", "--remote", &relative]);
     assert_status_exit(&status, 1, "mise.toml: Locally Modified");
-    let push = world.ude(
+    let push = world.eidetic(
         &world.project,
         &["sync", "push", "--force", "--remote", &relative],
     );
@@ -7582,17 +7598,17 @@ fn test_cli_status_and_pull_run_no_ls_remote() {
     let is_ls_remote = |line: &String| line.split_whitespace().any(|word| word == "ls-remote");
     let url = world.bare_url.as_str();
 
-    let (status, lines) = world.ude_logging_git(&["sync", "status", "--remote", url]);
+    let (status, lines) = world.eidetic_logging_git(&["sync", "status", "--remote", url]);
     assert_status_exit(&status, 1, "mise.toml: Locally Modified");
     assert!(!lines.is_empty(), "the shim logged nothing");
     assert!(!lines.iter().any(is_ls_remote), "status: {lines:#?}");
 
-    let (pull, lines) = world.ude_logging_git(&["sync", "pull", "--remote", url]);
+    let (pull, lines) = world.eidetic_logging_git(&["sync", "pull", "--remote", url]);
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     assert!(!lines.is_empty(), "the shim logged nothing");
     assert!(!lines.iter().any(is_ls_remote), "pull: {lines:#?}");
 
-    let (push, lines) = world.ude_logging_git(&["sync", "push", "--force", "--remote", url]);
+    let (push, lines) = world.eidetic_logging_git(&["sync", "push", "--force", "--remote", url]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
     assert!(lines.iter().any(is_ls_remote), "push: {lines:#?}");
 }
@@ -7610,22 +7626,22 @@ fn cli_redirect_target(world: &CliPushWorld) -> PathBuf {
 }
 
 /// Installs a post-commit hook in the cache checkout that runs `config_line` with `O` the
-/// other repository and `U` the caller's URL, and records UDE's commit in
-/// `.git/ude-test-validated`. Returns the cache checkout.
+/// other repository and `U` the caller's URL, and records Eidetic's commit in
+/// `.git/eidetic-test-validated`. Returns the cache checkout.
 #[cfg(unix)]
 fn install_redirect_hook(world: &CliPushWorld, other: &Path, config_line: &str) -> PathBuf {
     world.install_cache_hook(
         "post-commit",
         &format!(
-            "O='{}'\nU='{}'\n{config_line}\ngit rev-parse HEAD > .git/ude-test-validated\n",
+            "O='{}'\nU='{}'\n{config_line}\ngit rev-parse HEAD > .git/eidetic-test-validated\n",
             other.display(),
             world.bare_url
         ),
     )
 }
 
-/// `ude sync push` with a hook-written `remote.origin.pushurl`: exit 0, the edit on the
-/// real remote (directly, or on a `ude-sync-*` branch with `--pr`), the other repository
+/// `eidetic sync push` with a hook-written `remote.origin.pushurl`: exit 0, the edit on the
+/// real remote (directly, or on an `eidetic-sync-*` branch with `--pr`), the other repository
 /// with no refs. Direct mode advances the ancestor; PR mode does not.
 #[cfg(unix)]
 fn assert_cli_origin_pushurl_ignored(extra_args: &[&str]) {
@@ -7637,7 +7653,7 @@ fn assert_cli_origin_pushurl_ignored(extra_args: &[&str]) {
     let push = world.push(extra_args);
     let text = outputs(&push);
     assert!(
-        checkout.join(".git/ude-test-hook-ran").exists(),
+        checkout.join(".git/eidetic-test-hook-ran").exists(),
         "the cache hook never ran. {text}"
     );
     assert_eq!(push.status.code(), Some(0), "{text}");
@@ -7646,13 +7662,14 @@ fn assert_cli_origin_pushurl_ignored(extra_args: &[&str]) {
         "",
         "the other repository received a ref. {text}"
     );
-    let validated = cache_recorded_id(&checkout, "ude-test-validated");
+    let validated = cache_recorded_id(&checkout, "eidetic-test-validated");
     let refs = world.remote_refs();
     if extra_args.contains(&"--pr") {
         assert!(
             refs.lines()
-                .any(|line| line.starts_with("refs/heads/ude-sync-") && line.ends_with(&validated)),
-            "no ude-sync branch at the commit on the real remote: {refs}. {text}"
+                .any(|line| line.starts_with("refs/heads/eidetic-sync-")
+                    && line.ends_with(&validated)),
+            "no eidetic-sync branch at the commit on the real remote: {refs}. {text}"
         );
         assert_eq!(mise_ancestor(&world.project), ancestor_before, "{text}");
     } else {
@@ -7683,9 +7700,9 @@ fn test_cli_pr_push_ignores_hook_written_origin_pushurl() {
     assert_cli_origin_pushurl_ignored(&["--pr"]);
 }
 
-/// `ude sync push` with a hook-written `url.<other>.pushInsteadOf <url>`: exit 2 with the
-/// read-back's text, no ref of the real remote moved (so no `ude-sync-*` branch either),
-/// the other repository holds UDE's commit (the redirect took effect), and the ancestor
+/// `eidetic sync push` with a hook-written `url.<other>.pushInsteadOf <url>`: exit 2 with the
+/// read-back's text, no ref of the real remote moved (so no `eidetic-sync-*` branch either),
+/// the other repository holds Eidetic's commit (the redirect took effect), and the ancestor
 /// is unchanged.
 #[cfg(unix)]
 fn assert_cli_push_instead_of_refused(extra_args: &[&str]) {
@@ -7699,7 +7716,7 @@ fn assert_cli_push_instead_of_refused(extra_args: &[&str]) {
     let push = world.push(extra_args);
     let text = outputs(&push);
     assert!(
-        checkout.join(".git/ude-test-hook-ran").exists(),
+        checkout.join(".git/eidetic-test-hook-ran").exists(),
         "the cache hook never ran. {text}"
     );
     assert_eq!(push.status.code(), Some(2), "{text}");
@@ -7712,13 +7729,13 @@ fn assert_cli_push_instead_of_refused(extra_args: &[&str]) {
         refs_before,
         "a remote ref moved. {text}"
     );
-    let validated = cache_recorded_id(&checkout, "ude-test-validated");
+    let validated = cache_recorded_id(&checkout, "eidetic-test-validated");
     let other_refs = world
         .git
         .output(&other, &["for-each-ref", "--format=%(objectname)"]);
     assert_eq!(
         other_refs, validated,
-        "the other repository does not hold UDE's commit. {text}"
+        "the other repository does not hold Eidetic's commit. {text}"
     );
     assert_eq!(
         mise_ancestor(&world.project),
@@ -7747,12 +7764,12 @@ fn test_cli_pr_push_refuses_hook_written_push_instead_of() {
 fn assert_cli_push_reads_the_remote_twice(extra_args: &[&str]) {
     let world = cli_push_world();
     let url = world.bare_url.as_str();
-    let status = world.ude(&world.project, &["sync", "status", "--remote", url]);
+    let status = world.eidetic(&world.project, &["sync", "status", "--remote", url]);
     assert_status_exit(&status, 1, "mise.toml: Locally Modified");
     let mut args = vec!["sync", "push", "--force", "--remote", url];
     args.extend_from_slice(extra_args);
 
-    let (push, lines) = world.ude_logging_git(&args);
+    let (push, lines) = world.eidetic_logging_git(&args);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
     let logged: Vec<(&str, Vec<&str>)> = lines
         .iter()
@@ -7797,13 +7814,13 @@ fn test_cli_pr_push_reads_the_remote_twice_from_outside_the_checkout() {
 }
 
 /// A post-index-change hook in the cache checkout, run once by the push's ensure, that
-/// sets assume-unchanged on the template, so `git status` hides UDE's edit.
+/// sets assume-unchanged on the template, so `git status` hides Eidetic's edit.
 #[cfg(unix)]
 fn index_flag_hook_body() -> String {
     format!("git update-index --assume-unchanged '{MISE_TEMPLATE}'\n")
 }
 
-/// `ude sync push` with [`index_flag_hook_body`] installed: exit 2 with the refusal of the
+/// `eidetic sync push` with [`index_flag_hook_body`] installed: exit 2 with the refusal of the
 /// empty-status route, no ref of the remote moved and the ancestor unchanged. The bug was
 /// exit 0 ("No changes") with the ancestor advanced while nothing was published.
 #[cfg(unix)]
@@ -7816,7 +7833,7 @@ fn assert_cli_index_flag_refused(extra_args: &[&str]) {
     let push = world.push(extra_args);
     let text = outputs(&push);
     assert!(
-        checkout.join(".git/ude-test-hook-ran").exists(),
+        checkout.join(".git/eidetic-test-hook-ran").exists(),
         "the cache hook never ran. {text}"
     );
     assert_eq!(push.status.code(), Some(2), "{text}");
@@ -7860,7 +7877,7 @@ fn test_cli_direct_push_with_noop_index_hook_publishes() {
     let push = world.push(&[]);
     let text = outputs(&push);
     assert!(
-        checkout.join(".git/ude-test-hook-ran").exists(),
+        checkout.join(".git/eidetic-test-hook-ran").exists(),
         "the cache hook never ran. {text}"
     );
     assert_eq!(push.status.code(), Some(0), "{text}");
@@ -7877,7 +7894,7 @@ fn test_cli_direct_push_with_noop_index_hook_publishes() {
 #[cfg(unix)]
 const CLI_HOOK_PARENT_TEXT: &str = r"HOOK_CHOSEN_TEXT_\033[31m";
 
-/// `ude sync push` with a post-commit hook that points HEAD at a commit whose only
+/// `eidetic sync push` with a post-commit hook that points HEAD at a commit whose only
 /// `parent` line, after `author`, holds [`CLI_HOOK_PARENT_TEXT`]: exit 2 with the
 /// continuity refusal, the hook's text and any ESC byte absent from stdout and stderr,
 /// no remote ref moved and the ancestor unchanged.
@@ -7899,7 +7916,7 @@ git update-ref HEAD "$N"
     let push = world.push(extra_args);
     let text = outputs(&push);
     assert!(
-        checkout.join(".git/ude-test-hook-ran").exists(),
+        checkout.join(".git/eidetic-test-hook-ran").exists(),
         "the cache hook never ran. {text}"
     );
     assert_eq!(push.status.code(), Some(2), "{text:?}");
@@ -7947,7 +7964,7 @@ fn test_cli_pr_push_refusal_prints_no_hook_bytes() {
 fn test_cli_direct_push_reports_upstream_moved_during_fetch() {
     use std::os::unix::fs::PermissionsExt;
     let world = cli_push_world();
-    let status = world.ude(
+    let status = world.eidetic(
         &world.project,
         &["sync", "status", "--remote", &world.bare_url],
     );
@@ -7965,8 +7982,8 @@ fn test_cli_direct_push_reports_upstream_moved_during_fetch() {
             "concurrent publish",
         ],
     );
-    let marker = checkout.join(".git/ude-test-hook-ran");
-    let wrapper = checkout.join(".git/ude-test-upload-pack.sh");
+    let marker = checkout.join(".git/eidetic-test-hook-ran");
+    let wrapper = checkout.join(".git/eidetic-test-upload-pack.sh");
     fs::write(
         &wrapper,
         format!(
@@ -7992,7 +8009,7 @@ fn test_cli_direct_push_reports_upstream_moved_during_fetch() {
     assert!(marker.exists(), "the upload-pack wrapper never ran. {text}");
     assert_eq!(push.status.code(), Some(1), "{text}");
     assert!(
-        text.contains("upstream changed, run ude sync pull"),
+        text.contains("upstream changed, run eidetic sync pull"),
         "{text}"
     );
     assert_eq!(
@@ -8010,25 +8027,25 @@ fn test_cli_direct_push_reports_upstream_moved_during_fetch() {
 }
 
 #[test]
-fn test_ude_command_drops_host_typesafe_key() {
-    let cmd = ude_command(env!("CARGO_BIN_EXE_ude"));
+fn test_eidetic_command_drops_host_typesafe_key() {
+    let cmd = eidetic_command(env!("CARGO_BIN_EXE_eidetic"));
     let removed = cmd
         .get_envs()
         .any(|(name, value)| name == "TYPESAFE_API_KEY" && value.is_none());
     assert!(
         removed,
-        "ude_command must env_remove TYPESAFE_API_KEY so tests never use the host key"
+        "eidetic_command must env_remove TYPESAFE_API_KEY so tests never use the host key"
     );
 }
 
 /// Edits mise.toml in a fresh project whose remote keeps the template at `template`,
 /// pushes, then pulls. The push must publish the edit and the pull must keep it.
 fn assert_push_publishes_and_pull_keeps_edit(temp: &Path, layout: &str, template: &str) {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let git = GitFixture::new();
     let root = temp.join(layout);
     fs::create_dir_all(&root).unwrap();
-    let ude = sync_cli(&root);
+    let eidetic = sync_cli(&root);
 
     let project = root.join("project");
     let init_mise = init_rust_project(bin, &project);
@@ -8038,7 +8055,7 @@ fn assert_push_publishes_and_pull_keeps_edit(temp: &Path, layout: &str, template
     let local_mise = format!("{init_mise}# local edit\n");
     fs::write(project.join("mise.toml"), &local_mise).unwrap();
 
-    let push = ude(&project, &["sync", "push", "--remote", &bare_url]);
+    let push = eidetic(&project, &["sync", "push", "--remote", &bare_url]);
     let push_text = outputs(&push);
     assert_eq!(push.status.code(), Some(0), "[{layout}] {push_text}");
     assert_ne!(
@@ -8052,7 +8069,7 @@ fn assert_push_publishes_and_pull_keeps_edit(temp: &Path, layout: &str, template
         "[{layout}] push must publish the local edit. {push_text}"
     );
 
-    let pull = ude(&project, &["sync", "pull", "--remote", &bare_url]);
+    let pull = eidetic(&project, &["sync", "pull", "--remote", &bare_url]);
     assert_eq!(pull.status.code(), Some(0), "[{layout}] {}", outputs(&pull));
     assert_eq!(
         fs::read_to_string(project.join("mise.toml")).unwrap(),
@@ -8078,14 +8095,14 @@ fn test_sync_push_root_layout_remote_publishes_and_pull_keeps_edit() {
 #[test]
 fn test_sync_refuses_a_remote_that_is_not_a_template_repo() {
     let temp = tempdir().unwrap();
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = temp.path().join("project");
     init_rust_project(bin, &project);
     let gitconfig = fs::read(project.join(".gitconfig")).unwrap();
-    // Repositories that are not ude template trees: one with only a README, and one with
-    // its own projects/ directory that holds no ude template.
+    // Repositories that are not eidetic template trees: one with only a README, and one with
+    // its own projects/ directory that holds no eidetic template.
     for (name, file) in [
         ("readme", "README.md"),
         ("own-projects", "projects/website/index.html"),
@@ -8110,11 +8127,11 @@ fn test_sync_refuses_a_remote_that_is_not_a_template_repo() {
         let head_before = git.output(&bare, &["rev-parse", "refs/heads/main"]);
 
         for action in ["status", "pull", "push"] {
-            let out = ude(&project, &["sync", action, "--remote", &bare_url]);
+            let out = eidetic(&project, &["sync", action, "--remote", &bare_url]);
             let text = outputs(&out);
             assert_eq!(out.status.code(), Some(2), "{name} {action}: {text}");
             assert!(
-                text.contains("not a ude template repository"),
+                text.contains("not an eidetic template repository"),
                 "{name} {action}: {text}"
             );
         }
@@ -8134,9 +8151,9 @@ fn test_sync_refuses_a_remote_that_is_not_a_template_repo() {
 #[test]
 fn test_pull_deletes_only_templates_the_remote_history_deleted() {
     let temp = tempdir().unwrap();
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
 
     // A full template remote whose history deletes the .gitconfig template.
     let full = seed_full_template_remote(&git, temp.path(), "full");
@@ -8154,12 +8171,12 @@ fn test_pull_deletes_only_templates_the_remote_history_deleted() {
     init_rust_project(bin, &deleted);
     // file:// makes the cache clone really shallow (git ignores --depth for a plain path).
     let full_sync_url = format!("file://{}", full.display());
-    let status = outputs(&ude(
+    let status = outputs(&eidetic(
         &deleted,
         &["sync", "status", "--remote", &full_sync_url],
     ));
     assert!(status.contains(".gitconfig: Deleted upstream"), "{status}");
-    let pull = ude(&deleted, &["sync", "pull", "--remote", &full_sync_url]);
+    let pull = eidetic(&deleted, &["sync", "pull", "--remote", &full_sync_url]);
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     assert!(!deleted.join(".gitconfig").exists(), "{}", outputs(&pull));
 
@@ -8189,14 +8206,14 @@ fn test_pull_deletes_only_templates_the_remote_history_deleted() {
     git.run(&thin_seed, &["push", "-q", &thin_url, "main"]);
     let kept = temp.path().join("kept");
     init_rust_project(bin, &kept);
-    let status = outputs(&ude(&kept, &["sync", "status", "--remote", &thin_url]));
+    let status = outputs(&eidetic(&kept, &["sync", "status", "--remote", &thin_url]));
     assert!(!status.contains("Deleted upstream"), "{status}");
     assert!(status.contains(".gitconfig: Missing upstream"), "{status}");
     assert!(
         status.contains("scripts/hooks/pre-commit: In Sync"),
         "{status}"
     );
-    let pull = ude(&kept, &["sync", "pull", "--remote", &thin_url]);
+    let pull = eidetic(&kept, &["sync", "pull", "--remote", &thin_url]);
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     for rel in [
         ".gitconfig",
@@ -8215,9 +8232,9 @@ fn test_pull_deletes_only_templates_the_remote_history_deleted() {
 #[test]
 fn test_pull_confirms_a_deletion_made_while_resolving_a_merge() {
     let temp = tempdir().unwrap();
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let remote = seed_full_template_remote(&git, temp.path(), "merged");
     let remote_url = remote.to_string_lossy().to_string();
     let seed = temp.path().join("merged-seed");
@@ -8246,9 +8263,12 @@ fn test_pull_confirms_a_deletion_made_while_resolving_a_merge() {
     let project = temp.path().join("project");
     init_rust_project(bin, &project);
     let sync_url = format!("file://{}", remote.display());
-    let status = outputs(&ude(&project, &["sync", "status", "--remote", &sync_url]));
+    let status = outputs(&eidetic(
+        &project,
+        &["sync", "status", "--remote", &sync_url],
+    ));
     assert!(status.contains(".gitconfig: Deleted upstream"), "{status}");
-    let pull = ude(&project, &["sync", "pull", "--remote", &sync_url]);
+    let pull = eidetic(&project, &["sync", "pull", "--remote", &sync_url]);
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     assert!(!project.join(".gitconfig").exists(), "{}", outputs(&pull));
 }
@@ -8256,22 +8276,25 @@ fn test_pull_confirms_a_deletion_made_while_resolving_a_merge() {
 #[test]
 fn test_edited_file_with_template_the_remote_never_had_is_missing_upstream() {
     let temp = tempdir().unwrap();
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = temp.path().join("project");
     let init_mise = init_rust_project(bin, &project);
     let remote = seed_mise_remote(&git, temp.path(), "thin", &init_mise);
     let remote_url = remote.to_string_lossy().to_string();
     let edited = append_to(&project.join(".gitconfig"), "# local edit\n");
 
-    let status = outputs(&ude(&project, &["sync", "status", "--remote", &remote_url]));
+    let status = outputs(&eidetic(
+        &project,
+        &["sync", "status", "--remote", &remote_url],
+    ));
     assert!(status.contains(".gitconfig: Missing upstream"), "{status}");
     assert!(
         line_with(&status, ".gitconfig: Missing upstream").contains("push never publishes it"),
         "{status}"
     );
-    let pull = ude(&project, &["sync", "pull", "--remote", &remote_url]);
+    let pull = eidetic(&project, &["sync", "pull", "--remote", &remote_url]);
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     assert!(
         !project.join(".gitconfig.conflict").exists(),
@@ -8284,7 +8307,7 @@ fn test_edited_file_with_template_the_remote_never_had_is_missing_upstream() {
     );
     // Push agrees with status: no conflict to skip, and nothing is published.
     let head_before = git.output(&remote, &["rev-parse", "refs/heads/main"]);
-    let push = ude(&project, &["sync", "push", "--remote", &remote_url]);
+    let push = eidetic(&project, &["sync", "push", "--remote", &remote_url]);
     let push_text = outputs(&push);
     assert_eq!(push.status.code(), Some(0), "{push_text}");
     assert!(!push_text.contains("unresolved conflict"), "{push_text}");
@@ -8301,9 +8324,9 @@ fn test_edited_file_with_template_the_remote_never_had_is_missing_upstream() {
 #[test]
 fn test_push_names_the_shared_template_in_remote_mode() {
     let temp = tempdir().unwrap();
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = temp.path().join("project");
     init_rust_project(bin, &project);
     // The real template tree, so mise.toml's template has logic.
@@ -8311,7 +8334,7 @@ fn test_push_names_the_shared_template_in_remote_mode() {
     let remote_url = remote.to_string_lossy().to_string();
     fs::remove_file(project.join("mise.toml")).unwrap();
 
-    let push = ude(&project, &["sync", "push", "--remote", &remote_url]);
+    let push = eidetic(&project, &["sync", "push", "--remote", &remote_url]);
     let text = outputs(&push);
     assert_eq!(push.status.code(), Some(1), "{text}");
     // Not the cache checkout's copy, which lives under the test's temp dir.
@@ -8326,7 +8349,7 @@ fn test_push_names_the_shared_template_in_remote_mode() {
     let edited = temp.path().join("edited");
     init_rust_project(bin, &edited);
     append_to(&edited.join("mise.toml"), "# local edit\n");
-    let push = ude(&edited, &["sync", "push", "--remote", &remote_url]);
+    let push = eidetic(&edited, &["sync", "push", "--remote", &remote_url]);
     let text = outputs(&push);
     assert_eq!(push.status.code(), Some(1), "{text}");
     let skip = line_with(&text, "mise.toml: upstream template");
@@ -8338,7 +8361,7 @@ fn test_push_names_the_shared_template_in_remote_mode() {
 }
 
 /// A bare remote at `<root>/<name>.git` whose main holds a copy of this repository's
-/// `templates/` tree, so a fresh `ude init` project starts in sync with it.
+/// `templates/` tree, so a fresh `eidetic init` project starts in sync with it.
 fn seed_full_template_remote(git: &GitFixture, root: &Path, name: &str) -> PathBuf {
     let bare = root.join(format!("{name}.git"));
     let bare_url = bare.to_string_lossy().to_string();
@@ -8372,10 +8395,10 @@ const NEW_WORKTREE_TEMPLATE: &str = "templates/projects/agents/scratch/new-workt
 
 #[test]
 fn test_sync_push_skips_boundary_deletion_and_publishes_rest() {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
 
     let project = temp.path().join("project");
     init_rust_project(bin, &project);
@@ -8393,7 +8416,7 @@ fn test_sync_push_skips_boundary_deletion_and_publishes_rest() {
     );
     fs::write(project.join(".gitconfig"), &local_gitconfig).unwrap();
 
-    let push = ude(&project, &["sync", "push", "--remote", &bare_url]);
+    let push = eidetic(&project, &["sync", "push", "--remote", &bare_url]);
     let push_text = outputs(&push);
     assert_eq!(
         push.status.code(),
@@ -8418,7 +8441,7 @@ fn test_sync_push_skips_boundary_deletion_and_publishes_rest() {
     );
 
     // Pull keeps the deletion but must not advise a push that would refuse it.
-    let pull = ude(&project, &["sync", "pull", "--remote", &bare_url]);
+    let pull = eidetic(&project, &["sync", "pull", "--remote", &bare_url]);
     let pull_text = outputs(&pull);
     assert_eq!(pull.status.code(), Some(0), "{pull_text}");
     assert!(!scratch.exists(), "pull keeps the local deletion (D-15)");
@@ -8431,16 +8454,16 @@ fn test_sync_push_skips_boundary_deletion_and_publishes_rest() {
 
     // Negative control: restoring the script clears the skip and the push exits 0.
     fs::write(&scratch, &scratch_bytes).unwrap();
-    let restored = ude(&project, &["sync", "push", "--remote", &bare_url]);
+    let restored = eidetic(&project, &["sync", "push", "--remote", &bare_url]);
     assert_eq!(restored.status.code(), Some(0), "{}", outputs(&restored));
 }
 
 #[test]
 fn test_sync_push_refuses_to_overwrite_template_logic() {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
 
     let project = temp.path().join("project");
     let init_mise = init_rust_project(bin, &project);
@@ -8463,7 +8486,7 @@ fn test_sync_push_refuses_to_overwrite_template_logic() {
     );
     fs::write(project.join(".gitconfig"), &local_gitconfig).unwrap();
 
-    let push = ude(&project, &["sync", "push", "--remote", &bare_url]);
+    let push = eidetic(&project, &["sync", "push", "--remote", &bare_url]);
     let push_text = outputs(&push);
     assert_eq!(
         push.status.code(),
@@ -8490,14 +8513,14 @@ fn test_sync_push_refuses_to_overwrite_template_logic() {
 
 #[test]
 fn test_first_pull_keeps_custom_gitignore_preserved_by_init() {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let bare = seed_full_template_remote(&git, temp.path(), "remote");
     let bare_url = bare.to_string_lossy().to_string();
 
-    // A project that already has its own .gitignore before `ude init`.
+    // A project that already has its own .gitignore before `eidetic init`.
     let project = temp.path().join("project");
     fs::create_dir_all(&project).unwrap();
     fs::write(
@@ -8509,9 +8532,9 @@ fn test_first_pull_keeps_custom_gitignore_preserved_by_init() {
     let kept = fs::read_to_string(project.join(".gitignore")).unwrap();
     assert!(kept.contains("custom_rule_one/") && kept.contains("custom_rule_two.log"));
 
-    let status = ude(&project, &["sync", "status", "--remote", &bare_url]);
+    let status = eidetic(&project, &["sync", "status", "--remote", &bare_url]);
     let status_text = outputs(&status);
-    let pull = ude(&project, &["sync", "pull", "--remote", &bare_url]);
+    let pull = eidetic(&project, &["sync", "pull", "--remote", &bare_url]);
     let pull_text = outputs(&pull);
     let after = fs::read_to_string(project.join(".gitignore")).unwrap();
     let sidecar = project.join(".gitignore.conflict");
@@ -8534,13 +8557,13 @@ fn test_first_pull_keeps_custom_gitignore_preserved_by_init() {
     // Negative control: a project with no .gitignore of its own starts in sync.
     let fresh = temp.path().join("fresh");
     init_rust_project(bin, &fresh);
-    let fresh_status = ude(&fresh, &["sync", "status", "--remote", &bare_url]);
+    let fresh_status = eidetic(&fresh, &["sync", "status", "--remote", &bare_url]);
     assert!(
         outputs(&fresh_status).contains(".gitignore: In Sync"),
         "{}",
         outputs(&fresh_status)
     );
-    let fresh_pull = ude(&fresh, &["sync", "pull", "--remote", &bare_url]);
+    let fresh_pull = eidetic(&fresh, &["sync", "pull", "--remote", &bare_url]);
     assert_eq!(
         fresh_pull.status.code(),
         Some(0),
@@ -8554,7 +8577,7 @@ fn test_first_pull_keeps_custom_gitignore_preserved_by_init() {
 }
 
 /// A project at `<root>/<name>` holding a copy of this repository's `templates/`, so
-/// `ude` run inside it uses that copy for init and as the local sync upstream.
+/// `eidetic` run inside it uses that copy for init and as the local sync upstream.
 fn project_with_local_templates(root: &Path, name: &str) -> PathBuf {
     let project = root.join(name);
     copy_repo_templates(&project.join("templates"));
@@ -8576,34 +8599,34 @@ fn project_with_plain_agents(root: &Path, name: &str) -> PathBuf {
     project
 }
 
-/// `ude init --type rust` on `project`, run from inside it; panics on failure.
-fn reinit_rust(ude: &impl Fn(&Path, &[&str]) -> Output, project: &Path) {
+/// `eidetic init --type rust` on `project`, run from inside it; panics on failure.
+fn reinit_rust(eidetic: &impl Fn(&Path, &[&str]) -> Output, project: &Path) {
     let path = project.to_string_lossy().to_string();
-    let init = ude(project, &["init", "--path", &path, "--type", "rust"]);
+    let init = eidetic(project, &["init", "--path", &path, "--type", "rust"]);
     assert_eq!(init.status.code(), Some(0), "{}", outputs(&init));
 }
 
 #[test]
 fn test_sync_status_exit_code_follows_drift() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let args = &["sync", "status"];
 
-    let clean = ude(&project, args);
+    let clean = eidetic(&project, args);
     assert_status_exit(&clean, 0, "");
     assert!(!String::from_utf8_lossy(&clean.stderr).contains("need attention"));
 
     let mise = project.join("mise.toml");
     let original = fs::read(&mise).unwrap();
     append_to(&mise, "\n# Fixture local edit\n");
-    let drift = ude(&project, args);
+    let drift = eidetic(&project, args);
     assert_status_exit(&drift, 1, "mise.toml: Locally Modified");
     assert!(String::from_utf8_lossy(&drift.stderr).contains("1 managed file(s) need attention"));
 
     fs::write(&mise, original).unwrap();
-    let restored = ude(&project, args);
+    let restored = eidetic(&project, args);
     assert_status_exit(&restored, 0, "");
     assert!(!String::from_utf8_lossy(&restored.stderr).contains("need attention"));
 }
@@ -8611,18 +8634,18 @@ fn test_sync_status_exit_code_follows_drift() {
 #[test]
 fn test_template_vars_render_same_for_init_and_status() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     append_to(&project.join(AGENTS_TEMPLATE), "Team: {{ vars.team }}\n");
-    fs::write(project.join(".ude.toml"), "[vars]\nteam = \"alpha\"\n").unwrap();
-    reinit_rust(&ude, &project);
+    fs::write(project.join(".eidetic.toml"), "[vars]\nteam = \"alpha\"\n").unwrap();
+    reinit_rust(&eidetic, &project);
 
     let agents = fs::read_to_string(project.join(".agents/AGENTS.md")).unwrap();
     assert!(
         agents.contains("Team: alpha"),
         "init must render vars.team:\n{agents}"
     );
-    let status = ude(&project, &["sync", "status"]);
+    let status = eidetic(&project, &["sync", "status"]);
     assert_status_exit(&status, 0, "");
     assert!(
         outputs(&status).contains(".agents/AGENTS.md: In Sync"),
@@ -8631,20 +8654,20 @@ fn test_template_vars_render_same_for_init_and_status() {
     );
 
     // Negative control: changing the value is upstream drift for the rendered file.
-    fs::write(project.join(".ude.toml"), "[vars]\nteam = \"beta\"\n").unwrap();
-    let drift = ude(&project, &["sync", "status"]);
+    fs::write(project.join(".eidetic.toml"), "[vars]\nteam = \"beta\"\n").unwrap();
+    let drift = eidetic(&project, &["sync", "status"]);
     assert_status_exit(&drift, 1, ".agents/AGENTS.md: Upstream Updated");
 }
 
-/// D-14..D-16: an undefined variable in a shared template stops `ude sync status` with
+/// D-14..D-16: an undefined variable in a shared template stops `eidetic sync status` with
 /// exit 2 and names the shared template, the line and the variable, never the line's text.
 #[test]
 fn test_status_render_failure_exits_2_naming_variable() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
-    let sentinel = "ude_sentinel_src_line";
+    reinit_rust(&eidetic, &project);
+    let sentinel = "eidetic_sentinel_src_line";
     let content = append_to(
         &project.join(AGENTS_TEMPLATE),
         &format!("Owner: {{{{ vars.owner }}}} {sentinel}\n"),
@@ -8655,7 +8678,7 @@ fn test_status_render_failure_exits_2_naming_variable() {
         .expect("appended line")
         + 1;
 
-    let failed = ude(&project, &["sync", "status"]);
+    let failed = eidetic(&project, &["sync", "status"]);
     let all = outputs(&failed);
     assert_eq!(failed.status.code(), Some(2), "{all}");
     assert!(
@@ -8671,8 +8694,8 @@ fn test_status_render_failure_exits_2_naming_variable() {
 
     // Negative control: once the variable is defined the template renders, and the
     // changed rendering is ordinary upstream drift.
-    fs::write(project.join(".ude.toml"), "[vars]\nowner = \"alice\"\n").unwrap();
-    let drift = ude(&project, &["sync", "status"]);
+    fs::write(project.join(".eidetic.toml"), "[vars]\nowner = \"alice\"\n").unwrap();
+    let drift = eidetic(&project, &["sync", "status"]);
     assert_status_exit(&drift, 1, ".agents/AGENTS.md: Upstream Updated");
     assert!(
         !outputs(&drift).contains("cannot render"),
@@ -8684,9 +8707,9 @@ fn test_status_render_failure_exits_2_naming_variable() {
 #[test]
 fn test_init_manifest_type_notice() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let recorded_type = |project: &Path| -> String {
-        let state = fs::read_to_string(project.join(".ude/state.json")).unwrap();
+        let state = fs::read_to_string(project.join(".eidetic/state.json")).unwrap();
         let json: serde_json::Value = serde_json::from_str(&state).unwrap();
         json["project_type"]
             .as_str()
@@ -8696,14 +8719,14 @@ fn test_init_manifest_type_notice() {
 
     let project = project_with_local_templates(temp.path(), "project");
     let path = project.to_string_lossy().to_string();
-    let first = ude(&project, &["init", "--path", &path, "--type", "node"]);
+    let first = eidetic(&project, &["init", "--path", &path, "--type", "node"]);
     assert_eq!(first.status.code(), Some(0), "{}", outputs(&first));
     fs::write(
-        project.join(".ude.toml"),
+        project.join(".eidetic.toml"),
         "[matrix.project]\ntype = \"rust\"\n",
     )
     .unwrap();
-    let rerun = ude(&project, &["init", "--path", &path]);
+    let rerun = eidetic(&project, &["init", "--path", &path]);
     let text = outputs(&rerun);
     assert_eq!(rerun.status.code(), Some(0), "{text}");
     assert!(
@@ -8715,12 +8738,12 @@ fn test_init_manifest_type_notice() {
     // Negative control: with no manifest type the re-run prints no notice.
     let control = project_with_local_templates(temp.path(), "control");
     let control_path = control.to_string_lossy().to_string();
-    let first = ude(
+    let first = eidetic(
         &control,
         &["init", "--path", &control_path, "--type", "node"],
     );
     assert_eq!(first.status.code(), Some(0), "{}", outputs(&first));
-    let rerun = ude(&control, &["init", "--path", &control_path]);
+    let rerun = eidetic(&control, &["init", "--path", &control_path]);
     let text = outputs(&rerun);
     assert_eq!(rerun.status.code(), Some(0), "{text}");
     assert!(!text.contains("matrix.project.type"), "{text}");
@@ -8733,17 +8756,17 @@ fn test_init_manifest_type_notice() {
 fn test_push_never_publishes_vars_values() {
     const CONTAINER_TEMPLATE: &str = "templates/projects/generic/container/check-in-container.sh";
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
 
     let project = project_with_local_templates(temp.path(), "project");
     let template = project.join(CONTAINER_TEMPLATE);
     append_to(&template, "# team: {{ vars.team }}\n");
     fs::write(
-        project.join(".ude.toml"),
+        project.join(".eidetic.toml"),
         "[vars]\nteam = \"vars_sentinel_t8\"\n",
     )
     .unwrap();
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let script = project.join("scripts/check-in-container.sh");
     assert!(
         fs::read_to_string(&script)
@@ -8753,7 +8776,7 @@ fn test_push_never_publishes_vars_values() {
     );
     let template_before = fs::read(&template).unwrap();
     append_to(&script, "# local edit\n");
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     let push_text = outputs(&push);
     assert_eq!(push.status.code(), Some(1), "{push_text}");
     assert!(push_text.contains("contains template logic"), "{push_text}");
@@ -8770,14 +8793,14 @@ fn test_push_never_publishes_vars_values() {
     );
 
     // Control (removes the variable): the same edit over a template with no vars
-    // expression and no .ude.toml is published.
+    // expression and no .eidetic.toml is published.
     let control = project_with_local_templates(temp.path(), "control");
-    reinit_rust(&ude, &control);
+    reinit_rust(&eidetic, &control);
     append_to(
         &control.join("scripts/check-in-container.sh"),
         "# local edit\n",
     );
-    let control_push = ude(&control, &["sync", "push"]);
+    let control_push = eidetic(&control, &["sync", "push"]);
     assert_eq!(
         control_push.status.code(),
         Some(0),
@@ -8796,12 +8819,12 @@ fn test_push_never_publishes_vars_values() {
 #[test]
 fn test_reinit_keeps_ancestor_of_unedited_gitignore() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     let template = project.join(GITIGNORE_TEMPLATE);
 
-    reinit_rust(&ude, &project);
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    reinit_rust(&eidetic, &project);
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     assert!(status.contains(".gitignore: In Sync"), "{status}");
 
     // Another developer changes the shared template.
@@ -8810,18 +8833,18 @@ fn test_reinit_keeps_ancestor_of_unedited_gitignore() {
         fs::read_to_string(&template).unwrap()
     );
     fs::write(&template, &upstream).unwrap();
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     assert!(status.contains(".gitignore: Upstream Updated"), "{status}");
 
     // Re-running init without editing .gitignore must not turn it into a local edit.
-    reinit_rust(&ude, &project);
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    reinit_rust(&eidetic, &project);
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     assert!(
         status.contains(".gitignore: Upstream Updated")
             && !status.contains(".gitignore: Locally Modified"),
         "{status}"
     );
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     assert_eq!(
         fs::read_to_string(&template).unwrap(),
         upstream,
@@ -8829,7 +8852,7 @@ fn test_reinit_keeps_ancestor_of_unedited_gitignore() {
         outputs(&push)
     );
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     assert_eq!(
         fs::read_to_string(project.join(".gitignore")).unwrap(),
@@ -8841,8 +8864,8 @@ fn test_reinit_keeps_ancestor_of_unedited_gitignore() {
     // Negative control: a real edit survives a re-init as a local modification.
     let edited = format!("{upstream}edited_rule/\n");
     fs::write(project.join(".gitignore"), &edited).unwrap();
-    reinit_rust(&ude, &project);
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    reinit_rust(&eidetic, &project);
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     assert!(status.contains(".gitignore: Locally Modified"), "{status}");
     assert_eq!(
         fs::read_to_string(project.join(".gitignore")).unwrap(),
@@ -8854,10 +8877,10 @@ fn test_reinit_keeps_ancestor_of_unedited_gitignore() {
     let custom = project_with_local_templates(temp.path(), "custom");
     let custom_rules = "custom_rule_one/\ngraphify-out/*\n";
     fs::write(custom.join(".gitignore"), custom_rules).unwrap();
-    reinit_rust(&ude, &custom);
-    let status = outputs(&ude(&custom, &["sync", "status"]));
+    reinit_rust(&eidetic, &custom);
+    let status = outputs(&eidetic(&custom, &["sync", "status"]));
     assert!(status.contains(".gitignore: Locally Modified"), "{status}");
-    let pull = ude(&custom, &["sync", "pull"]);
+    let pull = eidetic(&custom, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     assert_eq!(
         fs::read_to_string(custom.join(".gitignore")).unwrap(),
@@ -8870,14 +8893,14 @@ fn test_reinit_keeps_ancestor_of_unedited_gitignore() {
 #[test]
 fn test_init_refuses_corrupt_prior_state() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = temp.path().join("project");
-    let state = project.join(".ude/state.json");
+    let state = project.join(".eidetic/state.json");
     fs::create_dir_all(state.parent().unwrap()).unwrap();
     fs::write(&state, "{not json").unwrap();
     let path = project.to_string_lossy().to_string();
 
-    let init = ude(&project, &["init", "--path", &path, "--type", "rust"]);
+    let init = eidetic(&project, &["init", "--path", &path, "--type", "rust"]);
     assert_eq!(init.status.code(), Some(2), "{}", outputs(&init));
     assert_eq!(fs::read_to_string(&state).unwrap(), "{not json");
     assert!(
@@ -8888,7 +8911,7 @@ fn test_init_refuses_corrupt_prior_state() {
 
     // Negative control: without the corrupt state the same init succeeds.
     fs::remove_file(&state).unwrap();
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
 }
 
 /// The line of `text` that mentions `needle`, or "" when none does.
@@ -8901,22 +8924,25 @@ fn line_with<'a>(text: &'a str, needle: &str) -> &'a str {
 #[test]
 fn test_push_never_deletes_a_template_with_logic() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     fs::remove_file(project.join("mise.toml")).unwrap();
     // Negative control: a template without logic is still deleted by push (D-14).
     fs::remove_file(project.join(".gitconfig")).unwrap();
 
     let path = project.to_string_lossy().to_string();
-    let init = outputs(&ude(&project, &["init", "--path", &path, "--type", "rust"]));
+    let init = outputs(&eidetic(
+        &project,
+        &["init", "--path", &path, "--type", "rust"],
+    ));
     let init_line = line_with(&init, "mise.toml is tracked but missing");
     assert!(init_line.contains("push skips the deletion"), "{init}");
     assert!(
         line_with(&init, ".gitconfig is tracked but missing").contains("will delete"),
         "{init}"
     );
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     let mise_line = line_with(&status, "mise.toml: Deleted locally");
     assert!(
         mise_line.contains("push skips it: its template has logic"),
@@ -8928,7 +8954,7 @@ fn test_push_never_deletes_a_template_with_logic() {
             && !mise_line.contains(&project.to_string_lossy().to_string()),
         "{status}"
     );
-    let pull = outputs(&ude(&project, &["sync", "pull"]));
+    let pull = outputs(&eidetic(&project, &["sync", "pull"]));
     assert!(
         line_with(&pull, "mise.toml: deleted locally")
             .contains("push skips it: its template has logic"),
@@ -8940,7 +8966,7 @@ fn test_push_never_deletes_a_template_with_logic() {
         "{status}"
     );
 
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     let text = outputs(&push);
     assert_eq!(push.status.code(), Some(1), "{text}");
     let skip = line_with(&text, "mise.toml: upstream template");
@@ -8963,10 +8989,10 @@ fn test_push_never_deletes_a_template_with_logic() {
 
 #[test]
 fn test_status_and_push_agree_on_edit_under_template_logic() {
-    let bin = env!("CARGO_BIN_EXE_ude");
+    let bin = env!("CARGO_BIN_EXE_eidetic");
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
 
     let project = temp.path().join("project");
     let init_mise = init_rust_project(bin, &project);
@@ -8980,7 +9006,10 @@ fn test_status_and_push_agree_on_edit_under_template_logic() {
     );
     fs::write(project.join(".gitconfig"), &local_gitconfig).unwrap();
 
-    let status = outputs(&ude(&project, &["sync", "status", "--remote", &bare_url]));
+    let status = outputs(&eidetic(
+        &project,
+        &["sync", "status", "--remote", &bare_url],
+    ));
     let mise_line = line_with(&status, "mise.toml: Locally Modified");
     assert!(
         !mise_line.is_empty()
@@ -8995,7 +9024,7 @@ fn test_status_and_push_agree_on_edit_under_template_logic() {
         "{status}"
     );
 
-    let push = ude(&project, &["sync", "push", "--remote", &bare_url]);
+    let push = eidetic(&project, &["sync", "push", "--remote", &bare_url]);
     let push_text = outputs(&push);
     assert_eq!(push.status.code(), Some(1), "{push_text}");
     let skip_line = line_with(&push_text, "mise.toml: upstream template");
@@ -9013,18 +9042,21 @@ fn test_status_and_push_agree_on_edit_under_template_logic() {
     // Following the hint clears the skip.
     fs::write(project.join("mise.local.toml"), env_block).unwrap();
     fs::write(project.join("mise.toml"), &init_mise).unwrap();
-    let status = outputs(&ude(&project, &["sync", "status", "--remote", &bare_url]));
+    let status = outputs(&eidetic(
+        &project,
+        &["sync", "status", "--remote", &bare_url],
+    ));
     assert!(
         status.contains("mise.toml: Layered Override Active"),
         "{status}"
     );
-    let push = ude(&project, &["sync", "push", "--remote", &bare_url]);
+    let push = eidetic(&project, &["sync", "push", "--remote", &bare_url]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
 }
 
-/// `.ude/state.json` of `project`, parsed.
+/// `.eidetic/state.json` of `project`, parsed.
 fn state_json(project: &Path) -> serde_json::Value {
-    let text = fs::read_to_string(project.join(".ude/state.json")).expect("read state.json");
+    let text = fs::read_to_string(project.join(".eidetic/state.json")).expect("read state.json");
     serde_json::from_str(&text).expect("parse state.json")
 }
 
@@ -9043,11 +9075,11 @@ const AGENTS_TEMPLATE: &str = "templates/projects/agents/agents.md.jinja";
 #[test]
 fn test_reinit_leaves_tracked_gitignore_without_graphify_block() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     let template = project.join(GITIGNORE_TEMPLATE);
 
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     // Another developer drops the graphify block from the shared template.
     let upstream: String = fs::read_to_string(&template)
         .unwrap()
@@ -9056,9 +9088,9 @@ fn test_reinit_leaves_tracked_gitignore_without_graphify_block() {
         .map(|line| format!("{line}\n"))
         .collect();
     fs::write(&template, &upstream).unwrap();
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     assert!(status.contains(".gitignore: Upstream Updated"), "{status}");
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     assert_eq!(
         fs::read_to_string(project.join(".gitignore")).unwrap(),
@@ -9066,18 +9098,18 @@ fn test_reinit_leaves_tracked_gitignore_without_graphify_block() {
     );
 
     // Re-running init must leave the tracked file to sync: no graphify append.
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     assert_eq!(
         fs::read_to_string(project.join(".gitignore")).unwrap(),
         upstream,
         "re-init must not rewrite a tracked .gitignore"
     );
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     assert!(
         status.contains(".gitignore: In Sync") && !status.contains(".gitignore: Locally Modified"),
         "{status}"
     );
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
     assert_eq!(
         fs::read_to_string(&template).unwrap(),
@@ -9088,8 +9120,8 @@ fn test_reinit_leaves_tracked_gitignore_without_graphify_block() {
 
     // Negative control: a fresh project starts In Sync with the template as is.
     let fresh = project_with_local_templates(temp.path(), "fresh");
-    reinit_rust(&ude, &fresh);
-    let status = outputs(&ude(&fresh, &["sync", "status"]));
+    reinit_rust(&eidetic, &fresh);
+    let status = outputs(&eidetic(&fresh, &["sync", "status"]));
     assert!(status.contains(".gitignore: In Sync"), "{status}");
     assert_eq!(
         fs::read_to_string(fresh.join(".gitignore")).unwrap(),
@@ -9100,25 +9132,25 @@ fn test_reinit_leaves_tracked_gitignore_without_graphify_block() {
     // the graphify block appended on first init and reads as a local modification.
     let custom = project_with_local_templates(temp.path(), "custom");
     fs::write(custom.join(".gitignore"), "custom_rule_one/\n").unwrap();
-    reinit_rust(&ude, &custom);
+    reinit_rust(&eidetic, &custom);
     let kept = fs::read_to_string(custom.join(".gitignore")).unwrap();
     assert!(
         kept.starts_with("custom_rule_one/\n") && kept.contains("graphify-out/*"),
         "{kept}"
     );
-    let status = outputs(&ude(&custom, &["sync", "status"]));
+    let status = outputs(&eidetic(&custom, &["sync", "status"]));
     assert!(status.contains(".gitignore: Locally Modified"), "{status}");
 }
 
 #[test]
 fn test_reinit_keeps_record_of_file_whose_template_is_missing() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     let template = project.join(PRE_PUSH_TEMPLATE);
     let hook = project.join("scripts/hooks/pre-push");
 
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let edited = append_to(&hook, "# local hook edit\n");
     let record_before = state_json(&project)["files"]["scripts/hooks/pre-push"].clone();
     assert!(record_before.is_object(), "{record_before}");
@@ -9126,7 +9158,7 @@ fn test_reinit_keeps_record_of_file_whose_template_is_missing() {
     // The template is missing while init re-runs.
     let parked = temp.path().join("parked-pre-push");
     fs::rename(&template, &parked).unwrap();
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     fs::rename(&parked, &template).unwrap();
 
     assert_eq!(fs::read_to_string(&hook).unwrap(), edited);
@@ -9135,12 +9167,12 @@ fn test_reinit_keeps_record_of_file_whose_template_is_missing() {
         record_before,
         "re-init must carry the record forward unchanged"
     );
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     assert!(
         status.contains("scripts/hooks/pre-push: Locally Modified"),
         "{status}"
     );
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     assert_eq!(
         fs::read_to_string(&hook).unwrap(),
@@ -9153,17 +9185,17 @@ fn test_reinit_keeps_record_of_file_whose_template_is_missing() {
 #[test]
 fn test_reinit_keeps_local_edit_of_file_it_would_rewrite() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
 
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let edited = append_to(&project.join(".gitconfig"), "# local edit\n");
     // An unedited file whose template changed upstream since the first init.
     let pre_commit = project.join("scripts/hooks/pre-commit");
     let init_pre_commit = fs::read_to_string(&pre_commit).unwrap();
     let upstream_pre_commit = append_to(&project.join(PRE_COMMIT_TEMPLATE), "# upstream edit\n");
 
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     assert_eq!(
         fs::read_to_string(project.join(".gitconfig")).unwrap(),
         edited,
@@ -9174,7 +9206,7 @@ fn test_reinit_keeps_local_edit_of_file_it_would_rewrite() {
         init_pre_commit,
         "re-init leaves a tracked file to sync"
     );
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     assert!(
         status.contains(".gitconfig: Locally Modified (ready to push)"),
         "{status}"
@@ -9183,7 +9215,7 @@ fn test_reinit_keeps_local_edit_of_file_it_would_rewrite() {
         status.contains("scripts/hooks/pre-commit: Upstream Updated"),
         "{status}"
     );
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     assert_eq!(
         fs::read_to_string(&pre_commit).unwrap(),
@@ -9198,20 +9230,20 @@ fn test_reinit_keeps_local_edit_of_file_it_would_rewrite() {
 #[test]
 fn test_open_conflict_survives_reinit() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
 
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let local = append_to(&project.join(".gitignore"), "local_rule/\n");
     append_to(&project.join(GITIGNORE_TEMPLATE), "upstream_rule/\n");
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(1), "{}", outputs(&pull));
     let sidecar = project.join(".gitignore.conflict");
     let notes = append_to(&sidecar, "# my resolution notes\n");
     let conflict_before = state_json(&project)["conflicts"][".gitignore"].clone();
     assert!(conflict_before.is_object(), "{conflict_before}");
 
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     assert_eq!(fs::read_to_string(&sidecar).unwrap(), notes);
     assert_eq!(
         fs::read_to_string(project.join(".gitignore")).unwrap(),
@@ -9223,20 +9255,20 @@ fn test_open_conflict_survives_reinit() {
         "re-init must keep the open conflict"
     );
 
-    let resolve = ude(&project, &["sync", "resolve", ".gitignore"]);
+    let resolve = eidetic(&project, &["sync", "resolve", ".gitignore"]);
     assert_eq!(resolve.status.code(), Some(0), "{}", outputs(&resolve));
     assert!(!sidecar.exists(), "{}", outputs(&resolve));
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     assert!(status.contains(".gitignore: Locally Modified"), "{status}");
 }
 
 #[test]
 fn test_tombstones_survive_reinit() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
 
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     // Upstream deletes two hook templates: commit-msg is unedited locally (D-12),
     // pre-push is edited locally and then kept as an unmanaged file (D-13).
     append_to(
@@ -9245,9 +9277,9 @@ fn test_tombstones_survive_reinit() {
     );
     fs::remove_file(project.join(COMMIT_MSG_TEMPLATE)).unwrap();
     fs::remove_file(project.join(PRE_PUSH_TEMPLATE)).unwrap();
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(1), "{}", outputs(&pull));
-    let resolve = ude(&project, &["sync", "resolve", "scripts/hooks/pre-push"]);
+    let resolve = eidetic(&project, &["sync", "resolve", "scripts/hooks/pre-push"]);
     assert_eq!(resolve.status.code(), Some(0), "{}", outputs(&resolve));
     assert!(!project.join("scripts/hooks/commit-msg").exists());
     let before = state_json(&project);
@@ -9262,9 +9294,9 @@ fn test_tombstones_survive_reinit() {
         "{before}"
     );
     let status_before =
-        String::from_utf8_lossy(&ude(&project, &["sync", "status"]).stdout).into_owned();
+        String::from_utf8_lossy(&eidetic(&project, &["sync", "status"]).stdout).into_owned();
 
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let after = state_json(&project);
     assert_eq!(after["tombstones"], tombstones, "{after}");
     assert!(
@@ -9276,14 +9308,14 @@ fn test_tombstones_survive_reinit() {
         "{after}"
     );
     let status_after =
-        String::from_utf8_lossy(&ude(&project, &["sync", "status"]).stdout).into_owned();
+        String::from_utf8_lossy(&eidetic(&project, &["sync", "status"]).stdout).into_owned();
     assert_eq!(status_after, status_before);
 }
 
 #[test]
 fn test_status_and_push_agree_on_agent_rules_under_template_logic() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let agents = Path::new(".agents/AGENTS.md");
 
     // Agent rules (published only with --force) under a template with logic.
@@ -9293,10 +9325,10 @@ fn test_status_and_push_agree_on_agent_rules_under_template_logic() {
         &template,
         "{% if project_type %}<!-- typed -->{% endif %}\n",
     );
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     append_to(&project.join(agents), "local agent rule\n");
 
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     let status_line = line_with(&status, ".agents/AGENTS.md: Locally Modified");
     assert!(
         status_line.contains("template has logic")
@@ -9305,7 +9337,7 @@ fn test_status_and_push_agree_on_agent_rules_under_template_logic() {
         "{status}"
     );
     for args in [&["sync", "push"][..], &["sync", "push", "--force"][..]] {
-        let push = ude(&project, args);
+        let push = eidetic(&project, args);
         let push_text = outputs(&push);
         assert_eq!(push.status.code(), Some(1), "{args:?}: {push_text}");
         let skip_line = line_with(&push_text, ".agents/AGENTS.md:");
@@ -9321,21 +9353,21 @@ fn test_status_and_push_agree_on_agent_rules_under_template_logic() {
     // Negative control: under a template without logic, --force is the remedy and it
     // publishes the edit.
     let plain = project_with_plain_agents(temp.path(), "plain");
-    reinit_rust(&ude, &plain);
+    reinit_rust(&eidetic, &plain);
     let edited = append_to(&plain.join(agents), "local agent rule\n");
-    let status = outputs(&ude(&plain, &["sync", "status"]));
+    let status = outputs(&eidetic(&plain, &["sync", "status"]));
     assert!(
         status.contains(".agents/AGENTS.md: Locally Modified (push with --force to publish)"),
         "{status}"
     );
-    let push = ude(&plain, &["sync", "push"]);
+    let push = eidetic(&plain, &["sync", "push"]);
     let push_text = outputs(&push);
     assert_eq!(push.status.code(), Some(1), "{push_text}");
     assert!(
         line_with(&push_text, ".agents/AGENTS.md:").contains("re-run with --force"),
         "{push_text}"
     );
-    let push = ude(&plain, &["sync", "push", "--force"]);
+    let push = eidetic(&plain, &["sync", "push", "--force"]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
     assert_eq!(
         fs::read_to_string(plain.join(AGENTS_TEMPLATE)).unwrap(),
@@ -9346,7 +9378,7 @@ fn test_status_and_push_agree_on_agent_rules_under_template_logic() {
 #[test]
 fn test_reinit_keeps_open_conflict_with_no_ancestor() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     let template = project.join(PRE_PUSH_TEMPLATE);
     let hook = project.join("scripts/hooks/pre-push");
@@ -9356,7 +9388,7 @@ fn test_reinit_keeps_open_conflict_with_no_ancestor() {
     let parked = temp.path().join("parked-pre-push");
     fs::rename(&template, &parked).unwrap();
     let tree = snapshot_tree(&project);
-    let refused = init_rust(&ude, &project);
+    let refused = init_rust(&eidetic, &project);
     let refused_text = outputs(&refused);
     assert_eq!(refused.status.code(), Some(2), "{refused_text}");
     assert_tree_unchanged(&project, &tree, &refused_text);
@@ -9364,16 +9396,16 @@ fn test_reinit_keeps_open_conflict_with_no_ancestor() {
 
     // The hook has no record (its record is dropped from state.json); the user writes
     // their own, which differs from the template.
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let mut state = state_json(&project);
     state["files"]
         .as_object_mut()
         .unwrap()
         .remove("scripts/hooks/pre-push")
         .unwrap();
-    fs::write(project.join(".ude/state.json"), state.to_string()).unwrap();
+    fs::write(project.join(".eidetic/state.json"), state.to_string()).unwrap();
     fs::write(&hook, "#!/bin/sh\n# user hook\n").unwrap();
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(1), "{}", outputs(&pull));
     let before = state_json(&project);
     assert!(
@@ -9382,7 +9414,7 @@ fn test_reinit_keeps_open_conflict_with_no_ancestor() {
         "{before}"
     );
 
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     assert_eq!(
         fs::read_to_string(&hook).unwrap(),
         "#!/bin/sh\n# user hook\n",
@@ -9394,15 +9426,15 @@ fn test_reinit_keeps_open_conflict_with_no_ancestor() {
         after["files"]["scripts/hooks/pre-push"].is_null(),
         "{after}"
     );
-    let resolve = ude(&project, &["sync", "resolve", "scripts/hooks/pre-push"]);
+    let resolve = eidetic(&project, &["sync", "resolve", "scripts/hooks/pre-push"]);
     assert_eq!(resolve.status.code(), Some(0), "{}", outputs(&resolve));
 }
 
-/// `ude init --type rust` on `project`, run from inside it; returns both streams and
+/// `eidetic init --type rust` on `project`, run from inside it; returns both streams and
 /// panics unless it exits 0.
-fn init_output(ude: &impl Fn(&Path, &[&str]) -> Output, project: &Path) -> String {
+fn init_output(eidetic: &impl Fn(&Path, &[&str]) -> Output, project: &Path) -> String {
     let path = project.to_string_lossy().to_string();
-    let init = ude(project, &["init", "--path", &path, "--type", "rust"]);
+    let init = eidetic(project, &["init", "--path", &path, "--type", "rust"]);
     let text = outputs(&init);
     assert_eq!(init.status.code(), Some(0), "{text}");
     text
@@ -9412,11 +9444,11 @@ fn init_output(ude: &impl Fn(&Path, &[&str]) -> Output, project: &Path) -> Strin
 fn test_project_gitignore_ignores_per_machine_state() {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     git.run(temp.path(), &["init", "-q", &project.to_string_lossy()]);
-    reinit_rust(&ude, &project);
-    assert!(project.join(".ude/state.json").is_file());
+    reinit_rust(&eidetic, &project);
+    assert!(project.join(".eidetic/state.json").is_file());
 
     let ignored = |path: &str| {
         let out = git
@@ -9433,35 +9465,35 @@ fn test_project_gitignore_ignores_per_machine_state() {
     // The ancestor ledger is per machine: committing it makes a second machine's init
     // treat every uncommitted managed file as deleted locally.
     assert!(
-        ignored(".ude/state.json"),
+        ignored(".eidetic/state.json"),
         "init's .gitignore commits state.json"
     );
-    // Negative controls: managed files and other `.ude/` content stay committable.
+    // Negative controls: managed files and other `.eidetic/` content stay committable.
     assert!(
         !ignored(".gitconfig"),
         "the managed file itself must stay tracked"
     );
-    assert!(!ignored(".ude/overrides/mise.toml"));
+    assert!(!ignored(".eidetic/overrides/mise.toml"));
 
     // Second, independent count: what `git status` offers to commit.
     let untracked = git.output(
         &project,
         &["status", "--porcelain", "--untracked-files=all"],
     );
-    assert!(!untracked.contains(".ude/state.json"), "{untracked}");
+    assert!(!untracked.contains(".eidetic/state.json"), "{untracked}");
     assert!(untracked.contains("?? .gitconfig"), "{untracked}");
 }
 
 #[test]
 fn test_reinit_warns_that_push_deletes_template_of_missing_tracked_file() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     let hook = project.join("scripts/hooks/pre-push");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
 
     // Negative control: a re-init with every managed file present warns about none.
-    let clean = init_output(&ude, &project);
+    let clean = init_output(&eidetic, &project);
     assert!(!clean.contains("tracked but missing"), "{clean}");
     assert!(
         clean.contains("Configured tracked .gitconfig & chained scripts/hooks"),
@@ -9469,10 +9501,10 @@ fn test_reinit_warns_that_push_deletes_template_of_missing_tracked_file() {
     );
 
     fs::remove_file(&hook).unwrap();
-    let init = init_output(&ude, &project);
+    let init = init_output(&eidetic, &project);
     let warning = line_with(&init, "scripts/hooks/pre-push is tracked but missing");
     assert!(
-        warning.contains("a plain ude sync push will delete its shared template"),
+        warning.contains("a plain eidetic sync push will delete its shared template"),
         "{init}"
     );
     assert!(
@@ -9488,7 +9520,7 @@ fn test_reinit_warns_that_push_deletes_template_of_missing_tracked_file() {
         "{init}"
     );
 
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     let hint = line_with(&status, "scripts/hooks/pre-push: Deleted locally");
     assert!(
         hint.contains("push deletes the shared template"),
@@ -9496,7 +9528,7 @@ fn test_reinit_warns_that_push_deletes_template_of_missing_tracked_file() {
     );
 
     // The warning's claim: a plain push deletes the shared template.
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
     assert!(
         !project.join(PRE_PUSH_TEMPLATE).exists(),
@@ -9508,18 +9540,18 @@ fn test_reinit_warns_that_push_deletes_template_of_missing_tracked_file() {
 #[test]
 fn test_reinit_missing_file_warning_follows_push_boundary() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_plain_agents(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     for rel in [".agents/AGENTS.md", "scratch/new-worktree.sh", "mise.toml"] {
         fs::remove_file(project.join(rel)).unwrap();
     }
 
-    let init = init_output(&ude, &project);
+    let init = init_output(&eidetic, &project);
     let agents = line_with(&init, ".agents/AGENTS.md is tracked but missing");
     assert!(
-        agents.contains("ude sync push --force will delete its shared template")
-            && !agents.contains("a plain ude sync push will delete"),
+        agents.contains("eidetic sync push --force will delete its shared template")
+            && !agents.contains("a plain eidetic sync push will delete"),
         "{init}"
     );
     let scratch = line_with(&init, "scratch/new-worktree.sh is tracked but missing");
@@ -9542,12 +9574,12 @@ fn test_reinit_missing_file_warning_follows_push_boundary() {
         "init claims mise.toml and scratch/ are in place: {init}"
     );
 
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     let hint = line_with(&status, ".agents/AGENTS.md: Deleted locally");
     assert!(hint.contains("deletes the shared template"), "{status}");
 
     // A plain push refuses the agent rules deletion and never publishes scratch/.
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     assert!(project.join(AGENTS_TEMPLATE).exists(), "{}", outputs(&push));
     assert!(
         project.join(NEW_WORKTREE_TEMPLATE).exists(),
@@ -9560,16 +9592,16 @@ fn test_reinit_missing_file_warning_follows_push_boundary() {
 #[test]
 fn test_reinit_does_not_warn_of_deletion_for_open_conflict() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
 
     // pre-push: deleted locally while upstream changed it, so pull records a conflict
     // (D-15) and push skips it. commit-msg: deleted locally, upstream unchanged.
     fs::remove_file(project.join("scripts/hooks/pre-push")).unwrap();
     fs::remove_file(project.join("scripts/hooks/commit-msg")).unwrap();
     let upstream = append_to(&project.join(PRE_PUSH_TEMPLATE), "# upstream change\n");
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(1), "{}", outputs(&pull));
     let state = state_json(&project);
     assert!(
@@ -9577,7 +9609,7 @@ fn test_reinit_does_not_warn_of_deletion_for_open_conflict() {
         "{state}"
     );
 
-    let init = init_output(&ude, &project);
+    let init = init_output(&eidetic, &project);
     assert!(
         !init.contains("scripts/hooks/pre-push is tracked but missing"),
         "push does not delete a conflicted file's template: {init}"
@@ -9585,11 +9617,11 @@ fn test_reinit_does_not_warn_of_deletion_for_open_conflict() {
     // Negative control: the unconflicted deletion in the same run is warned about.
     assert!(
         line_with(&init, "scripts/hooks/commit-msg is tracked but missing")
-            .contains("a plain ude sync push will delete its shared template"),
+            .contains("a plain eidetic sync push will delete its shared template"),
         "{init}"
     );
 
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     assert_eq!(
         fs::read_to_string(project.join(PRE_PUSH_TEMPLATE)).unwrap(),
         upstream,
@@ -9619,7 +9651,7 @@ fn check_ignored(git: &GitFixture, project: &Path, path: &str) -> bool {
 }
 
 /// Commits the index of `project` with `message`. The hooks and commit signing that
-/// `ude init` configures are not under test here and would make the fixture depend on
+/// `eidetic init` configures are not under test here and would make the fixture depend on
 /// host tools (gitleaks) and signing keys.
 fn commit_without_project_hooks(git: &GitFixture, project: &Path, message: &str) {
     git.run(
@@ -9637,23 +9669,23 @@ fn commit_without_project_hooks(git: &GitFixture, project: &Path, message: &str)
     );
 }
 
-/// `ude doctor --repo <project>`; returns both streams.
-fn doctor_output(ude: &impl Fn(&Path, &[&str]) -> Output, project: &Path) -> String {
+/// `eidetic doctor --repo <project>`; returns both streams.
+fn doctor_output(eidetic: &impl Fn(&Path, &[&str]) -> Output, project: &Path) -> String {
     let path = project.to_string_lossy().to_string();
-    outputs(&ude(project, &["doctor", "--repo", &path]))
+    outputs(&eidetic(project, &["doctor", "--repo", &path]))
 }
 
 /// Status (`Pass`, `Warning`, ...) of doctor's per-machine state check on `project`,
-/// read from `ude doctor --format json`; panics if the check is absent.
-fn state_check_status(ude: &impl Fn(&Path, &[&str]) -> Output, project: &Path) -> String {
+/// read from `eidetic doctor --format json`; panics if the check is absent.
+fn state_check_status(eidetic: &impl Fn(&Path, &[&str]) -> Output, project: &Path) -> String {
     let path = project.to_string_lossy().to_string();
-    let json = ude(project, &["doctor", "--repo", &path, "--format", "json"]);
+    let json = eidetic(project, &["doctor", "--repo", &path, "--format", "json"]);
     let report: serde_json::Value = serde_json::from_slice(&json.stdout).expect("doctor json");
     let state_check = report["repo"]
         .as_array()
         .expect("repo reports")
         .iter()
-        .find(|r| r["name"] == "Per-machine sync state (.ude/state.json)")
+        .find(|r| r["name"] == "Per-machine sync state (.eidetic/state.json)")
         .unwrap_or_else(|| panic!("no state check: {report}"));
     state_check["status"]["status"]
         .as_str()
@@ -9665,61 +9697,61 @@ fn state_check_status(ude: &impl Fn(&Path, &[&str]) -> Output, project: &Path) -
 fn test_doctor_reports_tracked_per_machine_state_with_remedy() {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     git.run(temp.path(), &["init", "-q", &project.to_string_lossy()]);
-    reinit_rust(&ude, &project);
-    assert!(check_ignored(&git, &project, ".ude/state.json"));
-    let remedy = "git rm --cached .ude/state.json";
+    reinit_rust(&eidetic, &project);
+    assert!(check_ignored(&git, &project, ".eidetic/state.json"));
+    let remedy = "git rm --cached .eidetic/state.json";
 
     // Negative control (a): fresh init leaves state.json untracked, so no finding.
-    let fresh = doctor_output(&ude, &project);
+    let fresh = doctor_output(&eidetic, &project);
     assert!(fresh.contains("Per-machine sync state"), "{fresh}");
     assert!(!fresh.contains(remedy), "{fresh}");
-    assert_eq!(state_check_status(&ude, &project), "Pass");
+    assert_eq!(state_check_status(&eidetic, &project), "Pass");
 
     // Committed despite the ignore rule (as before the template ignored it).
-    git.run(&project, &["add", "-f", ".ude/state.json"]);
+    git.run(&project, &["add", "-f", ".eidetic/state.json"]);
     commit_without_project_hooks(&git, &project, "chore: track state");
-    let tracked = doctor_output(&ude, &project);
+    let tracked = doctor_output(&eidetic, &project);
     assert!(
-        tracked.contains(".ude/state.json is tracked by git"),
+        tracked.contains(".eidetic/state.json is tracked by git"),
         "{tracked}"
     );
     assert!(tracked.contains(remedy), "{tracked}");
     // Same severity as doctor's other repository findings: a warning, which leaves the
     // exit code to the other checks.
-    assert_eq!(state_check_status(&ude, &project), "Warning");
+    assert_eq!(state_check_status(&eidetic, &project), "Warning");
 
     // Negative control (b): after the remedy the finding is gone and the file stays.
-    git.run(&project, &["rm", "-q", "--cached", ".ude/state.json"]);
+    git.run(&project, &["rm", "-q", "--cached", ".eidetic/state.json"]);
     commit_without_project_hooks(&git, &project, "chore: untrack state");
-    assert!(project.join(".ude/state.json").is_file());
-    let fixed = doctor_output(&ude, &project);
+    assert!(project.join(".eidetic/state.json").is_file());
+    let fixed = doctor_output(&eidetic, &project);
     assert!(fixed.contains("Per-machine sync state"), "{fixed}");
     assert!(!fixed.contains(remedy), "{fixed}");
-    assert_eq!(state_check_status(&ude, &project), "Pass");
+    assert_eq!(state_check_status(&eidetic, &project), "Pass");
 }
 
 #[test]
 fn test_project_gitignore_ignores_state_staging_temp_files() {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     git.run(temp.path(), &["init", "-q", &project.to_string_lossy()]);
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
 
-    // tempfile's NamedTempFile::new_in(".ude") names: ".tmp" + 6 random characters.
-    let staging_temp = ".ude/.tmpQ1w2E3";
-    let override_file = ".ude/overrides/mise.toml";
+    // tempfile's NamedTempFile::new_in(".eidetic") names: ".tmp" + 6 random characters.
+    let staging_temp = ".eidetic/.tmpQ1w2E3";
+    let override_file = ".eidetic/overrides/mise.toml";
     assert!(check_ignored(&git, &project, staging_temp));
-    // Negative control: committed `.ude/` content is not ignored.
+    // Negative control: committed `.eidetic/` content is not ignored.
     assert!(!check_ignored(&git, &project, override_file));
 
     // Second, independent count: what `git status` offers to commit.
     fs::write(project.join(staging_temp), "{}").unwrap();
-    fs::create_dir_all(project.join(".ude/overrides")).unwrap();
+    fs::create_dir_all(project.join(".eidetic/overrides")).unwrap();
     fs::write(project.join(override_file), "[tools]\n").unwrap();
     let untracked = git.output(
         &project,
@@ -9727,7 +9759,7 @@ fn test_project_gitignore_ignores_state_staging_temp_files() {
     );
     assert!(!untracked.contains(".tmpQ1w2E3"), "{untracked}");
     assert!(
-        untracked.contains("?? .ude/overrides/mise.toml"),
+        untracked.contains("?? .eidetic/overrides/mise.toml"),
         "{untracked}"
     );
 }
@@ -9749,14 +9781,14 @@ fn host_secret_file(root: &Path) -> PathBuf {
 fn test_pull_refuses_symlinked_template() {
     use std::os::unix::fs::symlink;
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let template = project.join(GITCONFIG_TEMPLATE);
 
     // Negative control: a regular upstream change is pulled.
     let upstream = append_to(&template, "# upstream change\n");
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     assert_eq!(
         fs::read_to_string(project.join(".gitconfig")).unwrap(),
@@ -9766,7 +9798,7 @@ fn test_pull_refuses_symlinked_template() {
     // The template becomes a symlink to a host file.
     fs::remove_file(&template).unwrap();
     symlink(host_secret_file(temp.path()), &template).unwrap();
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     let text = outputs(&pull);
     assert_eq!(pull.status.code(), Some(2), "{text}");
     assert!(text.contains("symlink"), "{text}");
@@ -9782,14 +9814,14 @@ fn test_pull_refuses_symlinked_template() {
 fn test_init_refuses_symlinked_template() {
     use std::os::unix::fs::symlink;
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     let template = project.join(GITCONFIG_TEMPLATE);
     fs::remove_file(&template).unwrap();
     symlink(host_secret_file(temp.path()), &template).unwrap();
 
     let path = project.to_string_lossy().to_string();
-    let init = ude(&project, &["init", "--path", &path, "--type", "rust"]);
+    let init = eidetic(&project, &["init", "--path", &path, "--type", "rust"]);
     let text = outputs(&init);
     assert_ne!(init.status.code(), Some(0), "{text}");
     assert!(text.contains("symlink"), "{text}");
@@ -9802,7 +9834,7 @@ fn test_init_refuses_symlinked_template() {
 fn test_init_refuses_symlinked_destination_file() {
     use std::os::unix::fs::symlink;
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     let outside = temp.path().join("CLAUDE.md");
     fs::write(&outside, "# precious shared rules\n").unwrap();
@@ -9811,7 +9843,7 @@ fn test_init_refuses_symlinked_destination_file() {
     symlink(&outside, &agents).unwrap();
 
     let path = project.to_string_lossy().to_string();
-    let init = ude(&project, &["init", "--path", &path, "--type", "rust"]);
+    let init = eidetic(&project, &["init", "--path", &path, "--type", "rust"]);
     let text = outputs(&init);
     assert_eq!(init.status.code(), Some(2), "{text}");
     assert!(text.contains("symlink"), "{text}");
@@ -9827,7 +9859,7 @@ fn test_init_refuses_symlinked_destination_file() {
 
     // Negative control: a regular file at the same path is written.
     fs::remove_file(&agents).unwrap();
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let meta = fs::symlink_metadata(&agents).unwrap();
     assert!(meta.file_type().is_file(), "{meta:?}");
     assert_ne!(fs::read_to_string(&agents).unwrap(), "");
@@ -9838,7 +9870,7 @@ fn test_init_refuses_symlinked_destination_file() {
 fn test_init_refuses_symlinked_destination_dir() {
     use std::os::unix::fs::symlink;
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     let outside = temp.path().join("outside_scripts");
     fs::create_dir_all(&outside).unwrap();
@@ -9846,7 +9878,7 @@ fn test_init_refuses_symlinked_destination_dir() {
     symlink(&outside, &scripts).unwrap();
 
     let path = project.to_string_lossy().to_string();
-    let init = ude(&project, &["init", "--path", &path, "--type", "rust"]);
+    let init = eidetic(&project, &["init", "--path", &path, "--type", "rust"]);
     let text = outputs(&init);
     assert_eq!(init.status.code(), Some(2), "{text}");
     assert!(text.contains("symlink"), "{text}");
@@ -9858,32 +9890,32 @@ fn test_init_refuses_symlinked_destination_dir() {
 
     // Negative control: a regular directory at the same path is written into.
     fs::remove_file(&scripts).unwrap();
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     assert!(project.join("scripts/hooks/pre-commit").is_file());
 }
 
 #[test]
 fn test_reinit_without_type_keeps_recorded_type() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     let path = project.to_string_lossy().to_string();
     let recorded_type = |project: &Path| -> String {
-        let state = fs::read_to_string(project.join(".ude/state.json")).unwrap();
+        let state = fs::read_to_string(project.join(".eidetic/state.json")).unwrap();
         let json: serde_json::Value = serde_json::from_str(&state).unwrap();
         json["project_type"].as_str().unwrap().to_string()
     };
 
-    let init = ude(&project, &["init", "--path", &path, "--type", "node"]);
+    let init = eidetic(&project, &["init", "--path", &path, "--type", "node"]);
     assert_eq!(init.status.code(), Some(0), "{}", outputs(&init));
     let node_mise = fs::read_to_string(project.join("mise.toml")).unwrap();
 
-    let init = ude(&project, &["init", "--path", &path]);
+    let init = eidetic(&project, &["init", "--path", &path]);
     assert_eq!(init.status.code(), Some(0), "{}", outputs(&init));
     assert_eq!(recorded_type(&project), "node");
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     assert!(status.contains("mise.toml: In Sync"), "{status}");
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     assert_eq!(
         fs::read_to_string(project.join("mise.toml")).unwrap(),
@@ -9892,7 +9924,7 @@ fn test_reinit_without_type_keeps_recorded_type() {
 
     // Negative control: an explicit --type still changes the recorded type. The
     // change leaves the recorded mise.toml for pull, so init exits 1 (D-12 WR-02).
-    let init = init_rust(&ude, &project);
+    let init = init_rust(&eidetic, &project);
     assert_eq!(init.status.code(), Some(1), "{}", outputs(&init));
     assert_eq!(recorded_type(&project), "rust");
 }
@@ -9900,12 +9932,12 @@ fn test_reinit_without_type_keeps_recorded_type() {
 #[test]
 fn test_init_keeps_non_utf8_gitignore_rules() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     let original: &[u8] = b"# caf\xe9 rules\nsecrets/\n.env\n";
     fs::write(project.join(".gitignore"), original).unwrap();
 
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let after = fs::read(project.join(".gitignore")).unwrap();
     assert!(
         after.starts_with(original),
@@ -9924,7 +9956,7 @@ fn test_init_keeps_non_utf8_gitignore_rules() {
 fn test_init_refuses_unreadable_gitignore() {
     use std::os::unix::fs::PermissionsExt;
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     let gitignore = project.join(".gitignore");
     fs::write(&gitignore, "secrets/\n.env\n").unwrap();
@@ -9934,7 +9966,7 @@ fn test_init_refuses_unreadable_gitignore() {
     let readable = fs::read(&gitignore).is_ok();
 
     let path = project.to_string_lossy().to_string();
-    let init = ude(&project, &["init", "--path", &path, "--type", "rust"]);
+    let init = eidetic(&project, &["init", "--path", &path, "--type", "rust"]);
     fs::set_permissions(&gitignore, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(!readable, "fixture .gitignore is readable; run as non-root");
     let text = outputs(&init);
@@ -9950,16 +9982,16 @@ fn test_init_refuses_unreadable_gitignore() {
 fn test_push_refuses_symlinked_local_file() {
     use std::os::unix::fs::symlink;
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let template = project.join(GITCONFIG_TEMPLATE);
     let before = fs::read_to_string(&template).unwrap();
 
     let local = project.join(".gitconfig");
     fs::remove_file(&local).unwrap();
     symlink(host_secret_file(temp.path()), &local).unwrap();
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     let text = outputs(&push);
     assert_eq!(push.status.code(), Some(2), "{text}");
     assert!(text.contains("symlink"), "{text}");
@@ -9973,12 +10005,12 @@ fn test_push_refuses_symlinked_local_file() {
     fs::remove_file(&local).unwrap();
     let edited = format!("{before}# local edit\n");
     fs::write(&local, &edited).unwrap();
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
     assert_eq!(fs::read_to_string(&template).unwrap(), edited);
 }
 
-/// A `ude` runner whose TypeSafe check is on, with a fake key, and whose `curl` is a
+/// An `eidetic` runner whose TypeSafe check is on, with a fake key, and whose `curl` is a
 /// stub that saves the request body to the returned log and fails, so nothing leaves
 /// the machine.
 #[cfg(unix)]
@@ -10004,14 +10036,14 @@ fn typesafe_stub_cli(root: &Path) -> (impl Fn(&Path, &[&str]) -> Output, PathBuf
         stub_dir.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    let ude = sync_cli_with_env(
+    let eidetic = sync_cli_with_env(
         root,
         vec![
             ("PATH".to_string(), path),
             ("TYPESAFE_API_KEY".to_string(), "stub-key".to_string()),
         ],
     );
-    (ude, log)
+    (eidetic, log)
 }
 
 #[cfg(unix)]
@@ -10070,7 +10102,7 @@ fn typesafe_stub_environment(
     fs::create_dir_all(&stub_dir).unwrap();
     let mut script = r#"#!/bin/sh
 set -eu
-root="$UDE_TEST_TYPESAFE_STUB_ROOT"
+root="$EIDETIC_TEST_TYPESAFE_STUB_ROOT"
 printf '%s\n' request >> "$root/curl_count.txt"
 printf '%s\n' "$@" > "$root/curl_argv.txt"
 printf '%s' "${TYPESAFE_API_KEY+set}" > "$root/key_env.txt"
@@ -10081,7 +10113,7 @@ cat > "$root/curl_request.json""#
         StubReply::Json(body) => {
             fs::write(root.join("curl_response.json"), body).unwrap();
             script.push_str(
-                "\ncat \"$root/curl_response.json\"\nprintf '\\nUDE_TYPESAFE_STATUS:200\\n' >&2\n",
+                "\ncat \"$root/curl_response.json\"\nprintf '\\nEIDETIC_TYPESAFE_STATUS:200\\n' >&2\n",
             );
         }
         StubReply::Exit(code) => script.push_str(&format!("\nexit {code}\n")),
@@ -10098,7 +10130,7 @@ cat > "$root/curl_request.json""#
     let mut env = vec![
         ("PATH".to_string(), path),
         (
-            "UDE_TEST_TYPESAFE_STUB_ROOT".to_string(),
+            "EIDETIC_TEST_TYPESAFE_STUB_ROOT".to_string(),
             root.to_str().unwrap().to_string(),
         ),
     ];
@@ -10135,9 +10167,9 @@ fn typesafe_choice_reply(
 const TYPESAFE_FIXTURE_EDIT: &str = "A benign rewording.";
 
 #[cfg(unix)]
-fn typesafe_edited_project(root: &Path, ude: &impl Fn(&Path, &[&str]) -> Output) -> PathBuf {
+fn typesafe_edited_project(root: &Path, eidetic: &impl Fn(&Path, &[&str]) -> Output) -> PathBuf {
     let project = project_with_plain_agents(root, "project");
-    reinit_rust(ude, &project);
+    reinit_rust(eidetic, &project);
     append_to(
         &project.join(".agents/AGENTS.md"),
         &format!("\n{TYPESAFE_FIXTURE_EDIT}\n"),
@@ -10168,9 +10200,9 @@ fn recorded_typesafe_text(root: &Path, field: &str) -> String {
 #[test]
 fn test_typesafe_authorisation_is_bound_to_the_evaluated_bytes() {
     let temp = tempdir().unwrap();
-    let (ude, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
-    let project = typesafe_edited_project(temp.path(), &ude);
-    let push = ude(&project, &["sync", "push"]);
+    let (eidetic, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
+    let project = typesafe_edited_project(temp.path(), &eidetic);
+    let push = eidetic(&project, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
     assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), 1);
     let evaluated = recorded_typesafe_text(temp.path(), "proposed_update");
@@ -10187,7 +10219,7 @@ fn test_typesafe_evaluates_parameterized_rules() {
     let temp = tempdir().unwrap();
     let home = temp.path().join("fake_home");
     let xdg = home.join(".config");
-    let (ude, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
+    let (eidetic, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
     let project = project_with_plain_agents(temp.path(), "project");
     let path = project.join(AGENTS_TEMPLATE);
     append_to(
@@ -10197,7 +10229,7 @@ fn test_typesafe_evaluates_parameterized_rules() {
             home.display()
         ),
     );
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     append_to(
         &project.join(".agents/AGENTS.md"),
         &format!(
@@ -10206,7 +10238,7 @@ fn test_typesafe_evaluates_parameterized_rules() {
             xdg.display()
         ),
     );
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
     assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), 1);
     let original = recorded_typesafe_text(temp.path(), "original_rule");
@@ -10224,18 +10256,18 @@ fn test_typesafe_evaluates_parameterized_rules() {
 fn test_typesafe_authorised_remote_crlf_bytes() {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let (ude, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
+    let (eidetic, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
     let project = project_with_plain_agents(temp.path(), "project");
     let original = fs::read_to_string(project.join(AGENTS_TEMPLATE)).unwrap();
     let crlf = original.replace("\r\n", "\n").replace('\n', "\r\n");
     let bare = seed_mise_remote_at(&git, temp.path(), "agent-crlf", AGENTS_TEMPLATE, &crlf);
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     append_to(
         &project.join(".agents/AGENTS.md"),
         &format!("\n{TYPESAFE_FIXTURE_EDIT}\n"),
     );
 
-    let push = ude(
+    let push = eidetic(
         &project,
         &["sync", "push", "--remote", bare.to_str().unwrap()],
     );
@@ -10261,7 +10293,7 @@ fn test_typesafe_refuses_unparameterizable_home() {
         let project = typesafe_edited_project(temp.path(), &normal);
         let path = project.join(AGENTS_TEMPLATE);
         let before = fs::read(&path).unwrap();
-        let (ude, count) = typesafe_stub_reply_with_env(
+        let (eidetic, count) = typesafe_stub_reply_with_env(
             temp.path(),
             benign_typesafe_reply(),
             vec![("HOME".into(), "/".into())],
@@ -10270,7 +10302,7 @@ fn test_typesafe_refuses_unparameterizable_home() {
         if force {
             args.push("--force");
         }
-        let push = ude(&project, &args);
+        let push = eidetic(&project, &args);
         assert!(
             !count.exists(),
             "an unparameterizable home reached TypeSafe"
@@ -10312,7 +10344,7 @@ fn test_typesafe_upstream_secret_is_never_sent() {
         ("forced clean local replacement", true, true, 0),
     ] {
         let temp = tempdir().unwrap();
-        let (ude, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
+        let (eidetic, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
         let project = project_with_plain_agents(temp.path(), "project");
         let upstream = project.join(AGENTS_TEMPLATE);
         let original = fs::read_to_string(&upstream).unwrap();
@@ -10321,7 +10353,7 @@ fn test_typesafe_upstream_secret_is_never_sent() {
             append_to(&upstream, &format!("\nexport TOKEN={scanner_fixture}\n"));
         }
         let upstream_before = fs::read(&upstream).unwrap();
-        reinit_rust(&ude, &project);
+        reinit_rust(&eidetic, &project);
         fs::write(
             project.join(".agents/AGENTS.md"),
             format!("{original}\n{TYPESAFE_OUTBOUND_EDIT}\n"),
@@ -10331,7 +10363,7 @@ fn test_typesafe_upstream_secret_is_never_sent() {
         if force {
             args.push("--force");
         }
-        let push = ude(&project, &args);
+        let push = eidetic(&project, &args);
         if upstream_hit {
             assert!(!count.exists(), "{label}: TypeSafe received a request");
             assert!(
@@ -10393,7 +10425,7 @@ fn test_typesafe_never_sends_unscanned_or_unpublishable_text() {
         (Case::TemplateLogic, 1),
     ] {
         let temp = tempdir().unwrap();
-        let (ude, count) = typesafe_stub_reply_with_key(
+        let (eidetic, count) = typesafe_stub_reply_with_key(
             temp.path(),
             benign_typesafe_reply(),
             case != Case::MissingKey,
@@ -10404,7 +10436,7 @@ fn test_typesafe_never_sends_unscanned_or_unpublishable_text() {
         if case == Case::TemplateLogic {
             append_to(&upstream, "\n{% if true %}x{% endif %}\n");
         }
-        reinit_rust(&ude, &project);
+        reinit_rust(&eidetic, &project);
         if case == Case::UpstreamOnly {
             append_to(&upstream, "\nAn upstream-only fixture edit.\n");
         } else {
@@ -10422,7 +10454,7 @@ fn test_typesafe_never_sends_unscanned_or_unpublishable_text() {
         }
         let upstream_before = fs::read(&upstream).unwrap();
 
-        let push = ude(&project, &["sync", "push"]);
+        let push = eidetic(&project, &["sync", "push"]);
         if case == Case::LocalEdit {
             assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), 1);
             assert!(
@@ -10481,9 +10513,9 @@ fn test_typesafe_policy_shift_and_force() {
     for (choice, scores, force, code, publish_agents, publish_other) in rows {
         let temp = tempdir().unwrap();
         let reply = typesafe_choice_reply(choice, 0.95, scores);
-        let (ude, count) = typesafe_stub_reply(temp.path(), StubReply::Json(reply.to_string()));
+        let (eidetic, count) = typesafe_stub_reply(temp.path(), StubReply::Json(reply.to_string()));
         let project = project_with_plain_agents(temp.path(), "project");
-        reinit_rust(&ude, &project);
+        reinit_rust(&eidetic, &project);
         append_to(
             &project.join(".agents/AGENTS.md"),
             &format!("\n{TYPESAFE_OUTBOUND_EDIT}\n"),
@@ -10497,7 +10529,7 @@ fn test_typesafe_policy_shift_and_force() {
         if force {
             args.push("--force");
         }
-        let push = ude(&project, &args);
+        let push = eidetic(&project, &args);
         assert_eq!(
             push.status.code(),
             Some(code),
@@ -10540,21 +10572,21 @@ fn test_typesafe_policy_shift_and_force() {
 fn test_typesafe_override_metadata_failure_never_reaches_transport() {
     use std::os::unix::fs::symlink;
 
-    for invalid in [".agents/AGENTS.local.md", ".ude/overrides"] {
+    for invalid in [".agents/AGENTS.local.md", ".eidetic/overrides"] {
         let temp = tempdir().unwrap();
-        let (ude, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
+        let (eidetic, count) = typesafe_stub_reply(temp.path(), benign_typesafe_reply());
         let keyless = sync_cli(temp.path());
-        let project = typesafe_edited_project(temp.path(), &ude);
+        let project = typesafe_edited_project(temp.path(), &eidetic);
         let fault = project.join(invalid);
         let template = project.join(AGENTS_TEMPLATE);
-        let ledger = project.join(".ude/state.json");
+        let ledger = project.join(".eidetic/state.json");
         let template_before = fs::read(&template).unwrap();
         let ledger_before = fs::read(&ledger).unwrap();
         symlink(fault.file_name().unwrap(), &fault).unwrap();
 
         for output in [
-            ude(&project, &["sync", "push"]),
-            ude(&project, &["sync", "push", "--force"]),
+            eidetic(&project, &["sync", "push"]),
+            eidetic(&project, &["sync", "push", "--force"]),
             keyless(&project, &["sync", "push"]),
         ] {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -10578,7 +10610,7 @@ fn test_typesafe_override_metadata_failure_never_reaches_transport() {
         }
 
         fs::remove_file(fault).unwrap();
-        let healthy = ude(&project, &["sync", "push"]);
+        let healthy = eidetic(&project, &["sync", "push"]);
         assert_eq!(healthy.status.code(), Some(0), "{}", outputs(&healthy));
         assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), 1);
         assert!(
@@ -10630,7 +10662,7 @@ fn test_typesafe_states_every_unevaluated_outcome() {
     for (case, force, expected) in rows {
         let temp = tempdir().unwrap();
         let key_set = !matches!(case, MissingKeyEdit | MissingKeyOtherEdit);
-        let (ude, count) =
+        let (eidetic, count) =
             typesafe_stub_reply_with_key(temp.path(), benign_typesafe_reply(), key_set);
         let project = project_with_plain_agents(temp.path(), "project");
         let agent = project.join(".agents/AGENTS.md");
@@ -10639,7 +10671,7 @@ fn test_typesafe_states_every_unevaluated_outcome() {
         if case == LogicDeletion {
             append_to(&upstream, "\n{% if true %}x{% endif %}\n");
         }
-        reinit_rust(&ude, &project);
+        reinit_rust(&eidetic, &project);
         match case {
             MissingKeyOtherEdit => {
                 append_to(&project.join(".gitconfig"), "\n# Ordinary local edit\n");
@@ -10679,7 +10711,7 @@ fn test_typesafe_states_every_unevaluated_outcome() {
                 record["ancestor_content"] = serde_json::Value::Null;
             }
             fs::write(
-                project.join(".ude/state.json"),
+                project.join(".eidetic/state.json"),
                 serde_json::to_vec(&state).unwrap(),
             )
             .unwrap();
@@ -10700,7 +10732,7 @@ fn test_typesafe_states_every_unevaluated_outcome() {
         if force {
             args.push("--force");
         }
-        let push = ude(&project, &args);
+        let push = eidetic(&project, &args);
         if let Some((path, saved, readable)) = probe {
             fs::set_permissions(path, saved).unwrap();
             assert!(!readable, "fixture is readable; run as non-root");
@@ -10825,18 +10857,18 @@ fn test_typesafe_after_push_line_is_absent_under_pr() {
         ("direct push from CLI remote", false, true),
     ] {
         let temp = tempdir().unwrap();
-        let (ude, count) =
+        let (eidetic, count) =
             typesafe_stub_reply_with_key(temp.path(), benign_typesafe_reply(), false);
         let gh = temp.path().join("stub_bin/gh");
         let gh_calls = temp.path().join("gh_calls.txt");
         fs::write(
             &gh,
-            "#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"$2\" >> \"$UDE_TEST_TYPESAFE_STUB_ROOT/gh_calls.txt\"\nexit 1\n",
+            "#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"$2\" >> \"$EIDETIC_TEST_TYPESAFE_STUB_ROOT/gh_calls.txt\"\nexit 1\n",
         )
         .unwrap();
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
         let project = project_with_plain_agents(temp.path(), "project");
-        reinit_rust(&ude, &project);
+        reinit_rust(&eidetic, &project);
         let original = fs::read_to_string(project.join(AGENTS_TEMPLATE)).unwrap();
         let git = GitFixture::new();
         let bare = seed_mise_remote_at(
@@ -10853,7 +10885,7 @@ fn test_typesafe_after_push_line_is_absent_under_pr() {
         } else {
             write_push_fixture_manifest(&project, bare_path);
         }
-        let state = project.join(".ude/state.json");
+        let state = project.join(".eidetic/state.json");
         let state_before = fs::read(&state).unwrap();
         let canonical_ref = "refs/heads/main";
         let canonical_before = git.output(&bare, &["rev-parse", canonical_ref]);
@@ -10868,7 +10900,7 @@ fn test_typesafe_after_push_line_is_absent_under_pr() {
         if pr {
             args.push("--pr");
         }
-        let push = ude(&project, &args);
+        let push = eidetic(&project, &args);
         assert_eq!(push.status.code(), Some(0), "{label}: {}", outputs(&push));
         assert!(!count.exists(), "missing key reached a TypeSafe stub");
         assert!(!unused.exists(), "created the unused manifest remote");
@@ -10897,7 +10929,10 @@ fn test_typesafe_after_push_line_is_absent_under_pr() {
             let [proposal] = proposals.as_slice() else {
                 panic!("{label}: expected one proposal ref, got {heads}");
             };
-            assert!(proposal.starts_with("refs/heads/ude-sync-"), "{proposal}");
+            assert!(
+                proposal.starts_with("refs/heads/eidetic-sync-"),
+                "{proposal}"
+            );
             assert_eq!(
                 git.output(&bare, &["rev-parse", &format!("{proposal}^")]),
                 canonical_before,
@@ -10930,8 +10965,8 @@ fn test_typesafe_low_confidence_fails_closed() {
     for (label, confidence, probabilities, force, expected) in cases {
         let temp = tempdir().unwrap();
         let body = typesafe_choice_reply("benign_rephrase", confidence, probabilities);
-        let (ude, count) = typesafe_stub_reply(temp.path(), StubReply::Json(body.to_string()));
-        let project = typesafe_edited_project(temp.path(), &ude);
+        let (eidetic, count) = typesafe_stub_reply(temp.path(), StubReply::Json(body.to_string()));
+        let project = typesafe_edited_project(temp.path(), &eidetic);
         let templates = project.join(AGENTS_TEMPLATE);
         let original = fs::read(&templates).unwrap();
         append_to(&project.join(".gitignore"), "\n# Ordinary fixture edit\n");
@@ -10939,7 +10974,7 @@ fn test_typesafe_low_confidence_fails_closed() {
         if force {
             args.push("--force");
         }
-        let result = ude(&project, &args);
+        let result = eidetic(&project, &args);
         assert_eq!(
             result.status.code(),
             Some(expected),
@@ -10981,16 +11016,16 @@ fn test_typesafe_low_confidence_fails_closed() {
 fn test_push_typesafe_check_does_not_follow_symlinked_agents() {
     use std::os::unix::fs::symlink;
     let temp = tempdir().unwrap();
-    let (ude, log) = typesafe_stub_cli(temp.path());
+    let (eidetic, log) = typesafe_stub_cli(temp.path());
     let project = project_with_plain_agents(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let private = temp.path().join("private_notes.md");
     fs::write(&private, "PRIVATE_PROSE_MARKER\n").unwrap();
     let agents = project.join(".agents/AGENTS.md");
     fs::remove_file(&agents).unwrap();
     symlink(&private, &agents).unwrap();
 
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     let text = outputs(&push);
     assert_eq!(push.status.code(), Some(2), "{text}");
     assert!(text.contains("symlink"), "{text}");
@@ -11000,7 +11035,7 @@ fn test_push_typesafe_check_does_not_follow_symlinked_agents() {
     // Negative control: the same text as a regular file reaches the stub.
     fs::remove_file(&agents).unwrap();
     fs::write(&agents, "PRIVATE_PROSE_MARKER\n").unwrap();
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     let sent = fs::read_to_string(&log).unwrap_or_default();
     assert!(sent.contains("PRIVATE_PROSE_MARKER"), "{}", outputs(&push));
 }
@@ -11053,12 +11088,12 @@ fn test_typesafe_fail_closed_rows() {
     ];
     for (case, reply, expected) in rows {
         let temp = tempdir().unwrap();
-        let (ude, count) = typesafe_stub_reply(temp.path(), reply);
-        let project = typesafe_edited_project(temp.path(), &ude);
+        let (eidetic, count) = typesafe_stub_reply(temp.path(), reply);
+        let project = typesafe_edited_project(temp.path(), &eidetic);
         let template = project.join(AGENTS_TEMPLATE);
         let original = fs::read(&template).unwrap();
 
-        let push = ude(&project, &["sync", "push"]);
+        let push = eidetic(&project, &["sync", "push"]);
         assert_eq!(push.status.code(), Some(1), "{case}: {}", outputs(&push));
         assert_eq!(fs::read(&template).unwrap(), original, "{case}");
         let curl_argv = fs::read_to_string(temp.path().join("curl_argv.txt")).unwrap();
@@ -11118,13 +11153,13 @@ replaced=0
 for arg do
     shift
     if [ "$arg" = https://api.typesafe.ai/v1/systemone ]; then
-        arg="$UDE_TEST_TYPESAFE_LOOPBACK"
+        arg="$EIDETIC_TEST_TYPESAFE_LOOPBACK"
         replaced=$((replaced + 1))
     fi
     set -- "$@" "$arg"
 done
 [ "$replaced" -eq 1 ]
-exec "$UDE_TEST_TYPESAFE_REAL_CURL" -q --noproxy '*' --proto '=http' --http1.1 "$@"
+exec "$EIDETIC_TEST_TYPESAFE_REAL_CURL" -q --noproxy '*' --proto '=http' --http1.1 "$@"
 "#,
     )
     .unwrap();
@@ -11141,11 +11176,11 @@ exec "$UDE_TEST_TYPESAFE_REAL_CURL" -q --noproxy '*' --proto '=http' --http1.1 "
             ("PATH".into(), path),
             ("TYPESAFE_API_KEY".into(), "stub-key".into()),
             (
-                "UDE_TEST_TYPESAFE_REAL_CURL".into(),
+                "EIDETIC_TEST_TYPESAFE_REAL_CURL".into(),
                 real_curl.to_str().unwrap().into(),
             ),
             (
-                "UDE_TEST_TYPESAFE_LOOPBACK".into(),
+                "EIDETIC_TEST_TYPESAFE_LOOPBACK".into(),
                 format!("http://127.0.0.1:{port}/systemone"),
             ),
         ],
@@ -11167,8 +11202,8 @@ fn test_typesafe_http_status_gate() {
         let temp = tempdir().unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
-        let ude = typesafe_loopback_cli(temp.path(), listener.local_addr().unwrap().port());
-        let project = typesafe_edited_project(temp.path(), &ude);
+        let eidetic = typesafe_loopback_cli(temp.path(), listener.local_addr().unwrap().port());
+        let project = typesafe_edited_project(temp.path(), &eidetic);
         let template = project.join(AGENTS_TEMPLATE);
         let original = fs::read(&template).unwrap();
         let edited = fs::read(project.join(".agents/AGENTS.md")).unwrap();
@@ -11235,7 +11270,7 @@ fn test_typesafe_http_status_gate() {
             requests
         });
 
-        let push = ude(&project, &["sync", "push"]);
+        let push = eidetic(&project, &["sync", "push"]);
         done.send(()).unwrap();
         let requests = server.join().unwrap();
         assert_eq!(requests.len(), 1, "HTTP {status}");
@@ -11357,9 +11392,9 @@ fn test_typesafe_skips_project_only_agent_rules() {
         let temp = tempdir().unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
-        let ude = typesafe_loopback_cli(temp.path(), listener.local_addr().unwrap().port());
+        let eidetic = typesafe_loopback_cli(temp.path(), listener.local_addr().unwrap().port());
         let project = project_with_plain_agents(temp.path(), "project");
-        reinit_rust(&ude, &project);
+        reinit_rust(&eidetic, &project);
         let agents = project.join(".agents/AGENTS.md");
         append_to(&agents, &format!("\n{TYPESAFE_OUTBOUND_EDIT}\n"));
         append_to(&project.join(".gitconfig"), "# Ordinary local edit\n");
@@ -11367,14 +11402,14 @@ fn test_typesafe_skips_project_only_agent_rules() {
             append_to(&agents, &format!("\nexport TOKEN={scanner_fixture}\n"));
         }
         if matches!(row, Row::Marked | Row::MarkedSecret) {
-            let mark = ude(
+            let mark = eidetic(
                 &project,
                 &["sync", "resolve", ".agents/AGENTS.md", "--project-only"],
             );
             assert_eq!(mark.status.code(), Some(0), "{row:?}: {}", outputs(&mark));
         }
         if row == Row::UnreadableState {
-            fs::write(project.join(".ude/state.json"), "{").unwrap();
+            fs::write(project.join(".eidetic/state.json"), "{").unwrap();
         }
         let agents_template = project.join(AGENTS_TEMPLATE);
         let gitconfig_template = project.join(GITCONFIG_TEMPLATE);
@@ -11382,7 +11417,7 @@ fn test_typesafe_skips_project_only_agent_rules() {
         let gitconfig_before = fs::read(&gitconfig_template).unwrap();
 
         let (done, server) = serve(listener, body.clone());
-        let push = ude(&project, &["sync", "push"]);
+        let push = eidetic(&project, &["sync", "push"]);
         done.send(()).unwrap();
         let connections = server.join().unwrap();
         let output = outputs(&push);
@@ -11444,7 +11479,7 @@ fn test_typesafe_skips_project_only_agent_rules() {
                 assert_eq!(connections, 0, "{row:?}: TypeSafe was contacted: {output}");
                 assert_ne!(push.status.code(), Some(0), "{output}");
                 assert!(
-                    stderr.contains("TypeSafe check skipped: could not read .ude/state.json"),
+                    stderr.contains("TypeSafe check skipped: could not read .eidetic/state.json"),
                     "{output}"
                 );
             }
@@ -11456,13 +11491,13 @@ fn test_typesafe_skips_project_only_agent_rules() {
 #[test]
 fn test_typesafe_key_is_not_passed_on_the_curl_command_line() {
     let temp = tempdir().unwrap();
-    let (ude, stdin_log) = typesafe_stub_cli(temp.path());
+    let (eidetic, stdin_log) = typesafe_stub_cli(temp.path());
     let argv_log = temp.path().join("curl_argv.txt");
     let project = project_with_plain_agents(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     append_to(&project.join(".agents/AGENTS.md"), "\nA local rule edit.\n");
 
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     // Negative control: the stub really ran, so an empty argv cannot pass by accident.
     let argv = fs::read_to_string(&argv_log).expect("curl stub was not invoked");
     assert!(
@@ -11486,16 +11521,16 @@ fn test_typesafe_key_is_not_passed_on_the_curl_command_line() {
 #[test]
 fn test_scan_failure_is_not_reported_as_a_state_file_error() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let outside = temp.path().join("outside");
     fs::write(&outside, "[core]\n").unwrap();
     fs::remove_file(project.join(".gitconfig")).unwrap();
     std::os::unix::fs::symlink(&outside, project.join(".gitconfig")).unwrap();
 
     for action in ["status", "pull", "push"] {
-        let out = ude(&project, &["sync", action]);
+        let out = eidetic(&project, &["sync", action]);
         let text = outputs(&out);
         assert_eq!(out.status.code(), Some(2), "{action}: {text}");
         assert!(
@@ -11504,7 +11539,7 @@ fn test_scan_failure_is_not_reported_as_a_state_file_error() {
         );
         assert!(text.contains("symlink"), "{action}: {text}");
         assert!(
-            !text.contains("I/O error on .ude/state.json"),
+            !text.contains("I/O error on .eidetic/state.json"),
             "{action}: {text}"
         );
         assert!(
@@ -11519,14 +11554,14 @@ fn test_scan_failure_is_not_reported_as_a_state_file_error() {
 fn test_push_does_not_treat_dangling_symlink_as_deletion() {
     use std::os::unix::fs::symlink;
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
 
     let hook = project.join("scripts/hooks/pre-push");
     fs::remove_file(&hook).unwrap();
     symlink(temp.path().join("does-not-exist"), &hook).unwrap();
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     let text = outputs(&push);
     assert_eq!(push.status.code(), Some(2), "{text}");
     assert!(text.contains("symlink"), "{text}");
@@ -11541,15 +11576,15 @@ fn test_push_does_not_treat_dangling_symlink_as_deletion() {
 fn test_dangling_state_symlink_fails_loudly() {
     use std::os::unix::fs::symlink;
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
 
-    let state = project.join(".ude/state.json");
+    let state = project.join(".eidetic/state.json");
     fs::remove_file(&state).unwrap();
     // A missing state file still allows a comparison. Sync falls back to init's last
     // resort type (rust), so the rendered mise.toml matches the local file (04-02).
-    let status = ude(&project, &["sync", "status"]);
+    let status = eidetic(&project, &["sync", "status"]);
     assert_status_exit(&status, 0, "");
     assert!(
         outputs(&status).contains("mise.toml: In Sync"),
@@ -11558,7 +11593,7 @@ fn test_dangling_state_symlink_fails_loudly() {
     );
 
     symlink(temp.path().join("does-not-exist"), &state).unwrap();
-    let status = ude(&project, &["sync", "status"]);
+    let status = eidetic(&project, &["sync", "status"]);
     let text = outputs(&status);
     assert_eq!(status.status.code(), Some(2), "{text}");
     assert!(text.contains("symlink"), "{text}");
@@ -11568,10 +11603,10 @@ fn test_dangling_state_symlink_fails_loudly() {
 fn test_first_init_on_fresh_clone_keeps_committed_edits() {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let machine_a = project_with_local_templates(temp.path(), "machine_a");
     git.run(temp.path(), &["init", "-q", &machine_a.to_string_lossy()]);
-    reinit_rust(&ude, &machine_a);
+    reinit_rust(&eidetic, &machine_a);
     git.run(&machine_a, &["add", "-A"]);
     commit_without_project_hooks(&git, &machine_a, "chore: init");
 
@@ -11580,7 +11615,7 @@ fn test_first_init_on_fresh_clone_keeps_committed_edits() {
     let mise = append_to(&machine_a.join("mise.toml"), "# team task\n");
     git.run(&machine_a, &["add", "-A"]);
     commit_without_project_hooks(&git, &machine_a, "chore: team edits");
-    let status_a = outputs(&ude(&machine_a, &["sync", "status"]));
+    let status_a = outputs(&eidetic(&machine_a, &["sync", "status"]));
     assert!(
         line_with(&status_a, ".gitconfig:").contains("Locally Modified"),
         "{status_a}"
@@ -11597,8 +11632,8 @@ fn test_first_init_on_fresh_clone_keeps_committed_edits() {
             &machine_b.to_string_lossy(),
         ],
     );
-    assert!(!machine_b.join(".ude/state.json").exists());
-    let init = init_output(&ude, &machine_b);
+    assert!(!machine_b.join(".eidetic/state.json").exists());
+    let init = init_output(&eidetic, &machine_b);
 
     assert_eq!(
         fs::read_to_string(machine_b.join(".gitconfig")).unwrap(),
@@ -11615,7 +11650,7 @@ fn test_first_init_on_fresh_clone_keeps_committed_edits() {
     assert!(diff.is_empty(), "init changed committed files: {diff}");
 
     // B sees what A sees: the edits as local modifications, the rest in sync.
-    let status_b = outputs(&ude(&machine_b, &["sync", "status"]));
+    let status_b = outputs(&eidetic(&machine_b, &["sync", "status"]));
     assert!(
         line_with(&status_b, ".gitconfig:").contains("Locally Modified"),
         "{status_b}"
@@ -11644,10 +11679,10 @@ fn test_clone_init_edit_push_publishes() {
     let source_before = snapshot_tree(&source_templates);
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let machine_a = project_with_local_templates(temp.path(), "machine_a");
     git.run(temp.path(), &["init", "-q", &machine_a.to_string_lossy()]);
-    reinit_rust(&ude, &machine_a);
+    reinit_rust(&eidetic, &machine_a);
     git.run(&machine_a, &["add", "-A"]);
     commit_without_project_hooks(&git, &machine_a, "chore: init");
 
@@ -11666,8 +11701,8 @@ fn test_clone_init_edit_push_publishes() {
         machine_b.join("templates/projects/generic").is_dir(),
         "precondition: the clone has its own template store"
     );
-    assert!(!machine_b.join(".ude/state.json").exists());
-    let init = init_output(&ude, &machine_b);
+    assert!(!machine_b.join(".eidetic/state.json").exists());
+    let init = init_output(&eidetic, &machine_b);
 
     // Every kept file equals the render, so none is a project-only override.
     let state = state_json(&machine_b);
@@ -11682,7 +11717,7 @@ fn test_clone_init_edit_push_publishes() {
         &machine_b.join("scripts/check-in-container.sh"),
         "# clone edit\n",
     );
-    let push_b = ude(&machine_b, &["sync", "push"]);
+    let push_b = eidetic(&machine_b, &["sync", "push"]);
     let out_b = outputs(&push_b);
     assert_eq!(push_b.status.code(), Some(0), "{out_b}");
     assert!(!out_b.contains("project-only override"), "{out_b}");
@@ -11697,7 +11732,7 @@ fn test_clone_init_edit_push_publishes() {
         &machine_a.join("scripts/check-in-container.sh"),
         "# origin edit\n",
     );
-    let push_a = ude(&machine_a, &["sync", "push"]);
+    let push_a = eidetic(&machine_a, &["sync", "push"]);
     let out_a = outputs(&push_a);
     assert_eq!(push_a.status.code(), Some(0), "{out_a}");
     let published_a = fs::read_to_string(machine_a.join(CONTAINER_TEMPLATE)).unwrap();
@@ -11721,10 +11756,10 @@ fn test_clone_init_edit_push_publishes() {
 fn test_fresh_clone_marks_only_differing_committed_files() {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let machine_a = project_with_local_templates(temp.path(), "machine_a");
     git.run(temp.path(), &["init", "-q", &machine_a.to_string_lossy()]);
-    reinit_rust(&ude, &machine_a);
+    reinit_rust(&eidetic, &machine_a);
     git.run(&machine_a, &["add", "-A"]);
     commit_without_project_hooks(&git, &machine_a, "chore: init");
     append_to(&machine_a.join(".gitconfig"), "[alias]\n\tco = checkout\n");
@@ -11741,8 +11776,8 @@ fn test_fresh_clone_marks_only_differing_committed_files() {
             &machine_b.to_string_lossy(),
         ],
     );
-    assert!(!machine_b.join(".ude/state.json").exists());
-    let init = init_output(&ude, &machine_b);
+    assert!(!machine_b.join(".eidetic/state.json").exists());
+    let init = init_output(&eidetic, &machine_b);
     let state = state_json(&machine_b);
     assert_eq!(
         state["project_overrides"],
@@ -11757,7 +11792,7 @@ fn test_fresh_clone_marks_only_differing_committed_files() {
         &machine_b.join("scripts/check-in-container.sh"),
         "# clone edit\n",
     );
-    let push = ude(&machine_b, &["sync", "push"]);
+    let push = eidetic(&machine_b, &["sync", "push"]);
     let out = outputs(&push);
     assert_eq!(push.status.code(), Some(1), "{out}");
     assert!(
@@ -11776,7 +11811,7 @@ fn test_fresh_clone_marks_only_differing_committed_files() {
 
 /// D-26, D-31 stale-clone case: a clone whose committed file equals an older render is
 /// marked at its first init. Once the team's update arrives by `git pull`, the clone's
-/// `ude sync pull` reads the file In Sync, clears the mark and says so, and an ordinary
+/// `eidetic sync pull` reads the file In Sync, clears the mark and says so, and an ordinary
 /// edit then publishes. The mark blocks a push before that (control).
 #[test]
 fn test_stale_clone_override_clears_after_pull() {
@@ -11784,11 +11819,11 @@ fn test_stale_clone_override_clears_after_pull() {
     let source_before = snapshot_tree(&source_templates);
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let script_rel = "scripts/check-in-container.sh";
     let machine_a = project_with_local_templates(temp.path(), "machine_a");
     git.run(temp.path(), &["init", "-q", &machine_a.to_string_lossy()]);
-    reinit_rust(&ude, &machine_a);
+    reinit_rust(&eidetic, &machine_a);
     git.run(&machine_a, &["add", "-A"]);
     commit_without_project_hooks(&git, &machine_a, "chore: init");
     // The team publishes a newer render; A's committed script is still the older one.
@@ -11806,8 +11841,8 @@ fn test_stale_clone_override_clears_after_pull() {
             &machine_b.to_string_lossy(),
         ],
     );
-    assert!(!machine_b.join(".ude/state.json").exists());
-    let init = init_output(&ude, &machine_b);
+    assert!(!machine_b.join(".eidetic/state.json").exists());
+    let init = init_output(&eidetic, &machine_b);
     assert_eq!(
         state_json(&machine_b)["project_overrides"],
         serde_json::json!([script_rel]),
@@ -11817,7 +11852,7 @@ fn test_stale_clone_override_clears_after_pull() {
     // Control: while marked, push refuses to publish an edit to it.
     let store_b = machine_b.join(CONTAINER_TEMPLATE);
     append_to(&machine_b.join(script_rel), "# early\n");
-    let early = ude(&machine_b, &["sync", "push"]);
+    let early = eidetic(&machine_b, &["sync", "push"]);
     let early_out = outputs(&early);
     assert_eq!(early.status.code(), Some(1), "{early_out}");
     assert!(
@@ -11831,7 +11866,7 @@ fn test_stale_clone_override_clears_after_pull() {
     git.run(&machine_b, &["checkout", "--", script_rel]);
 
     // A catches up with the store and commits; B fast-forwards to that commit.
-    let pull_a = ude(&machine_a, &["sync", "pull"]);
+    let pull_a = eidetic(&machine_a, &["sync", "pull"]);
     assert_eq!(pull_a.status.code(), Some(0), "{}", outputs(&pull_a));
     assert!(
         fs::read_to_string(machine_a.join(script_rel))
@@ -11850,7 +11885,7 @@ fn test_stale_clone_override_clears_after_pull() {
         "precondition: after git pull, B's script equals B's store render"
     );
 
-    let pull_b = ude(&machine_b, &["sync", "pull"]);
+    let pull_b = eidetic(&machine_b, &["sync", "pull"]);
     let pull_out = outputs(&pull_b);
     assert_eq!(pull_b.status.code(), Some(0), "{pull_out}");
     assert!(
@@ -11868,7 +11903,7 @@ fn test_stale_clone_override_clears_after_pull() {
     );
 
     append_to(&machine_b.join(script_rel), "# clone edit\n");
-    let push = ude(&machine_b, &["sync", "push"]);
+    let push = eidetic(&machine_b, &["sync", "push"]);
     let push_out = outputs(&push);
     assert_eq!(push.status.code(), Some(0), "{push_out}");
     assert!(
@@ -11896,11 +11931,11 @@ fn test_stale_clone_takes_template_alone() {
     let source_before = snapshot_tree(&source_templates);
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let script_rel = "scripts/check-in-container.sh";
     let machine_a = project_with_local_templates(temp.path(), "machine_a");
     git.run(temp.path(), &["init", "-q", &machine_a.to_string_lossy()]);
-    reinit_rust(&ude, &machine_a);
+    reinit_rust(&eidetic, &machine_a);
     git.run(&machine_a, &["add", "-A"]);
     commit_without_project_hooks(&git, &machine_a, "chore: init");
     append_to(&machine_a.join(CONTAINER_TEMPLATE), "# store v2\n");
@@ -11917,7 +11952,7 @@ fn test_stale_clone_takes_template_alone() {
             &machine_b.to_string_lossy(),
         ],
     );
-    let init = init_output(&ude, &machine_b);
+    let init = init_output(&eidetic, &machine_b);
     assert_eq!(
         state_json(&machine_b)["project_overrides"],
         serde_json::json!([script_rel]),
@@ -11933,7 +11968,7 @@ fn test_stale_clone_takes_template_alone() {
     // Control: without the route, push skips the file and names both routes, the
     // shared template first.
     append_to(&machine_b.join(script_rel), "# early\n");
-    let early = ude(&machine_b, &["sync", "push"]);
+    let early = eidetic(&machine_b, &["sync", "push"]);
     let early_out = outputs(&early);
     assert_eq!(early.status.code(), Some(1), "{early_out}");
     let lines: Vec<&str> = early_out.lines().collect();
@@ -11945,13 +11980,13 @@ fn test_stale_clone_takes_template_alone() {
         .unwrap_or_else(|| panic!("no skip line: {early_out}"));
     assert!(
         lines.get(at + 1).is_some_and(|line| line.contains(
-            "to take the shared template: ude sync resolve scripts/check-in-container.sh --take-template"
+            "to take the shared template: eidetic sync resolve scripts/check-in-container.sh --take-template"
         )),
         "the shared-template route must come first: {early_out}"
     );
     assert!(
         lines.get(at + 2).is_some_and(|line| line.contains(
-            "to publish your version over it: ude sync resolve scripts/check-in-container.sh --publish"
+            "to publish your version over it: eidetic sync resolve scripts/check-in-container.sh --publish"
         )),
         "{early_out}"
     );
@@ -11966,7 +12001,7 @@ fn test_stale_clone_takes_template_alone() {
     // Route 1: take the shared template.
     let script = machine_b.join(script_rel);
     let before = fs::read(&script).unwrap();
-    let take = ude(
+    let take = eidetic(
         &machine_b,
         &["sync", "resolve", script_rel, "--take-template"],
     );
@@ -11995,7 +12030,7 @@ fn test_stale_clone_takes_template_alone() {
             .is_none_or(|keys| keys.is_empty()),
         "{take_out}"
     );
-    let status = outputs(&ude(&machine_b, &["sync", "status"]));
+    let status = outputs(&eidetic(&machine_b, &["sync", "status"]));
     assert!(
         line_with(&status, "scripts/check-in-container.sh:").contains("In Sync"),
         "{status}"
@@ -12003,7 +12038,7 @@ fn test_stale_clone_takes_template_alone() {
 
     // The clone's next edit publishes on top of the newer template.
     append_to(&script, "# clone edit\n");
-    let push = ude(&machine_b, &["sync", "push"]);
+    let push = eidetic(&machine_b, &["sync", "push"]);
     let push_out = outputs(&push);
     assert_eq!(push.status.code(), Some(0), "{push_out}");
     let published = fs::read_to_string(&store_b).unwrap();
@@ -12023,12 +12058,13 @@ fn test_stale_clone_takes_template_alone() {
 #[test]
 fn test_take_template_rows() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
-    let take =
-        |project: &Path, file: &str| ude(project, &["sync", "resolve", file, "--take-template"]);
+    let eidetic = sync_cli(temp.path());
+    let take = |project: &Path, file: &str| {
+        eidetic(project, &["sync", "resolve", file, "--take-template"])
+    };
     let fresh = |name: &str| {
         let project = project_with_local_templates(temp.path(), name);
-        reinit_rust(&ude, &project);
+        reinit_rust(&eidetic, &project);
         project
     };
     let unmarked = |project: &Path| {
@@ -12053,14 +12089,14 @@ fn test_take_template_rows() {
         assert!(any_backups(project).is_empty(), "{row}");
     };
 
-    // (a) no .ude/state.json.
+    // (a) no .eidetic/state.json.
     let no_state = project_with_local_templates(temp.path(), "no_state");
     fs::write(no_state.join(".gitconfig"), "[a]\n").unwrap();
-    refused(&no_state, ".gitconfig", "run ude init first", "(a)");
-    assert!(!no_state.join(".ude/state.json").exists(), "(a)");
+    refused(&no_state, ".gitconfig", "run eidetic init first", "(a)");
+    assert!(!no_state.join(".eidetic/state.json").exists(), "(a)");
 
     // (b) an open conflict: file, sidecar and conflict record unchanged.
-    let conflicted = gitconfig_conflict_project(&ude, temp.path(), "conflicted");
+    let conflicted = gitconfig_conflict_project(&eidetic, temp.path(), "conflicted");
     refused(&conflicted, ".gitconfig", "has an open conflict", "(b)");
     assert!(
         state_json(&conflicted)["conflicts"]
@@ -12071,7 +12107,7 @@ fn test_take_template_rows() {
 
     // (c) a marked file that already equals the render.
     let matching = fresh("matching");
-    let mark = ude(
+    let mark = eidetic(
         &matching,
         &["sync", "resolve", ".gitconfig", "--project-only"],
     );
@@ -12099,7 +12135,7 @@ fn test_take_template_rows() {
 
     // (d) a marked file deleted locally is restored.
     let deleted = fresh("deleted");
-    let mark = ude(
+    let mark = eidetic(
         &deleted,
         &["sync", "resolve", ".gitconfig", "--project-only"],
     );
@@ -12120,7 +12156,7 @@ fn test_take_template_rows() {
     );
     assert!(any_backups(&deleted).is_empty(), "(d)");
     assert!(unmarked(&deleted), "(d)");
-    let status = outputs(&ude(&deleted, &["sync", "status"]));
+    let status = outputs(&eidetic(&deleted, &["sync", "status"]));
     assert!(
         line_with(&status, ".gitconfig:").contains("In Sync"),
         "(d) {status}"
@@ -12128,7 +12164,7 @@ fn test_take_template_rows() {
 
     // (e) with --publish; (f) an unmanaged path.
     let plain = fresh("plain");
-    let both = ude(
+    let both = eidetic(
         &plain,
         &[
             "sync",
@@ -12145,7 +12181,7 @@ fn test_take_template_rows() {
         outputs(&both)
     );
     fs::write(plain.join("README.md"), "# readme\n").unwrap();
-    refused(&plain, "README.md", "is not a UDE-managed file", "(f)");
+    refused(&plain, "README.md", "is not an Eidetic-managed file", "(f)");
 
     // (g) control: an unmarked, edited regular file is replaced, its edit in a backup.
     let rendered = fs::read(plain.join(".gitconfig")).unwrap();
@@ -12239,7 +12275,7 @@ fn test_take_template_rows() {
     append_to(&unreachable.join(".gitconfig"), "# edit\n");
     let url = format!("file://{}", temp.path().join("missing.git").display());
     let before = snapshot_tree(&unreachable);
-    let out = ude(
+    let out = eidetic(
         &unreachable,
         &[
             "sync",
@@ -12259,7 +12295,7 @@ fn test_take_template_rows() {
 
     // (l) a managed path with no files record.
     let untracked = fresh("untracked");
-    let state_path = untracked.join(".ude/state.json");
+    let state_path = untracked.join(".eidetic/state.json");
     let mut state = state_json(&untracked);
     state["files"]
         .as_object_mut()
@@ -12278,10 +12314,10 @@ fn test_take_template_rows() {
 fn test_reinit_clears_override_once_file_matches() {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let machine_a = project_with_local_templates(temp.path(), "machine_a");
     git.run(temp.path(), &["init", "-q", &machine_a.to_string_lossy()]);
-    reinit_rust(&ude, &machine_a);
+    reinit_rust(&eidetic, &machine_a);
     git.run(&machine_a, &["add", "-A"]);
     commit_without_project_hooks(&git, &machine_a, "chore: init");
     append_to(&machine_a.join(".gitconfig"), "[alias]\n\tco = checkout\n");
@@ -12298,7 +12334,7 @@ fn test_reinit_clears_override_once_file_matches() {
             &machine_b.to_string_lossy(),
         ],
     );
-    let init = init_output(&ude, &machine_b);
+    let init = init_output(&eidetic, &machine_b);
     assert_eq!(
         state_json(&machine_b)["project_overrides"],
         serde_json::json!([".gitconfig"]),
@@ -12308,7 +12344,7 @@ fn test_reinit_clears_override_once_file_matches() {
         ".gitconfig: matches the shared template again; no longer a project-only override";
 
     // Control: re-init while the file still differs keeps the mark.
-    let again = init_output(&ude, &machine_b);
+    let again = init_output(&eidetic, &machine_b);
     assert!(!again.contains(cleared_line), "{again}");
     assert_eq!(
         state_json(&machine_b)["project_overrides"],
@@ -12319,7 +12355,7 @@ fn test_reinit_clears_override_once_file_matches() {
     // GITCONFIG_TEMPLATE has no logic, so its bytes are the render.
     let store = machine_b.join(GITCONFIG_TEMPLATE);
     fs::write(machine_b.join(".gitconfig"), fs::read(&store).unwrap()).unwrap();
-    let reinit = init_output(&ude, &machine_b);
+    let reinit = init_output(&eidetic, &machine_b);
     assert!(reinit.contains(cleared_line), "{reinit}");
     let state = state_json(&machine_b);
     assert!(
@@ -12330,7 +12366,7 @@ fn test_reinit_clears_override_once_file_matches() {
     );
 
     append_to(&machine_b.join(".gitconfig"), "# team note\n");
-    let push = ude(&machine_b, &["sync", "push"]);
+    let push = eidetic(&machine_b, &["sync", "push"]);
     let out = outputs(&push);
     assert_eq!(push.status.code(), Some(0), "{out}");
     assert!(
@@ -12345,11 +12381,11 @@ fn test_reinit_clears_override_once_file_matches() {
 fn test_first_init_in_monorepo_subdir_keeps_committed_edits() {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let mono_a = temp.path().join("mono_a");
     git.run(temp.path(), &["init", "-q", &mono_a.to_string_lossy()]);
     let svc_a = project_with_local_templates(&mono_a, "svc");
-    reinit_rust(&ude, &svc_a);
+    reinit_rust(&eidetic, &svc_a);
     let gitconfig = append_to(&svc_a.join(".gitconfig"), "[alias]\n\tco = checkout\n");
     git.run(&mono_a, &["add", "-A"]);
     commit_without_project_hooks(&git, &mono_a, "chore: add svc");
@@ -12366,9 +12402,9 @@ fn test_first_init_in_monorepo_subdir_keeps_committed_edits() {
         ],
     );
     let svc_b = mono_b.join("svc");
-    assert!(!svc_b.join(".ude/state.json").exists());
+    assert!(!svc_b.join(".eidetic/state.json").exists());
     assert!(!svc_b.join(".git").exists());
-    let init = init_output(&ude, &svc_b);
+    let init = init_output(&eidetic, &svc_b);
 
     assert_eq!(
         fs::read_to_string(svc_b.join(".gitconfig")).unwrap(),
@@ -12384,10 +12420,10 @@ fn test_first_init_in_monorepo_subdir_keeps_committed_edits() {
 fn test_fresh_clone_does_not_resurrect_template_deleted_upstream() {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let machine_a = project_with_local_templates(temp.path(), "machine_a");
     git.run(temp.path(), &["init", "-q", &machine_a.to_string_lossy()]);
-    reinit_rust(&ude, &machine_a);
+    reinit_rust(&eidetic, &machine_a);
     git.run(&machine_a, &["add", "-A"]);
     commit_without_project_hooks(&git, &machine_a, "chore: init");
 
@@ -12409,15 +12445,15 @@ fn test_fresh_clone_does_not_resurrect_template_deleted_upstream() {
     fs::remove_file(&pre_push_template).unwrap();
     let gitconfig = fs::read_to_string(machine_b.join(".gitconfig")).unwrap();
     let pre_push = append_to(&machine_b.join("scripts/hooks/pre-push"), "# local only\n");
-    let init = init_output(&ude, &machine_b);
+    let init = init_output(&eidetic, &machine_b);
     assert!(init.contains("no shared template"), "{init}");
 
     // Neither deleted nor published: sync leaves both alone.
-    let status = outputs(&ude(&machine_b, &["sync", "status"]));
+    let status = outputs(&eidetic(&machine_b, &["sync", "status"]));
     for rel in [".gitconfig:", "scripts/hooks/pre-push:"] {
         assert!(line_with(&status, rel).contains("Unmanaged"), "{status}");
     }
-    let pull = ude(&machine_b, &["sync", "pull"]);
+    let pull = eidetic(&machine_b, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     assert_eq!(
         fs::read_to_string(machine_b.join(".gitconfig")).unwrap(),
@@ -12428,7 +12464,7 @@ fn test_fresh_clone_does_not_resurrect_template_deleted_upstream() {
         pre_push,
         "pull deleted an uncommitted edit"
     );
-    let push = ude(&machine_b, &["sync", "push"]);
+    let push = eidetic(&machine_b, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
     assert!(
         !gitconfig_template.exists(),
@@ -12449,7 +12485,7 @@ fn test_fresh_clone_does_not_resurrect_template_deleted_upstream() {
 fn test_init_keeps_committed_gitignore_when_template_is_absent() {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     git.run(temp.path(), &["init", "-q", &project.to_string_lossy()]);
     fs::remove_file(project.join(GITIGNORE_TEMPLATE)).unwrap();
@@ -12457,19 +12493,19 @@ fn test_init_keeps_committed_gitignore_when_template_is_absent() {
     git.run(&project, &["add", ".gitignore"]);
     commit_without_project_hooks(&git, &project, "chore: own gitignore");
 
-    reinit_rust(&ude, &project);
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    reinit_rust(&eidetic, &project);
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     assert!(
         line_with(&status, ".gitignore:").contains("Unmanaged"),
         "{status}"
     );
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     assert_eq!(
         fs::read_to_string(project.join(".gitignore")).unwrap(),
         "secrets/\n"
     );
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
     assert!(
         !project.join(GITIGNORE_TEMPLATE).exists(),
@@ -12480,23 +12516,23 @@ fn test_init_keeps_committed_gitignore_when_template_is_absent() {
 #[test]
 fn test_init_keeps_uncommitted_gitignore_when_template_is_absent() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     fs::remove_file(project.join(GITIGNORE_TEMPLATE)).unwrap();
     fs::write(project.join(".gitignore"), "secrets/\n").unwrap();
 
-    reinit_rust(&ude, &project);
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    reinit_rust(&eidetic, &project);
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     assert!(
         !line_with(&status, ".gitignore:").contains("Deleted upstream"),
         "{status}"
     );
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     let kept = fs::read_to_string(project.join(".gitignore")).unwrap();
     assert!(kept.starts_with("secrets/\n"), "{kept}");
     // Push must not create the shared template from the kept file (D-13).
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     assert!(
         !project.join(GITIGNORE_TEMPLATE).exists(),
         "push created the shared template from a kept .gitignore: {}",
@@ -12516,10 +12552,10 @@ const KEPT_OVERRIDE_LINE: &str = ".gitignore: project-only override, not publish
 #[test]
 fn test_push_skips_init_kept_override() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     fs::write(project.join(".gitignore"), "custom_rule_one/\n").unwrap();
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let template = project.join(GITIGNORE_TEMPLATE);
     let before = fs::read(&template).unwrap();
     append_to(
@@ -12527,7 +12563,7 @@ fn test_push_skips_init_kept_override() {
         "# ordinary edit\n",
     );
 
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     let out = outputs(&push);
     // Negative control: an ordinary local edit in the same push still publishes.
     let published = fs::read_to_string(project.join(CONTAINER_TEMPLATE)).unwrap();
@@ -12547,15 +12583,15 @@ fn test_push_skips_init_kept_override() {
 /// `.gitconfig` with an open conflict in a fresh local-templates project: both sides
 /// append a different line. Returns the project.
 fn gitconfig_conflict_project(
-    ude: &impl Fn(&Path, &[&str]) -> Output,
+    eidetic: &impl Fn(&Path, &[&str]) -> Output,
     root: &Path,
     name: &str,
 ) -> PathBuf {
     let project = project_with_local_templates(root, name);
-    reinit_rust(ude, &project);
+    reinit_rust(eidetic, &project);
     append_to(&project.join(".gitconfig"), "# local side\n");
     append_to(&project.join(GITCONFIG_TEMPLATE), "# upstream side\n");
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(1), "{}", outputs(&pull));
     assert!(
         project.join(".gitconfig.conflict").is_file(),
@@ -12571,12 +12607,12 @@ fn gitconfig_conflict_project(
 #[test]
 fn test_resolve_project_only_edge_rows() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
 
     // (a) both flags together.
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
-    let both = ude(
+    reinit_rust(&eidetic, &project);
+    let both = eidetic(
         &project,
         &[
             "sync",
@@ -12593,11 +12629,11 @@ fn test_resolve_project_only_edge_rows() {
         outputs(&both)
     );
 
-    // (b) no .ude/state.json.
+    // (b) no .eidetic/state.json.
     let bare = temp.path().join("bare");
     fs::create_dir_all(&bare).unwrap();
     fs::write(bare.join(".gitconfig"), "[a]\n").unwrap();
-    let no_state = ude(&bare, &["sync", "resolve", ".gitconfig", "--project-only"]);
+    let no_state = eidetic(&bare, &["sync", "resolve", ".gitconfig", "--project-only"]);
     assert_eq!(
         no_state.status.code(),
         Some(2),
@@ -12605,25 +12641,25 @@ fn test_resolve_project_only_edge_rows() {
         outputs(&no_state)
     );
     assert!(
-        String::from_utf8_lossy(&no_state.stderr).contains("run ude init first"),
+        String::from_utf8_lossy(&no_state.stderr).contains("run eidetic init first"),
         "(b) {}",
         outputs(&no_state)
     );
     assert!(
-        !bare.join(".ude/state.json").exists(),
+        !bare.join(".eidetic/state.json").exists(),
         "(b) state.json created"
     );
 
     // (c) marking twice.
     append_to(&project.join(".gitconfig"), "# local note\n");
-    let first = ude(
+    let first = eidetic(
         &project,
         &["sync", "resolve", ".gitconfig", "--project-only"],
     );
     assert_eq!(first.status.code(), Some(0), "(c) {}", outputs(&first));
-    let state_path = project.join(".ude/state.json");
+    let state_path = project.join(".eidetic/state.json");
     let before = fs::read(&state_path).unwrap();
-    let again = ude(
+    let again = eidetic(
         &project,
         &["sync", "resolve", ".gitconfig", "--project-only"],
     );
@@ -12640,7 +12676,7 @@ fn test_resolve_project_only_edge_rows() {
     );
 
     // (d) --publish on an unmarked file.
-    let unmarked = ude(&project, &["sync", "resolve", "mise.toml", "--publish"]);
+    let unmarked = eidetic(&project, &["sync", "resolve", "mise.toml", "--publish"]);
     assert_eq!(
         unmarked.status.code(),
         Some(0),
@@ -12660,9 +12696,9 @@ fn test_resolve_project_only_edge_rows() {
 
     // (e) an unedited file: the hint, then pull clears the mark; in a second project
     // re-init clears it instead.
-    let hint = "has no local change, so the next ude sync pull clears this mark, and so does a re-run of ude init while the file matches the shared template";
+    let hint = "has no local change, so the next eidetic sync pull clears this mark, and so does a re-run of eidetic init while the file matches the shared template";
     let marked_by_hand = |project: &Path| {
-        let mark = ude(project, &["sync", "resolve", "mise.toml", "--project-only"]);
+        let mark = eidetic(project, &["sync", "resolve", "mise.toml", "--project-only"]);
         assert_eq!(mark.status.code(), Some(0), "(e) {}", outputs(&mark));
         assert!(outputs(&mark).contains(hint), "(e) {}", outputs(&mark));
         assert_eq!(
@@ -12677,9 +12713,9 @@ fn test_resolve_project_only_edge_rows() {
             .is_none_or(|keys| keys.is_empty())
     };
     let by_pull = project_with_local_templates(temp.path(), "by_pull");
-    reinit_rust(&ude, &by_pull);
+    reinit_rust(&eidetic, &by_pull);
     marked_by_hand(&by_pull);
-    let pull = ude(&by_pull, &["sync", "pull"]);
+    let pull = eidetic(&by_pull, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(0), "(e) {}", outputs(&pull));
     assert!(
         unmarked(&by_pull),
@@ -12687,9 +12723,9 @@ fn test_resolve_project_only_edge_rows() {
         outputs(&pull)
     );
     let by_init = project_with_local_templates(temp.path(), "by_init");
-    reinit_rust(&ude, &by_init);
+    reinit_rust(&eidetic, &by_init);
     marked_by_hand(&by_init);
-    reinit_rust(&ude, &by_init);
+    reinit_rust(&eidetic, &by_init);
     assert!(unmarked(&by_init), "(e) re-init kept the mark");
 }
 
@@ -12698,10 +12734,10 @@ fn test_resolve_project_only_edge_rows() {
 #[test]
 fn test_resolve_keeps_conflict_with_mark_flags() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
-    let project = gitconfig_conflict_project(&ude, temp.path(), "project");
+    let eidetic = sync_cli(temp.path());
+    let project = gitconfig_conflict_project(&eidetic, temp.path(), "project");
 
-    let mark = ude(
+    let mark = eidetic(
         &project,
         &["sync", "resolve", ".gitconfig", "--project-only"],
     );
@@ -12709,7 +12745,7 @@ fn test_resolve_keeps_conflict_with_mark_flags() {
     assert_eq!(mark.status.code(), Some(0), "{mark_out}");
     assert!(
         mark_out.contains(
-            ".gitconfig still has an open conflict; run ude sync resolve .gitconfig to resolve it"
+            ".gitconfig still has an open conflict; run eidetic sync resolve .gitconfig to resolve it"
         ),
         "{mark_out}"
     );
@@ -12722,7 +12758,7 @@ fn test_resolve_keeps_conflict_with_mark_flags() {
         state_json(&project)
     );
 
-    let resolve = ude(&project, &["sync", "resolve", ".gitconfig"]);
+    let resolve = eidetic(&project, &["sync", "resolve", ".gitconfig"]);
     let resolve_out = outputs(&resolve);
     assert_eq!(resolve.status.code(), Some(0), "{resolve_out}");
     let line = line_with(&resolve_out, "Resolved .gitconfig");
@@ -12736,8 +12772,8 @@ fn test_resolve_keeps_conflict_with_mark_flags() {
     );
 
     // Control: the same conflict without a mark still promises publication.
-    let control = gitconfig_conflict_project(&ude, temp.path(), "control");
-    let resolve = ude(&control, &["sync", "resolve", ".gitconfig"]);
+    let control = gitconfig_conflict_project(&eidetic, temp.path(), "control");
+    let resolve = eidetic(&control, &["sync", "resolve", ".gitconfig"]);
     assert_eq!(resolve.status.code(), Some(0), "{}", outputs(&resolve));
     assert!(
         line_with(&outputs(&resolve), "Resolved .gitconfig")
@@ -12747,15 +12783,15 @@ fn test_resolve_keeps_conflict_with_mark_flags() {
     );
 }
 
-/// D-27: `ude sync resolve <file> --project-only` marks a tracked managed file by hand,
+/// D-27: `eidetic sync resolve <file> --project-only` marks a tracked managed file by hand,
 /// so push skips it and leaves the shared template alone; `--publish` removes the mark,
 /// so the next push publishes the same edit.
 #[test]
 fn test_resolve_marks_and_unmarks_project_only() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     assert!(
         state_json(&project)["project_overrides"]
             .as_array()
@@ -12767,7 +12803,7 @@ fn test_resolve_marks_and_unmarks_project_only() {
     let before = fs::read(&template).unwrap();
     append_to(&project.join(".gitconfig"), "# local note\n");
 
-    let mark = ude(
+    let mark = eidetic(
         &project,
         &["sync", "resolve", ".gitconfig", "--project-only"],
     );
@@ -12783,7 +12819,7 @@ fn test_resolve_marks_and_unmarks_project_only() {
         "{mark_out}"
     );
 
-    let skipped = ude(&project, &["sync", "push"]);
+    let skipped = eidetic(&project, &["sync", "push"]);
     let skipped_out = outputs(&skipped);
     assert_eq!(skipped.status.code(), Some(1), "{skipped_out}");
     assert!(
@@ -12796,7 +12832,7 @@ fn test_resolve_marks_and_unmarks_project_only() {
         "push published a file marked by hand: {skipped_out}"
     );
 
-    let unmark = ude(&project, &["sync", "resolve", ".gitconfig", "--publish"]);
+    let unmark = eidetic(&project, &["sync", "resolve", ".gitconfig", "--publish"]);
     let unmark_out = outputs(&unmark);
     assert_eq!(unmark.status.code(), Some(0), "{unmark_out}");
     assert!(
@@ -12811,7 +12847,7 @@ fn test_resolve_marks_and_unmarks_project_only() {
         state_json(&project)
     );
 
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     let push_out = outputs(&push);
     assert_eq!(push.status.code(), Some(0), "{push_out}");
     assert!(
@@ -12848,12 +12884,12 @@ fn assert_publish_route_labelled(out: &str) {
 #[test]
 fn test_status_never_says_ready_to_push_for_override() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     append_to(&project.join(".gitconfig"), "# local note\n");
 
-    let control = ude(&project, &["sync", "status"]);
+    let control = eidetic(&project, &["sync", "status"]);
     let control_out = outputs(&control);
     assert_eq!(control.status.code(), Some(1), "{control_out}");
     assert!(
@@ -12862,13 +12898,13 @@ fn test_status_never_says_ready_to_push_for_override() {
     );
     assert_publish_route_labelled(&control_out);
 
-    let mark = ude(
+    let mark = eidetic(
         &project,
         &["sync", "resolve", ".gitconfig", "--project-only"],
     );
     assert_eq!(mark.status.code(), Some(0), "{}", outputs(&mark));
 
-    let marked = ude(&project, &["sync", "status"]);
+    let marked = eidetic(&project, &["sync", "status"]);
     let marked_out = outputs(&marked);
     assert_eq!(marked.status.code(), Some(1), "{marked_out}");
     let line = line_with(&marked_out, ".gitconfig:");
@@ -12880,19 +12916,20 @@ fn test_status_never_says_ready_to_push_for_override() {
     let routes = lines_after(&marked_out, ".gitconfig: Locally Modified", 2);
     assert_eq!(routes.len(), 2, "{marked_out}");
     assert!(
-        routes[0]
-            .contains("to take the shared template: ude sync resolve .gitconfig --take-template"),
+        routes[0].contains(
+            "to take the shared template: eidetic sync resolve .gitconfig --take-template"
+        ),
         "{marked_out}"
     );
     assert!(
         routes[1]
-            .contains("to publish your version over it: ude sync resolve .gitconfig --publish"),
+            .contains("to publish your version over it: eidetic sync resolve .gitconfig --publish"),
         "{marked_out}"
     );
     assert_publish_route_labelled(&marked_out);
 
     fs::remove_file(project.join(".gitconfig")).unwrap();
-    let deleted = ude(&project, &["sync", "status"]);
+    let deleted = eidetic(&project, &["sync", "status"]);
     let deleted_out = outputs(&deleted);
     assert_eq!(deleted.status.code(), Some(1), "{deleted_out}");
     let line = line_with(&deleted_out, ".gitconfig:");
@@ -12905,13 +12942,13 @@ fn test_status_never_says_ready_to_push_for_override() {
     assert_eq!(routes.len(), 2, "{deleted_out}");
     assert!(
         routes[0].contains(
-            "to restore it from the shared template: ude sync resolve .gitconfig --take-template"
+            "to restore it from the shared template: eidetic sync resolve .gitconfig --take-template"
         ),
         "{deleted_out}"
     );
     assert!(
         routes[1].contains(
-            "to delete the shared template as well: ude sync resolve .gitconfig --publish"
+            "to delete the shared template as well: eidetic sync resolve .gitconfig --publish"
         ),
         "{deleted_out}"
     );
@@ -12924,12 +12961,12 @@ fn test_status_never_says_ready_to_push_for_override() {
 #[test]
 fn test_pull_advice_honours_override() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
 
     let control_project = project_with_local_templates(temp.path(), "control");
-    reinit_rust(&ude, &control_project);
+    reinit_rust(&eidetic, &control_project);
     fs::remove_file(control_project.join(".gitconfig")).unwrap();
-    let control = ude(&control_project, &["sync", "pull"]);
+    let control = eidetic(&control_project, &["sync", "pull"]);
     let control_out = outputs(&control);
     assert!(
         line_with(&control_out, ".gitconfig").contains("push to propagate"),
@@ -12937,16 +12974,16 @@ fn test_pull_advice_honours_override() {
     );
 
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     append_to(&project.join(".gitconfig"), "# local note\n");
-    let mark = ude(
+    let mark = eidetic(
         &project,
         &["sync", "resolve", ".gitconfig", "--project-only"],
     );
     assert_eq!(mark.status.code(), Some(0), "{}", outputs(&mark));
     fs::remove_file(project.join(".gitconfig")).unwrap();
 
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     let pull_out = outputs(&pull);
     assert_eq!(
         pull.status.code(),
@@ -12969,10 +13006,10 @@ fn test_pull_advice_honours_override() {
 #[test]
 fn test_pull_merges_into_kept_override() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     fs::write(project.join(".gitignore"), "custom_rule_one/\n").unwrap();
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     assert!(
         state_json(&project)["project_overrides"]
             .as_array()
@@ -12983,7 +13020,7 @@ fn test_pull_merges_into_kept_override() {
     let template = project.join(GITIGNORE_TEMPLATE);
     let new_template = append_to(&template, "upstream_rule_two/\n");
 
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     let out = outputs(&pull);
     let local = fs::read_to_string(project.join(".gitignore")).unwrap();
     assert_ne!(
@@ -13014,28 +13051,28 @@ const CONTAINER_TEMPLATE: &str = "templates/projects/generic/container/check-in-
 #[test]
 fn test_init_leaves_uncommitted_file_without_template_unmanaged() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     fs::remove_file(project.join(CONTAINER_TEMPLATE)).unwrap();
     let script = project.join("scripts/check-in-container.sh");
     fs::create_dir_all(script.parent().unwrap()).unwrap();
     fs::write(&script, "#!/bin/sh\necho mine\n").unwrap();
 
-    reinit_rust(&ude, &project);
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    reinit_rust(&eidetic, &project);
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     let line = line_with(&status, "check-in-container.sh:");
     assert!(line.contains("Unmanaged"), "{status}");
     // The template never existed, so status must not claim it was deleted upstream.
     assert!(line.contains("no shared template"), "{status}");
     assert!(!line.contains("deleted upstream"), "{status}");
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     assert_eq!(
         fs::read_to_string(&script).unwrap(),
         "#!/bin/sh\necho mine\n",
         "pull deleted or replaced a file the user created"
     );
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
     assert!(
         !project.join(CONTAINER_TEMPLATE).exists(),
@@ -13047,13 +13084,13 @@ fn test_init_leaves_uncommitted_file_without_template_unmanaged() {
 fn test_init_writes_template_over_uncommitted_file_when_template_exists() {
     // Negative control for the unmanaged case above: with a template, init writes it.
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     let script = project.join("scripts/check-in-container.sh");
     fs::create_dir_all(script.parent().unwrap()).unwrap();
     fs::write(&script, "#!/bin/sh\necho mine\n").unwrap();
 
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     assert_eq!(
         fs::read(&script).unwrap(),
         fs::read(project.join(CONTAINER_TEMPLATE)).unwrap()
@@ -13065,7 +13102,7 @@ fn test_init_writes_template_over_uncommitted_file_when_template_exists() {
         fs::read_to_string(&backups[0]).unwrap(),
         "#!/bin/sh\necho mine\n"
     );
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     assert!(
         line_with(&status, "check-in-container.sh:").contains("In Sync"),
         "{status}"
@@ -13104,9 +13141,9 @@ fn is_backup_stamp(stamp: &str) -> bool {
         && bytes[15] == b'Z'
 }
 
-/// The files in `dir` named `<name>.ude-<YYYYMMDDTHHMMSSZ>.bak` (no collision suffix).
+/// The files in `dir` named `<name>.eidetic-<YYYYMMDDTHHMMSSZ>.bak` (no collision suffix).
 fn backups_in(dir: &Path, name: &str) -> Vec<PathBuf> {
-    let prefix = format!("{name}.ude-");
+    let prefix = format!("{name}.eidetic-");
     let mut found: Vec<PathBuf> = fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -13122,7 +13159,7 @@ fn backups_in(dir: &Path, name: &str) -> Vec<PathBuf> {
     found
 }
 
-/// Every file under `root` whose name matches `*.ude-*.bak`.
+/// Every file under `root` whose name matches `*.eidetic-*.bak`.
 fn any_backups(root: &Path) -> Vec<PathBuf> {
     walkdir::WalkDir::new(root)
         .into_iter()
@@ -13130,7 +13167,7 @@ fn any_backups(root: &Path) -> Vec<PathBuf> {
         .filter(|path| {
             path.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.contains(".ude-") && n.ends_with(".bak"))
+                .is_some_and(|n| n.contains(".eidetic-") && n.ends_with(".bak"))
         })
         .collect()
 }
@@ -13140,18 +13177,18 @@ fn any_backups(root: &Path) -> Vec<PathBuf> {
 #[test]
 fn test_init_backs_up_modified_unrecorded_file() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     let mise = project.join("mise.toml");
     fs::write(&mise, "custom\n").unwrap();
 
     let path = project.to_string_lossy().to_string();
-    let init = ude(&project, &["init", "--path", &path, "--type", "rust"]);
+    let init = eidetic(&project, &["init", "--path", &path, "--type", "rust"]);
     let text = outputs(&init);
     assert_eq!(init.status.code(), Some(0), "{text}");
     let rendered = fs::read(&mise).unwrap();
     assert_ne!(rendered, b"custom\n", "{text}");
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     assert!(
         line_with(&status, "mise.toml:").contains("In Sync"),
         "init must write the template render: {status}"
@@ -13170,7 +13207,7 @@ fn test_init_backs_up_modified_unrecorded_file() {
     );
     let gitignore = fs::read_to_string(project.join(".gitignore")).unwrap();
     assert!(
-        gitignore.lines().any(|line| line == "*.ude-*.bak"),
+        gitignore.lines().any(|line| line == "*.eidetic-*.bak"),
         "{gitignore}"
     );
 
@@ -13178,7 +13215,7 @@ fn test_init_backs_up_modified_unrecorded_file() {
     let identical = project_with_local_templates(temp.path(), "identical");
     fs::write(identical.join("mise.toml"), &rendered).unwrap();
     let identical_path = identical.to_string_lossy().to_string();
-    let control = ude(
+    let control = eidetic(
         &identical,
         &["init", "--path", &identical_path, "--type", "rust"],
     );
@@ -13193,10 +13230,10 @@ fn test_init_backs_up_modified_unrecorded_file() {
     assert!(!control_text.contains("Backed up"), "{control_text}");
 }
 
-/// `ude init --type rust` on `project`, run from inside it.
-fn init_rust(ude: &impl Fn(&Path, &[&str]) -> Output, project: &Path) -> Output {
+/// `eidetic init --type rust` on `project`, run from inside it.
+fn init_rust(eidetic: &impl Fn(&Path, &[&str]) -> Output, project: &Path) -> Output {
     let path = project.to_string_lossy().to_string();
-    ude(project, &["init", "--path", &path, "--type", "rust"])
+    eidetic(project, &["init", "--path", &path, "--type", "rust"])
 }
 
 /// Every init refusal happens before the first write (D-10): a missing required
@@ -13208,12 +13245,12 @@ fn test_init_preflight_failure_writes_nothing() {
 
     // (a) A required archetype asset is missing.
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     fs::write(project.join("sentinel.txt"), "fixture sentinel\n").unwrap();
     fs::remove_file(project.join(PRE_PUSH_TEMPLATE)).unwrap();
     let before = snapshot_tree(&project);
-    let init = init_rust(&ude, &project);
+    let init = init_rust(&eidetic, &project);
     let text = outputs(&init);
     assert_eq!(init.status.code(), Some(2), "{text}");
     assert!(text.contains("projects/generic/hooks/pre-push"), "{text}");
@@ -13224,17 +13261,17 @@ fn test_init_preflight_failure_writes_nothing() {
         project.join(PRE_PUSH_TEMPLATE),
     )
     .unwrap();
-    let control = init_rust(&ude, &project);
+    let control = init_rust(&eidetic, &project);
     assert_eq!(control.status.code(), Some(0), "{}", outputs(&control));
 
     // (b) A template fails to render.
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     fs::write(project.join("sentinel.txt"), "fixture sentinel\n").unwrap();
     append_to(&project.join(AGENTS_TEMPLATE), "{{ vars.nope }}");
     let before = snapshot_tree(&project);
-    let init = init_rust(&ude, &project);
+    let init = init_rust(&eidetic, &project);
     let text = outputs(&init);
     assert_eq!(init.status.code(), Some(2), "{text}");
     assert!(text.contains("projects/agents/agents.md.jinja"), "{text}");
@@ -13245,7 +13282,7 @@ fn test_init_preflight_failure_writes_nothing() {
         project.join(AGENTS_TEMPLATE),
     )
     .unwrap();
-    let control = init_rust(&ude, &project);
+    let control = init_rust(&eidetic, &project);
     assert_eq!(control.status.code(), Some(0), "{}", outputs(&control));
 
     // (c) A backup cannot be created: the backups made earlier in the run are removed.
@@ -13253,7 +13290,7 @@ fn test_init_preflight_failure_writes_nothing() {
     {
         use std::os::unix::fs::PermissionsExt;
         let temp = tempdir().unwrap();
-        let ude = sync_cli(temp.path());
+        let eidetic = sync_cli(temp.path());
         let project = project_with_local_templates(temp.path(), "project");
         fs::write(project.join("sentinel.txt"), "fixture sentinel\n").unwrap();
         fs::write(project.join("mise.toml"), "custom\n").unwrap();
@@ -13267,7 +13304,7 @@ fn test_init_preflight_failure_writes_nothing() {
         let writable = fs::write(&probe, "probe").is_ok();
         let _ = fs::remove_file(&probe);
 
-        let init = init_rust(&ude, &project);
+        let init = init_rust(&eidetic, &project);
         fs::set_permissions(&agents, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(!writable, "fixture .agents/ is writable; run as non-root");
         let text = outputs(&init);
@@ -13284,7 +13321,7 @@ fn test_init_preflight_failure_writes_nothing() {
         assert_tree_unchanged(&project, &before, &text);
 
         // Negative control: with .agents/ writable the same project inits and backs up.
-        let control = init_rust(&ude, &project);
+        let control = init_rust(&eidetic, &project);
         let control_text = outputs(&control);
         assert_eq!(control.status.code(), Some(0), "{control_text}");
         let backups = backups_in(&agents, "AGENTS.md");
@@ -13297,11 +13334,11 @@ fn test_init_preflight_failure_writes_nothing() {
 #[test]
 fn test_init_has_no_force_flag() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = temp.path().join("project");
     fs::create_dir_all(&project).unwrap();
     let path = project.to_string_lossy().to_string();
-    let forced = ude(&project, &["init", "--path", &path, "--force"]);
+    let forced = eidetic(&project, &["init", "--path", &path, "--force"]);
     let text = outputs(&forced);
     assert_eq!(forced.status.code(), Some(2), "{text}");
     assert!(text.contains("--force"), "{text}");
@@ -13310,7 +13347,7 @@ fn test_init_has_no_force_flag() {
         "a rejected flag must not write: {text}"
     );
     // Negative control: the same command without the flag runs.
-    let plain = ude(&project, &["init", "--path", &path]);
+    let plain = eidetic(&project, &["init", "--path", &path]);
     assert_eq!(plain.status.code(), Some(0), "{}", outputs(&plain));
 }
 
@@ -13318,13 +13355,13 @@ fn test_init_has_no_force_flag() {
 #[test]
 fn test_reinit_recorded_file_gets_no_backup() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let mise = project.join("mise.toml");
     let edited = append_to(&mise, "# fixture local edit\n");
 
-    let init = init_rust(&ude, &project);
+    let init = init_rust(&eidetic, &project);
     let text = outputs(&init);
     assert_eq!(init.status.code(), Some(0), "{text}");
     assert_eq!(fs::read_to_string(&mise).unwrap(), edited, "{text}");
@@ -13336,8 +13373,8 @@ fn test_reinit_recorded_file_gets_no_backup() {
 
     // Negative control (removes the record): without state.json the same edit is
     // unrecorded, so init replaces it and keeps a backup.
-    fs::remove_file(project.join(".ude/state.json")).unwrap();
-    let unrecorded = init_rust(&ude, &project);
+    fs::remove_file(project.join(".eidetic/state.json")).unwrap();
+    let unrecorded = init_rust(&eidetic, &project);
     let unrecorded_text = outputs(&unrecorded);
     assert_eq!(unrecorded.status.code(), Some(0), "{unrecorded_text}");
     let backups = backups_in(&project, "mise.toml");
@@ -13351,10 +13388,10 @@ fn test_reinit_recorded_file_gets_no_backup() {
 fn test_reinit_does_not_stage_hook_edit() {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     git.run(temp.path(), &["init", "-q", &project.to_string_lossy()]);
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     // Control: the first init wrote the hooks, so it still registers them executable.
     let entry = git.output(
         &project,
@@ -13369,7 +13406,7 @@ fn test_reinit_does_not_stage_hook_edit() {
     let hook = project.join("scripts/hooks/pre-push");
     let edited = append_to(&hook, "# wip\n");
 
-    let init = init_rust(&ude, &project);
+    let init = init_rust(&eidetic, &project);
     let text = outputs(&init);
     assert_eq!(init.status.code(), Some(0), "{text}");
     let staged = git.output(&project, &["diff", "--cached", "--name-only"]);
@@ -13384,26 +13421,26 @@ fn test_reinit_does_not_stage_hook_edit() {
 #[test]
 fn test_reinit_type_change_exits_1() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     let path = project.to_string_lossy().to_string();
     let recorded_type = || -> String {
-        let state = fs::read_to_string(project.join(".ude/state.json")).unwrap();
+        let state = fs::read_to_string(project.join(".eidetic/state.json")).unwrap();
         let json: serde_json::Value = serde_json::from_str(&state).unwrap();
         json["project_type"].as_str().unwrap().to_string()
     };
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let mise = project.join("mise.toml");
     let rust_mise = fs::read_to_string(&mise).unwrap();
 
     // Negative control (removes the type change): the same --type exits 0, no hint.
-    let same = init_rust(&ude, &project);
+    let same = init_rust(&eidetic, &project);
     let same_text = outputs(&same);
     assert_eq!(same.status.code(), Some(0), "{same_text}");
-    assert!(!same_text.contains("ude sync pull"), "{same_text}");
+    assert!(!same_text.contains("eidetic sync pull"), "{same_text}");
     assert!(!same_text.contains("Project type changed"), "{same_text}");
 
-    let changed = ude(&project, &["init", "--path", &path, "--type", "node"]);
+    let changed = eidetic(&project, &["init", "--path", &path, "--type", "node"]);
     let text = outputs(&changed);
     assert_eq!(changed.status.code(), Some(1), "{text}");
     let hint = text
@@ -13411,11 +13448,11 @@ fn test_reinit_type_change_exits_1() {
         .find(|line| line.contains("Project type changed from rust to node"))
         .unwrap_or_else(|| panic!("no type change line: {text}"));
     assert!(hint.contains("mise.toml"), "{hint}");
-    assert!(hint.contains("run `ude sync pull` to apply"), "{hint}");
+    assert!(hint.contains("run `eidetic sync pull` to apply"), "{hint}");
     assert_eq!(fs::read_to_string(&mise).unwrap(), rust_mise, "{text}");
     assert_eq!(recorded_type(), "node");
 
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     let pulled = fs::read_to_string(&mise).unwrap();
     assert!(pulled.contains("node = \"24\""), "{pulled}");
@@ -13430,10 +13467,10 @@ fn test_reinit_restores_hook_exec_bit() {
     let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     git.run(temp.path(), &["init", "-q", &project.to_string_lossy()]);
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     git.run(&project, &["add", "-A"]);
     commit_without_project_hooks(&git, &project, "chore: baseline");
     let hook = project.join("scripts/hooks/pre-push");
@@ -13442,7 +13479,7 @@ fn test_reinit_restores_hook_exec_bit() {
     let mise = project.join("mise.toml");
     fs::set_permissions(&mise, fs::Permissions::from_mode(0o600)).unwrap();
 
-    let init = init_rust(&ude, &project);
+    let init = init_rust(&eidetic, &project);
     let text = outputs(&init);
     assert_eq!(init.status.code(), Some(0), "{text}");
     assert_eq!(mode(&hook), 0o755, "{text}");
@@ -13459,7 +13496,7 @@ fn test_init_refuses_unreadable_committed_file_without_template() {
     use std::os::unix::fs::PermissionsExt;
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     git.run(temp.path(), &["init", "-q", &project.to_string_lossy()]);
     fs::remove_file(project.join(GITCONFIG_TEMPLATE)).unwrap();
@@ -13480,14 +13517,14 @@ fn test_init_refuses_unreadable_committed_file_without_template() {
     let readable = fs::read(&gitconfig).is_ok();
 
     let path = project.to_string_lossy().to_string();
-    let init = ude(&project, &["init", "--path", &path, "--type", "rust"]);
+    let init = eidetic(&project, &["init", "--path", &path, "--type", "rust"]);
     fs::set_permissions(&gitconfig, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(!readable, "fixture .gitconfig is readable; run as non-root");
     let text = outputs(&init);
     assert_eq!(init.status.code(), Some(2), "{text}");
     assert!(text.contains("Cannot read committed .gitconfig"), "{text}");
     assert!(
-        !project.join(".ude/state.json").exists(),
+        !project.join(".eidetic/state.json").exists(),
         "init recorded state without the file's unmanaged marker"
     );
     // The refusal happens before any write (D-10).
@@ -13497,24 +13534,24 @@ fn test_init_refuses_unreadable_committed_file_without_template() {
 #[test]
 fn test_init_ignores_unusable_git_dir_above_project() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let outer = temp.path().join("outer");
     fs::create_dir_all(outer.join(".git")).unwrap();
     let project = project_with_local_templates(&outer, "svc");
 
-    let init = init_output(&ude, &project);
+    let init = init_output(&eidetic, &project);
     assert!(
         init.contains("not treating the project as a git checkout"),
         "{init}"
     );
-    assert!(project.join(".ude/state.json").exists(), "{init}");
+    assert!(project.join(".eidetic/state.json").exists(), "{init}");
 }
 
 #[cfg(unix)]
 #[test]
 fn test_init_exits_2_when_a_git_step_fails() {
-    let init = |ude: &dyn Fn(&Path, &[&str]) -> Output, project: &Path| {
-        ude(
+    let init = |eidetic: &dyn Fn(&Path, &[&str]) -> Output, project: &Path| {
+        eidetic(
             project,
             &[
                 "init",
@@ -13532,7 +13569,7 @@ fn test_init_exits_2_when_a_git_step_fails() {
         ("index.lock", "git update-index --chmod=+x", false),
     ] {
         let temp = tempdir().unwrap();
-        let ude = sync_cli(temp.path());
+        let eidetic = sync_cli(temp.path());
         let project = project_with_local_templates(temp.path(), "project");
         git.run(&project, &["init", "-q"]);
         assert!(project.join(".git").is_dir());
@@ -13551,7 +13588,7 @@ fn test_init_exits_2_when_a_git_step_fails() {
         let lock_path = project.join(".git").join(lock);
         fs::write(&lock_path, []).unwrap();
 
-        let locked = init(&ude, &project);
+        let locked = init(&eidetic, &project);
         assert!(lock_path.is_file(), "init removed the fixture lock");
         fs::remove_file(&lock_path).unwrap();
         assert_eq!(
@@ -13570,7 +13607,7 @@ fn test_init_exits_2_when_a_git_step_fails() {
             "{stderr}"
         );
 
-        let fixed = init(&ude, &project);
+        let fixed = init(&eidetic, &project);
         assert_eq!(fixed.status.code(), Some(0), "{label}: {}", outputs(&fixed));
         assert_eq!(
             git.output(
@@ -13593,7 +13630,7 @@ fn test_init_exits_2_when_a_git_step_fails() {
     }
 
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     git.run(&project, &["init", "-q"]);
     assert!(project.join(".git").is_dir());
@@ -13608,7 +13645,7 @@ fn test_init_exits_2_when_a_git_step_fails() {
     let parked = temp.path().join("parked-new-worktree.sh");
     fs::rename(&worktree_template, &parked).unwrap();
     let tree = snapshot_tree(&project);
-    let refused = init(&ude, &project);
+    let refused = init(&eidetic, &project);
     let refused_text = outputs(&refused);
     assert_eq!(refused.status.code(), Some(2), "{refused_text}");
     assert!(
@@ -13619,7 +13656,7 @@ fn test_init_exits_2_when_a_git_step_fails() {
     fs::rename(&parked, &worktree_template).unwrap();
 
     for pass in ["first init", "re-init"] {
-        let out = init(&ude, &project);
+        let out = init(&eidetic, &project);
         assert_eq!(out.status.code(), Some(0), "{pass}: {}", outputs(&out));
         assert!(!String::from_utf8_lossy(&out.stderr).contains("Initialization failed"));
         assert!(project.join("scratch/new-worktree.sh").exists());
@@ -13640,7 +13677,7 @@ fn test_init_exits_2_when_a_git_step_fails() {
     assert_eq!(mode.split_whitespace().next(), Some("100755"));
     fs::remove_file(&hook).unwrap();
 
-    let out = init(&ude, &project);
+    let out = init(&eidetic, &project);
     assert_eq!(out.status.code(), Some(0), "{}", outputs(&out));
     assert!(!hook.exists());
     assert!(!String::from_utf8_lossy(&out.stderr).contains("git update-index"));
@@ -13651,21 +13688,24 @@ fn test_init_exits_2_when_a_git_step_fails() {
 fn test_init_fails_when_state_cannot_be_saved() {
     use std::os::unix::fs::PermissionsExt;
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    let ude_dir = project.join(".ude");
-    fs::create_dir_all(&ude_dir).unwrap();
-    fs::set_permissions(&ude_dir, fs::Permissions::from_mode(0o500)).unwrap();
+    let eidetic_dir = project.join(".eidetic");
+    fs::create_dir_all(&eidetic_dir).unwrap();
+    fs::set_permissions(&eidetic_dir, fs::Permissions::from_mode(0o500)).unwrap();
     // Negative control: the fixture really is unwritable (not the case as root).
-    let writable = fs::write(ude_dir.join("probe"), "").is_ok();
+    let writable = fs::write(eidetic_dir.join("probe"), "").is_ok();
 
     let path = project.to_string_lossy().to_string();
-    let init = ude(&project, &["init", "--path", &path, "--type", "rust"]);
-    fs::set_permissions(&ude_dir, fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(!writable, "fixture .ude is writable; run as non-root");
+    let init = eidetic(&project, &["init", "--path", &path, "--type", "rust"]);
+    fs::set_permissions(&eidetic_dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!writable, "fixture .eidetic is writable; run as non-root");
     let text = outputs(&init);
     assert_eq!(init.status.code(), Some(2), "{text}");
-    assert!(text.contains("cannot persist .ude/state.json"), "{text}");
+    assert!(
+        text.contains("cannot persist .eidetic/state.json"),
+        "{text}"
+    );
 }
 
 #[cfg(unix)]
@@ -13673,8 +13713,8 @@ fn test_init_fails_when_state_cannot_be_saved() {
 fn test_init_exits_2_when_it_cannot_read_or_compare() {
     use std::os::unix::fs::PermissionsExt;
 
-    let init = |ude: &dyn Fn(&Path, &[&str]) -> Output, project: &Path| {
-        ude(
+    let init = |eidetic: &dyn Fn(&Path, &[&str]) -> Output, project: &Path| {
+        eidetic(
             project,
             &[
                 "init",
@@ -13687,7 +13727,7 @@ fn test_init_exits_2_when_it_cannot_read_or_compare() {
     };
     let (read_failed, recorded_state) = {
         let temp = tempdir().unwrap();
-        let ude = sync_cli(temp.path());
+        let eidetic = sync_cli(temp.path());
         let project = project_with_local_templates(temp.path(), "project");
         let mise = project.join("mise.toml");
         let fixture = "# Initial write-only fixture\n";
@@ -13696,7 +13736,7 @@ fn test_init_exits_2_when_it_cannot_read_or_compare() {
         let permissions = fs::metadata(&mise).unwrap().permissions();
         fs::set_permissions(&mise, fs::Permissions::from_mode(0o200)).unwrap();
         let probe = fs::read(&mise);
-        let failed = init(&ude, &project);
+        let failed = init(&eidetic, &project);
         fs::set_permissions(&mise, permissions).unwrap();
 
         assert!(
@@ -13706,31 +13746,31 @@ fn test_init_exits_2_when_it_cannot_read_or_compare() {
         // The read is part of the pre-flight, so nothing was written (D-10).
         assert_eq!(fs::read_to_string(&mise).unwrap(), fixture);
         assert_tree_unchanged(&project, &tree, &outputs(&failed));
-        let recorded_state = project.join(".ude/state.json").exists();
-        let restored = init(&ude, &project);
+        let recorded_state = project.join(".eidetic/state.json").exists();
+        let restored = init(&eidetic, &project);
         assert_eq!(restored.status.code(), Some(0), "{}", outputs(&restored));
         assert!(state_json(&project)["files"]["mise.toml"]["ancestor_hash"].is_string());
         (failed, recorded_state)
     };
     let compare_failed = {
         let temp = tempdir().unwrap();
-        let ude = sync_cli(temp.path());
+        let eidetic = sync_cli(temp.path());
         let project = project_with_local_templates(temp.path(), "project");
-        reinit_rust(&ude, &project);
+        reinit_rust(&eidetic, &project);
         let mise = project.join("mise.toml");
         fs::remove_file(&mise).unwrap();
         let template = project.join(MISE_TEMPLATE);
         let permissions = fs::metadata(&template).unwrap().permissions();
         fs::set_permissions(&template, fs::Permissions::from_mode(0o000)).unwrap();
         let probe = fs::read(&template);
-        let failed = init(&ude, &project);
+        let failed = init(&eidetic, &project);
         fs::set_permissions(&template, permissions).unwrap();
 
         assert!(
             matches!(probe, Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied),
             "fixture template is readable; run as non-root"
         );
-        let restored = init(&ude, &project);
+        let restored = init(&eidetic, &project);
         assert_eq!(restored.status.code(), Some(0), "{}", outputs(&restored));
         assert!(!mise.exists(), "init recreated a tracked deletion");
         failed
@@ -13760,16 +13800,16 @@ fn test_init_exits_2_when_it_cannot_read_or_compare() {
 #[test]
 fn test_init_records_the_detected_type_for_generic() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     fs::write(project.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
 
     let path = project.to_string_lossy().to_string();
-    let init = ude(&project, &["init", "--path", &path, "--type", "generic"]);
+    let init = eidetic(&project, &["init", "--path", &path, "--type", "generic"]);
     assert_eq!(init.status.code(), Some(0), "{}", outputs(&init));
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     assert!(status.contains("mise.toml: In Sync"), "{status}");
-    let state = fs::read_to_string(project.join(".ude/state.json")).unwrap();
+    let state = fs::read_to_string(project.join(".eidetic/state.json")).unwrap();
     assert!(state.contains("\"project_type\": \"rust\""), "{state}");
 }
 
@@ -13777,11 +13817,11 @@ fn test_init_records_the_detected_type_for_generic() {
 fn test_init_fails_when_parent_repo_index_is_unreadable() {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let mono_a = temp.path().join("mono_a");
     git.run(temp.path(), &["init", "-q", &mono_a.to_string_lossy()]);
     let svc_a = project_with_local_templates(&mono_a, "svc");
-    reinit_rust(&ude, &svc_a);
+    reinit_rust(&eidetic, &svc_a);
     let gitconfig = append_to(&svc_a.join(".gitconfig"), "[alias]\n\tco = checkout\n");
     git.run(&mono_a, &["add", "-A"]);
     commit_without_project_hooks(&git, &mono_a, "chore: add svc");
@@ -13800,7 +13840,7 @@ fn test_init_fails_when_parent_repo_index_is_unreadable() {
     let svc_b = mono_b.join("svc");
 
     let path = svc_b.to_string_lossy().to_string();
-    let init = ude(&svc_b, &["init", "--path", &path, "--type", "rust"]);
+    let init = eidetic(&svc_b, &["init", "--path", &path, "--type", "rust"]);
     let text = outputs(&init);
     assert_eq!(init.status.code(), Some(2), "{text}");
     assert!(text.contains("git ls-files failed"), "{text}");
@@ -13812,22 +13852,22 @@ fn test_init_fails_when_parent_repo_index_is_unreadable() {
 }
 
 #[test]
-fn test_sync_ignores_a_project_templates_dir_that_is_not_ude() {
+fn test_sync_ignores_a_project_templates_dir_that_is_not_eidetic() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = temp.path().join("web");
     fs::create_dir_all(&project).unwrap();
     let path = project.to_string_lossy().to_string();
-    let init = ude(temp.path(), &["init", "--path", &path, "--type", "rust"]);
+    let init = eidetic(temp.path(), &["init", "--path", &path, "--type", "rust"]);
     assert_eq!(init.status.code(), Some(0), "{}", outputs(&init));
-    // A web project's own templates/ (Django, Flask, Helm) is not a ude template tree.
+    // A web project's own templates/ (Django, Flask, Helm) is not an eidetic template tree.
     fs::create_dir_all(project.join("templates")).unwrap();
     fs::write(project.join("templates/index.html"), "<html></html>\n").unwrap();
 
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     assert!(!status.contains("Deleted upstream"), "{status}");
     assert!(status.contains(".gitconfig: In Sync"), "{status}");
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     assert_eq!(pull.status.code(), Some(0), "{}", outputs(&pull));
     assert!(
         project.join(".gitconfig").exists(),
@@ -13838,24 +13878,24 @@ fn test_sync_ignores_a_project_templates_dir_that_is_not_ude() {
 #[test]
 fn test_init_rejects_an_unknown_type() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     let path = project.to_string_lossy().to_string();
 
-    let typo = ude(&project, &["init", "--path", &path, "--type", "rsut"]);
+    let typo = eidetic(&project, &["init", "--path", &path, "--type", "rsut"]);
     let text = outputs(&typo);
     assert_eq!(typo.status.code(), Some(2), "{text}");
     assert!(text.contains("invalid value"), "{text}");
-    assert!(!project.join(".ude/state.json").exists(), "{text}");
+    assert!(!project.join(".eidetic/state.json").exists(), "{text}");
     // Negative control: a supported type is accepted.
-    let node = ude(&project, &["init", "--path", &path, "--type", "node"]);
+    let node = eidetic(&project, &["init", "--path", &path, "--type", "node"]);
     assert_eq!(node.status.code(), Some(0), "{}", outputs(&node));
 }
 
 #[test]
 fn test_init_can_skip_mempalace_and_graphify() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     for (flags, created) in [
         (vec!["--mempalace=false", "--graphify=false"], false),
         (vec![], true),
@@ -13864,7 +13904,7 @@ fn test_init_can_skip_mempalace_and_graphify() {
         let path = project.to_string_lossy().to_string();
         let mut args = vec!["init", "--path", &path, "--type", "rust"];
         args.extend(flags.iter().copied());
-        let init = ude(&project, &args);
+        let init = eidetic(&project, &args);
         assert_eq!(init.status.code(), Some(0), "{args:?}: {}", outputs(&init));
         assert_eq!(
             project.join(".planning/.mempalace-stage").exists(),
@@ -13876,7 +13916,7 @@ fn test_init_can_skip_mempalace_and_graphify() {
     // A bare flag still means true.
     let project = project_with_local_templates(temp.path(), "bare");
     let path = project.to_string_lossy().to_string();
-    let init = ude(
+    let init = eidetic(
         &project,
         &[
             "init",
@@ -13896,12 +13936,12 @@ fn test_init_can_skip_mempalace_and_graphify() {
 fn test_init_fails_on_unusable_git_dir_in_project() {
     // Negative control for the case above: the project's own .git must work.
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "svc");
     fs::create_dir_all(project.join(".git")).unwrap();
 
     let path = project.to_string_lossy().to_string();
-    let init = ude(&project, &["init", "--path", &path, "--type", "rust"]);
+    let init = eidetic(&project, &["init", "--path", &path, "--type", "rust"]);
     let text = outputs(&init);
     assert_eq!(init.status.code(), Some(2), "{text}");
     assert!(text.contains("git ls-files failed"), "{text}");
@@ -13910,9 +13950,9 @@ fn test_init_fails_on_unusable_git_dir_in_project() {
 #[test]
 fn test_reinit_missing_file_warning_follows_upstream() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
 
     // pre-push: deleted locally, changed upstream. commit-msg: deleted on both sides.
     // pre-commit: deleted locally only.
@@ -13922,7 +13962,7 @@ fn test_reinit_missing_file_warning_follows_upstream() {
     let upstream = append_to(&project.join(PRE_PUSH_TEMPLATE), "# upstream change\n");
     fs::remove_file(project.join(COMMIT_MSG_TEMPLATE)).unwrap();
 
-    let init = init_output(&ude, &project);
+    let init = init_output(&eidetic, &project);
     let conflicted = line_with(&init, "scripts/hooks/pre-push is tracked but missing");
     assert!(
         conflicted.contains("skips it as a conflict") && !conflicted.contains("will delete"),
@@ -13940,11 +13980,11 @@ fn test_reinit_missing_file_warning_follows_upstream() {
     // Negative control: a plain local deletion still warns that push deletes.
     assert!(
         line_with(&init, "scripts/hooks/pre-commit is tracked but missing")
-            .contains("a plain ude sync push will delete its shared template"),
+            .contains("a plain eidetic sync push will delete its shared template"),
         "{init}"
     );
 
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     assert_eq!(
         fs::read_to_string(project.join(PRE_PUSH_TEMPLATE)).unwrap(),
         upstream,
@@ -13964,16 +14004,16 @@ fn test_reinit_missing_file_warning_follows_upstream() {
         both.contains("git restore scripts/hooks/commit-msg"),
         "{init}"
     );
-    ude(&project, &["sync", "pull"]);
+    eidetic(&project, &["sync", "pull"]);
     let commit_msg = project.join("scripts/hooks/commit-msg");
     fs::write(&commit_msg, "#!/bin/sh\n").unwrap();
-    let pull = ude(&project, &["sync", "pull"]);
+    let pull = eidetic(&project, &["sync", "pull"]);
     assert!(
         commit_msg.exists(),
         "pull deleted the restored copy: {}",
         outputs(&pull)
     );
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     assert!(
         !project.join(COMMIT_MSG_TEMPLATE).exists(),
         "{}",
@@ -13981,10 +14021,10 @@ fn test_reinit_missing_file_warning_follows_upstream() {
     );
 }
 
-/// `ude init --path <project> --type rust` run from `cwd` (whose `templates/` it uses).
-fn init_from(ude: &impl Fn(&Path, &[&str]) -> Output, cwd: &Path, project: &Path) -> Output {
+/// `eidetic init --path <project> --type rust` run from `cwd` (whose `templates/` it uses).
+fn init_from(eidetic: &impl Fn(&Path, &[&str]) -> Output, cwd: &Path, project: &Path) -> Output {
     let path = project.to_string_lossy().to_string();
-    ude(cwd, &["init", "--path", &path, "--type", "rust"])
+    eidetic(cwd, &["init", "--path", &path, "--type", "rust"])
 }
 
 /// The `fake_home` that [`sync_cli`] on `root` exports as HOME.
@@ -13997,15 +14037,15 @@ const HOME_INCLUDE_PLACEHOLDER: &str = "[include]\n\tpath = {{ user.home }}/.git
 #[test]
 fn test_push_then_init_substitutes_home_on_new_project() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let fake = fake_home(temp.path());
     let project_a = project_with_local_templates(temp.path(), "project_a");
-    reinit_rust(&ude, &project_a);
+    reinit_rust(&eidetic, &project_a);
     append_to(
         &project_a.join(".gitconfig"),
         &format!("[include]\n\tpath = {fake}/.gitconfig.local\n"),
     );
-    let push = ude(&project_a, &["sync", "push"]);
+    let push = eidetic(&project_a, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
     let template = fs::read_to_string(project_a.join(GITCONFIG_TEMPLATE)).unwrap();
     assert!(
@@ -14017,7 +14057,7 @@ fn test_push_then_init_substitutes_home_on_new_project() {
     // Init on another project materializes the parameterized template with this
     // machine's home.
     let project_b = temp.path().join("project_b");
-    let init = init_from(&ude, &project_a, &project_b);
+    let init = init_from(&eidetic, &project_a, &project_b);
     assert_eq!(init.status.code(), Some(0), "{}", outputs(&init));
     let gitconfig_b = fs::read_to_string(project_b.join(".gitconfig")).unwrap();
     assert!(
@@ -14028,10 +14068,10 @@ fn test_push_then_init_substitutes_home_on_new_project() {
 
     // Negative control: a machine with another home gets its own home, not the pusher's.
     let temp2 = tempdir().unwrap();
-    let ude2 = sync_cli(temp2.path());
+    let eidetic2 = sync_cli(temp2.path());
     let fake2 = fake_home(temp2.path());
     let project_c = temp2.path().join("project_c");
-    let init = init_from(&ude2, &project_a, &project_c);
+    let init = init_from(&eidetic2, &project_a, &project_c);
     assert_eq!(init.status.code(), Some(0), "{}", outputs(&init));
     let gitconfig_c = fs::read_to_string(project_c.join(".gitconfig")).unwrap();
     assert!(
@@ -14046,28 +14086,28 @@ const EMAIL_PLACEHOLDER: &str = "[user]\n\temail = {{ git_email }}\n";
 #[test]
 fn test_push_skips_edit_over_static_template_with_logic() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project_a = project_with_local_templates(temp.path(), "project_a");
     let template = project_a.join(GITCONFIG_TEMPLATE);
     append_to(&template, EMAIL_PLACEHOLDER);
     let template_before = fs::read(&template).unwrap();
-    reinit_rust(&ude, &project_a);
+    reinit_rust(&eidetic, &project_a);
     let gitconfig = project_a.join(".gitconfig");
     let rendered = fs::read_to_string(&gitconfig).unwrap();
     assert!(
         rendered.contains("email = tester@example.com"),
         "precondition: init renders the fixture email: {rendered}"
     );
-    append_to(&gitconfig, "[ude]\n\tx = 1\n");
+    append_to(&gitconfig, "[eidetic]\n\tx = 1\n");
 
     // Status reports the skip before push makes it.
-    let status = outputs(&ude(&project_a, &["sync", "status"]));
+    let status = outputs(&eidetic(&project_a, &["sync", "status"]));
     let status_line = line_with(&status, ".gitconfig:");
     assert!(status_line.contains("Locally Modified"), "{status}");
     assert!(status_line.contains("its template has logic"), "{status}");
 
     // Push skips the edit, exits 1 and leaves the placeholder in the shared template.
-    let push = ude(&project_a, &["sync", "push"]);
+    let push = eidetic(&project_a, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(1), "{}", outputs(&push));
     let stderr = String::from_utf8_lossy(&push.stderr);
     assert!(
@@ -14087,7 +14127,7 @@ fn test_push_skips_edit_over_static_template_with_logic() {
     let consumer_config = temp2.path().join("consumer-gitconfig");
     let consumer_text = FIXTURE_GITCONFIG.replace("tester@example.com", "consumer@example.com");
     fs::write(&consumer_config, &consumer_text).unwrap();
-    let ude2 = sync_cli_with_env(
+    let eidetic2 = sync_cli_with_env(
         temp2.path(),
         vec![(
             "GIT_CONFIG_GLOBAL".to_string(),
@@ -14095,7 +14135,7 @@ fn test_push_skips_edit_over_static_template_with_logic() {
         )],
     );
     let project_c = temp2.path().join("project_c");
-    let init = init_from(&ude2, &project_a, &project_c);
+    let init = init_from(&eidetic2, &project_a, &project_c);
     assert_eq!(init.status.code(), Some(0), "{}", outputs(&init));
     let gitconfig_c = fs::read_to_string(project_c.join(".gitconfig")).unwrap();
     assert!(
@@ -14108,26 +14148,26 @@ fn test_push_skips_edit_over_static_template_with_logic() {
 #[test]
 fn test_push_publishes_edit_over_placeholder_only_static_template() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     let template = project.join(GITCONFIG_TEMPLATE);
     append_to(&template, HOME_INCLUDE_PLACEHOLDER);
-    reinit_rust(&ude, &project);
-    append_to(&project.join(".gitconfig"), "[ude]\n\tx = 1\n");
+    reinit_rust(&eidetic, &project);
+    append_to(&project.join(".gitconfig"), "[eidetic]\n\tx = 1\n");
 
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     assert!(
         line_with(&status, ".gitconfig:").contains("ready to push"),
         "{status}"
     );
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
     let published = fs::read_to_string(&template).unwrap();
     assert!(
         published.contains("path = {{ user.home }}/.gitconfig.local"),
         "{published}"
     );
-    assert!(published.ends_with("[ude]\n\tx = 1\n"), "{published}");
+    assert!(published.ends_with("[eidetic]\n\tx = 1\n"), "{published}");
     assert!(!published.contains(&fake_home(temp.path())), "{published}");
 }
 
@@ -14143,18 +14183,18 @@ fn trailing_separator_cli(root: &Path) -> impl Fn(&Path, &[&str]) -> Output {
     )
 }
 
-/// Initializes a `name` project with `ude`, appends `lines` to its `.gitconfig`,
+/// Initializes a `name` project with `eidetic`, appends `lines` to its `.gitconfig`,
 /// pushes, and returns the published GITCONFIG_TEMPLATE.
 fn push_gitconfig_lines(
-    ude: &impl Fn(&Path, &[&str]) -> Output,
+    eidetic: &impl Fn(&Path, &[&str]) -> Output,
     root: &Path,
     name: &str,
     lines: &str,
 ) -> String {
     let project = project_with_local_templates(root, name);
-    reinit_rust(ude, &project);
+    reinit_rust(eidetic, &project);
     append_to(&project.join(".gitconfig"), lines);
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(0), "{name}: {}", outputs(&push));
     fs::read_to_string(project.join(GITCONFIG_TEMPLATE)).unwrap()
 }
@@ -14163,7 +14203,7 @@ fn push_gitconfig_lines(
 fn test_cli_push_parameterizes_trailing_separator_home() {
     let temp = tempdir().unwrap();
     let fake = fake_home(temp.path());
-    let lines = format!("[ude]\n\ta = ({fake})\n\tb = {fake}/x\n\tc = {fake}/.config/app\n");
+    let lines = format!("[eidetic]\n\ta = ({fake})\n\tb = {fake}/x\n\tc = {fake}/.config/app\n");
 
     let slash = push_gitconfig_lines(
         &trailing_separator_cli(temp.path()),
@@ -14173,7 +14213,7 @@ fn test_cli_push_parameterizes_trailing_separator_home() {
     );
     assert!(
         slash.ends_with(
-            "[ude]\n\ta = ({{ user.home }})\n\tb = {{ user.home }}/x\n\tc = {{ user.xdg_config }}/app\n"
+            "[eidetic]\n\ta = ({{ user.home }})\n\tb = {{ user.home }}/x\n\tc = {{ user.xdg_config }}/app\n"
         ),
         "{slash}"
     );
@@ -14189,16 +14229,16 @@ fn test_cli_push_parameterizes_trailing_separator_home() {
 fn test_trailing_separator_home_renders_and_reads_in_sync() {
     let temp = tempdir().unwrap();
     let fake = fake_home(temp.path());
-    let slash_ude = trailing_separator_cli(temp.path());
-    let plain_ude = sync_cli(temp.path());
+    let slash_eidetic = trailing_separator_cli(temp.path());
+    let plain_eidetic = sync_cli(temp.path());
     let placeholders =
-        format!("{HOME_INCLUDE_PLACEHOLDER}[ude]\n\tcfg = {{{{ user.xdg_config }}}}/app\n");
+        format!("{HOME_INCLUDE_PLACEHOLDER}[eidetic]\n\tcfg = {{{{ user.xdg_config }}}}/app\n");
     let slash = project_with_local_templates(temp.path(), "slash");
     let plain = project_with_local_templates(temp.path(), "plain");
     append_to(&slash.join(GITCONFIG_TEMPLATE), &placeholders);
     append_to(&plain.join(GITCONFIG_TEMPLATE), &placeholders);
-    reinit_rust(&slash_ude, &slash);
-    reinit_rust(&plain_ude, &plain);
+    reinit_rust(&slash_eidetic, &slash);
+    reinit_rust(&plain_eidetic, &plain);
 
     let slash_gitconfig = fs::read_to_string(slash.join(".gitconfig")).unwrap();
     assert!(
@@ -14228,7 +14268,7 @@ fn test_trailing_separator_home_renders_and_reads_in_sync() {
         &slash.join(".gitconfig"),
         &format!("\tnote = {fake}/notes\n"),
     );
-    let push = slash_ude(&slash, &["sync", "push"]);
+    let push = slash_eidetic(&slash, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
     let template = fs::read_to_string(slash.join(GITCONFIG_TEMPLATE)).unwrap();
     assert!(
@@ -14244,7 +14284,7 @@ fn test_trailing_separator_home_renders_and_reads_in_sync() {
         "{template}"
     );
     assert!(!template.contains("}}//"), "{template}");
-    let status = outputs(&slash_ude(&slash, &["sync", "status"]));
+    let status = outputs(&slash_eidetic(&slash, &["sync", "status"]));
     assert!(
         line_with(&status, ".gitconfig:").contains("In Sync"),
         "{status}"
@@ -14254,10 +14294,10 @@ fn test_trailing_separator_home_renders_and_reads_in_sync() {
 #[test]
 fn test_push_refuses_unrenderable_parameterized_hook() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let fake = fake_home(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let template_before = fs::read(project.join(COMMIT_MSG_TEMPLATE)).unwrap();
 
     // `${#FIRST_LINE}` opens a Jinja comment once push inserts `{{ user.home }}`.
@@ -14265,7 +14305,7 @@ fn test_push_refuses_unrenderable_parameterized_hook() {
         &project.join("scripts/hooks/commit-msg"),
         &format!("# notes: {fake}/notes\n"),
     );
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(1), "{}", outputs(&push));
     let stderr = String::from_utf8_lossy(&push.stderr);
     assert!(
@@ -14284,14 +14324,14 @@ fn test_push_refuses_unrenderable_parameterized_hook() {
 
     // Control: a line without a home path is not rendered and is published.
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     append_to(
         &project.join("scripts/hooks/commit-msg"),
         "# notes: shared\n",
     );
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
     let template = fs::read_to_string(project.join(COMMIT_MSG_TEMPLATE)).unwrap();
     assert!(template.ends_with("# notes: shared\n"), "{template}");
@@ -14299,18 +14339,18 @@ fn test_push_refuses_unrenderable_parameterized_hook() {
 
 #[test]
 fn test_push_refusal_never_echoes_template_text() {
-    let sentinel = "ude_sentinel_label";
+    let sentinel = "eidetic_sentinel_label";
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let template_before = fs::read(project.join(GITCONFIG_TEMPLATE)).unwrap();
 
     append_to(
         &project.join(".gitconfig"),
-        &format!("[ude]\n\tx = {{{{ 1 | {sentinel} }}}}\n"),
+        &format!("[eidetic]\n\tx = {{{{ 1 | {sentinel} }}}}\n"),
     );
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(1), "{}", outputs(&push));
     let stdout = String::from_utf8_lossy(&push.stdout);
     let stderr = String::from_utf8_lossy(&push.stderr);
@@ -14328,30 +14368,30 @@ fn test_push_refusal_never_echoes_template_text() {
 
     // Control: a plain line is published.
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
-    append_to(&project.join(".gitconfig"), "[ude]\n\tx = plain\n");
-    let push = ude(&project, &["sync", "push"]);
+    reinit_rust(&eidetic, &project);
+    append_to(&project.join(".gitconfig"), "[eidetic]\n\tx = plain\n");
+    let push = eidetic(&project, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
 }
 
 #[test]
 fn test_init_renders_placeholders_in_static_templates_in_sync() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let fake = fake_home(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     append_to(&project.join(GITCONFIG_TEMPLATE), HOME_INCLUDE_PLACEHOLDER);
 
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let gitconfig = fs::read_to_string(project.join(".gitconfig")).unwrap();
     assert!(
         gitconfig.contains(&format!("{fake}/.gitconfig.local")),
         "{gitconfig}"
     );
     assert!(!gitconfig.contains("{{"), "{gitconfig}");
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     assert!(
         line_with(&status, ".gitconfig:").contains("In Sync"),
         "{status}"
@@ -14361,7 +14401,7 @@ fn test_init_renders_placeholders_in_static_templates_in_sync() {
 #[test]
 fn test_init_copies_templates_without_placeholders_byte_identical() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     // Not UTF-8, yet holding `{{` bytes: never rendered, as scan and pull never do.
     let mut container = vec![0xFF, 0xFE];
@@ -14374,7 +14414,7 @@ fn test_init_copies_templates_without_placeholders_byte_identical() {
         "fixture precondition: the hook has shell syntax and no placeholder"
     );
 
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     assert_eq!(
         fs::read(project.join("scripts/hooks/commit-msg")).unwrap(),
         hook_template
@@ -14388,14 +14428,14 @@ fn test_init_copies_templates_without_placeholders_byte_identical() {
 #[test]
 fn test_init_refuses_unrenderable_template() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     append_to(
         &project.join(GITCONFIG_TEMPLATE),
         "[ci]\n\ttoken = ${{ secrets.TOKEN }}\n",
     );
 
-    let init = init_from(&ude, &project, &project);
+    let init = init_from(&eidetic, &project, &project);
     assert_eq!(init.status.code(), Some(2), "{}", outputs(&init));
     let stderr = String::from_utf8_lossy(&init.stderr);
     assert!(
@@ -14415,7 +14455,7 @@ fn test_init_refuses_unrenderable_template() {
 fn kept_gitconfig_status_after_init(extra: &str) -> String {
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let fake = fake_home(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     git.run(temp.path(), &["init", "-q", &project.to_string_lossy()]);
@@ -14429,9 +14469,9 @@ fn kept_gitconfig_status_after_init(extra: &str) -> String {
     git.run(&project, &["add", ".gitconfig"]);
     commit_without_project_hooks(&git, &project, "chore: committed gitconfig");
 
-    let init = init_output(&ude, &project);
+    let init = init_output(&eidetic, &project);
     assert!(init.contains("Kept committed .gitconfig"), "{init}");
-    let status = outputs(&ude(&project, &["sync", "status"]));
+    let status = outputs(&eidetic(&project, &["sync", "status"]));
     line_with(&status, ".gitconfig:").to_string()
 }
 
@@ -14451,13 +14491,13 @@ fn test_init_kept_committed_file_equal_to_rendered_template_is_in_sync() {
 /// deleted; `template_suffix` is appended to GITCONFIG_TEMPLATE before that init.
 fn missing_gitconfig_recovery_hint(template_suffix: &str) -> String {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     append_to(&project.join(GITCONFIG_TEMPLATE), template_suffix);
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     fs::remove_file(project.join(".gitconfig")).unwrap();
 
-    let init = init_output(&ude, &project);
+    let init = init_output(&eidetic, &project);
     let hint = line_with(&init, "To keep it, restore it");
     assert!(hint.contains("git restore .gitconfig"), "{init}");
     hint.to_string()
@@ -14522,7 +14562,7 @@ struct GitleaksFixture {
     secret: String,
 }
 
-/// One runtime-built positive for each gitleaks category that none of the UDE named
+/// One runtime-built positive for each gitleaks category that none of the Eidetic named
 /// rules covers, so a refusal naming the rule id can only come from the gitleaks
 /// rules. Every value is assembled from separate parts plus seeded characters.
 fn gitleaks_only_fixtures(chars: &mut FixtureChars) -> Vec<GitleaksFixture> {
@@ -14578,9 +14618,9 @@ fn gitleaks_only_fixtures(chars: &mut FixtureChars) -> Vec<GitleaksFixture> {
 #[test]
 fn test_push_refuses_gitleaks_categories_without_printing_value() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let template = project.join(GITCONFIG_TEMPLATE);
     let local = project.join(".gitconfig");
     let template_before = fs::read(&template).unwrap();
@@ -14599,7 +14639,7 @@ fn test_push_refuses_gitleaks_categories_without_printing_value() {
 
     for fixture in &fixtures {
         fs::write(&local, with_line(&fixture.line)).unwrap();
-        let push = ude(&project, &["sync", "push"]);
+        let push = eidetic(&project, &["sync", "push"]);
         let stdout = String::from_utf8_lossy(&push.stdout);
         let stderr = String::from_utf8_lossy(&push.stderr);
         let rule = fixture.rule;
@@ -14635,7 +14675,7 @@ fn test_push_refuses_gitleaks_categories_without_printing_value() {
     let slack = &fixtures[0];
     assert_eq!(slack.rule, "slack-bot-token");
     fs::write(&local, with_line(&slack.line)).unwrap();
-    let forced = ude(&project, &["sync", "push", "--force"]);
+    let forced = eidetic(&project, &["sync", "push", "--force"]);
     let forced_streams = [&forced.stdout, &forced.stderr]
         .map(|stream| String::from_utf8_lossy(stream).replace(&slack.secret, "<redacted>"));
     assert_eq!(forced.status.code(), Some(1), "{forced_streams:?}");
@@ -14652,7 +14692,7 @@ fn test_push_refuses_gitleaks_categories_without_printing_value() {
     // Negative control: the same prefix with too few digits fails the rule and pushes.
     let benign = format!("# ref {}-{}\n", "xoxb", chars.draw(FIXTURE_DIGITS, 3));
     fs::write(&local, with_line(&benign)).unwrap();
-    let push = ude(&project, &["sync", "push"]);
+    let push = eidetic(&project, &["sync", "push"]);
     assert_eq!(push.status.code(), Some(0), "{}", outputs(&push));
     assert!(
         String::from_utf8_lossy(&fs::read(&template).unwrap()).contains(benign.trim_end()),
@@ -14664,20 +14704,20 @@ fn test_push_refuses_gitleaks_categories_without_printing_value() {
 #[test]
 fn test_manifest_unknown_key_exits_2() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
 
-    fs::write(project.join(".ude.toml"), "[sync]\nautopr = true\n").unwrap();
-    let invalid = ude(&project, &["sync", "status"]);
+    fs::write(project.join(".eidetic.toml"), "[sync]\nautopr = true\n").unwrap();
+    let invalid = eidetic(&project, &["sync", "status"]);
     let text = outputs(&invalid);
     assert_eq!(invalid.status.code(), Some(2), "{text}");
-    assert!(text.contains(".ude.toml:2:"), "{text}");
+    assert!(text.contains(".eidetic.toml:2:"), "{text}");
     assert!(text.contains("unknown field `autopr`"), "{text}");
 
     // Negative control: the correctly spelled key is accepted.
-    fs::write(project.join(".ude.toml"), "[sync]\nauto_pr = false\n").unwrap();
-    let valid = ude(&project, &["sync", "status"]);
+    fs::write(project.join(".eidetic.toml"), "[sync]\nauto_pr = false\n").unwrap();
+    let valid = eidetic(&project, &["sync", "status"]);
     assert_eq!(valid.status.code(), Some(0), "{}", outputs(&valid));
 }
 
@@ -14692,27 +14732,27 @@ fn sync_remote_toml(url: &str) -> String {
 #[test]
 fn test_manifest_precedence_cli_project_global() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let missing = |name: &str| format!("file://{}", temp.path().join(name).display());
 
     // Global layer only: its remote is the one status contacts.
-    let global = temp.path().join("fake_home/.config/ude/config.toml");
+    let global = temp.path().join("fake_home/.config/eidetic/config.toml");
     fs::create_dir_all(global.parent().unwrap()).unwrap();
     fs::write(&global, sync_remote_toml(&missing("global-remote.git"))).unwrap();
-    let from_global = ude(&project, &["sync", "status"]);
+    let from_global = eidetic(&project, &["sync", "status"]);
     let text = outputs(&from_global);
     assert_eq!(from_global.status.code(), Some(2), "{text}");
     assert!(text.contains("global-remote.git"), "{text}");
 
     // The project layer overrides the global one.
     fs::write(
-        project.join(".ude.toml"),
+        project.join(".eidetic.toml"),
         sync_remote_toml(&missing("project-remote.git")),
     )
     .unwrap();
-    let from_project = ude(&project, &["sync", "status"]);
+    let from_project = eidetic(&project, &["sync", "status"]);
     let text = outputs(&from_project);
     assert_eq!(from_project.status.code(), Some(2), "{text}");
     assert!(text.contains("project-remote.git"), "{text}");
@@ -14720,7 +14760,7 @@ fn test_manifest_precedence_cli_project_global() {
 
     // CLI flags override both.
     let cli_remote = missing("cli-remote.git");
-    let from_cli = ude(&project, &["sync", "status", "--remote", &cli_remote]);
+    let from_cli = eidetic(&project, &["sync", "status", "--remote", &cli_remote]);
     let text = outputs(&from_cli);
     assert_eq!(from_cli.status.code(), Some(2), "{text}");
     assert!(text.contains("cli-remote.git"), "{text}");
@@ -14731,13 +14771,13 @@ fn test_manifest_precedence_cli_project_global() {
 #[test]
 fn test_manifest_sync_only_section_takes_effect() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
+    reinit_rust(&eidetic, &project);
     let url = format!("file://{}", temp.path().join("only-sync.git").display());
-    fs::write(project.join(".ude.toml"), sync_remote_toml(&url)).unwrap();
+    fs::write(project.join(".eidetic.toml"), sync_remote_toml(&url)).unwrap();
 
-    let status = ude(&project, &["sync", "status"]);
+    let status = eidetic(&project, &["sync", "status"]);
     let text = outputs(&status);
     assert_eq!(status.status.code(), Some(2), "{text}");
     assert!(text.contains("only-sync.git"), "{text}");
@@ -14746,23 +14786,23 @@ fn test_manifest_sync_only_section_takes_effect() {
 #[test]
 fn test_manifest_invalid_fails_every_sync_action() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
-    reinit_rust(&ude, &project);
-    let state = project.join(".ude/state.json");
+    reinit_rust(&eidetic, &project);
+    let state = project.join(".eidetic/state.json");
     let before = fs::read(&state).unwrap();
 
-    fs::write(project.join(".ude.toml"), "[sync\n").unwrap();
+    fs::write(project.join(".eidetic.toml"), "[sync\n").unwrap();
     for args in [
         &["sync", "status"][..],
         &["sync", "pull"][..],
         &["sync", "push"][..],
         &["sync", "resolve", ".gitignore"][..],
     ] {
-        let out = ude(&project, args);
+        let out = eidetic(&project, args);
         let text = outputs(&out);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {text}");
-        assert!(text.contains(".ude.toml:1:"), "{args:?}: {text}");
+        assert!(text.contains(".eidetic.toml:1:"), "{args:?}: {text}");
     }
     assert_eq!(
         fs::read(&state).unwrap(),
@@ -14774,22 +14814,22 @@ fn test_manifest_invalid_fails_every_sync_action() {
 #[test]
 fn test_manifest_invalid_init_writes_nothing() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let init = |project: &Path| {
         let path = project.to_string_lossy().to_string();
-        ude(project, &["init", "--path", &path, "--type", "rust"])
+        eidetic(project, &["init", "--path", &path, "--type", "rust"])
     };
 
     // An invalid project layer: exit 2 before any write.
     let project = temp.path().join("bad-project");
     fs::create_dir_all(&project).unwrap();
-    fs::write(project.join(".ude.toml"), "[sync\n").unwrap();
+    fs::write(project.join(".eidetic.toml"), "[sync\n").unwrap();
     let before = snapshot_tree(&project);
     let out = init(&project);
     let text = outputs(&out);
     assert_eq!(out.status.code(), Some(2), "{text}");
     assert!(text.contains("Initialization failed"), "{text}");
-    assert!(text.contains(".ude.toml:1:"), "{text}");
+    assert!(text.contains(".eidetic.toml:1:"), "{text}");
     assert_eq!(
         snapshot_tree(&project),
         before,
@@ -14797,7 +14837,7 @@ fn test_manifest_invalid_init_writes_nothing() {
     );
 
     // An invalid global layer: the same, naming the global file.
-    let global = temp.path().join("fake_home/.config/ude/config.toml");
+    let global = temp.path().join("fake_home/.config/eidetic/config.toml");
     fs::create_dir_all(global.parent().unwrap()).unwrap();
     fs::write(&global, "[sync\n").unwrap();
     let project = temp.path().join("bad-global");
@@ -14806,7 +14846,7 @@ fn test_manifest_invalid_init_writes_nothing() {
     let out = init(&project);
     let text = outputs(&out);
     assert_eq!(out.status.code(), Some(2), "{text}");
-    assert!(text.contains("ude/config.toml"), "{text}");
+    assert!(text.contains("eidetic/config.toml"), "{text}");
     assert_eq!(
         snapshot_tree(&project),
         before,
@@ -14817,7 +14857,7 @@ fn test_manifest_invalid_init_writes_nothing() {
     // Negative control: a valid project layer initializes.
     let project = temp.path().join("good-project");
     fs::create_dir_all(&project).unwrap();
-    fs::write(project.join(".ude.toml"), "[sync]\nauto_pr = false\n").unwrap();
+    fs::write(project.join(".eidetic.toml"), "[sync]\nauto_pr = false\n").unwrap();
     let out = init(&project);
     assert_eq!(out.status.code(), Some(0), "{}", outputs(&out));
 }
@@ -14831,7 +14871,7 @@ fn test_init_uses_central_repo_template_root() {
     const BOUNDARY: &str = "scratch/check-publish-boundary.sh";
     let temp = tempdir().unwrap();
     let git = GitFixture::new();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let bare = seed_full_template_remote(&git, temp.path(), "remote");
     let agents_templates = Path::new("templates/projects/agents");
     let template = fs::read(
@@ -14854,9 +14894,9 @@ fn test_init_uses_central_repo_template_root() {
     // Row A: central_repo set, so init and sync read the remote's templates.
     let project = incomplete_project("with-remote");
     let url = format!("file://{}", bare.display());
-    fs::write(project.join(".ude.toml"), sync_remote_toml(&url)).unwrap();
-    let init = init_output(&ude, &project);
-    let status = ude(&project, &["sync", "status"]);
+    fs::write(project.join(".eidetic.toml"), sync_remote_toml(&url)).unwrap();
+    let init = init_output(&eidetic, &project);
+    let status = eidetic(&project, &["sync", "status"]);
     let text = outputs(&status);
     assert_eq!(
         status.status.code(),
@@ -14871,7 +14911,7 @@ fn test_init_uses_central_repo_template_root() {
 
     // Row B (control): no central_repo, so init uses the incomplete local root.
     let project = incomplete_project("local-only");
-    let init = init_output(&ude, &project);
+    let init = init_output(&eidetic, &project);
     assert!(
         init.contains("no shared template, so sync leaves it unmanaged"),
         "{init}"
@@ -14880,22 +14920,25 @@ fn test_init_uses_central_repo_template_root() {
 
 /// D-24, D-10: a `central_repo` that cannot be fetched stops init in the pre-flight
 /// with exit 2, naming the remote with its userinfo redacted, and leaves the project
-/// byte-identical. Negative control: without the `.ude.toml`, the same project inits.
+/// byte-identical. Negative control: without the `.eidetic.toml`, the same project inits.
 #[test]
 fn test_init_central_repo_fetch_failure_writes_nothing() {
     let temp = tempdir().unwrap();
-    let ude = sync_cli(temp.path());
+    let eidetic = sync_cli(temp.path());
     let project = project_with_local_templates(temp.path(), "project");
     fs::write(project.join("sentinel.txt"), "keep me\n").unwrap();
     let path = project.to_string_lossy().to_string();
     let missing = temp.path().join("missing.git");
     for url in [
         format!("file://{}", missing.display()),
-        format!("file://ude-user:redact-me@localhost{}", missing.display()),
+        format!(
+            "file://eidetic-user:redact-me@localhost{}",
+            missing.display()
+        ),
     ] {
-        fs::write(project.join(".ude.toml"), sync_remote_toml(&url)).unwrap();
+        fs::write(project.join(".eidetic.toml"), sync_remote_toml(&url)).unwrap();
         let before = snapshot_tree(&project);
-        let out = ude(&project, &["init", "--path", &path, "--type", "rust"]);
+        let out = eidetic(&project, &["init", "--path", &path, "--type", "rust"]);
         let text = outputs(&out);
         assert_eq!(out.status.code(), Some(2), "{url}: {text}");
         assert!(text.contains("Initialization failed"), "{url}: {text}");
@@ -14909,16 +14952,16 @@ fn test_init_central_repo_fetch_failure_writes_nothing() {
     }
 
     // Negative control: the same project with local templates and no central_repo.
-    fs::remove_file(project.join(".ude.toml")).unwrap();
-    let out = ude(&project, &["init", "--path", &path, "--type", "rust"]);
+    fs::remove_file(project.join(".eidetic.toml")).unwrap();
+    let out = eidetic(&project, &["init", "--path", &path, "--type", "rust"]);
     assert_eq!(out.status.code(), Some(0), "{}", outputs(&out));
 }
 
 #[test]
-fn test_ude_command_isolates_global_config() {
-    let bin = env!("CARGO_BIN_EXE_ude");
-    let default_home = ude_default_config_home();
-    let cmd = ude_command(bin);
+fn test_eidetic_command_isolates_global_config() {
+    let bin = env!("CARGO_BIN_EXE_eidetic");
+    let default_home = eidetic_default_config_home();
+    let cmd = eidetic_command(bin);
     let value = cmd
         .get_envs()
         .find(|(name, _)| *name == "XDG_CONFIG_HOME")
@@ -14926,17 +14969,17 @@ fn test_ude_command_isolates_global_config() {
     assert_eq!(
         value,
         Some(default_home.as_os_str()),
-        "ude_command must default XDG_CONFIG_HOME away from the host config"
+        "eidetic_command must default XDG_CONFIG_HOME away from the host config"
     );
     assert!(default_home.is_absolute(), "{}", default_home.display());
     assert!(default_home.starts_with(std::env::temp_dir()));
 
-    // A config at the HOME-derived location, where the host's ~/.config/ude sits.
+    // A config at the HOME-derived location, where the host's ~/.config/eidetic sits.
     let temp = tempdir().unwrap();
     let root = temp.path();
     let fake_home = root.join("fake_home");
     let fake_config = fake_home.join(".config");
-    let planted = fake_config.join("ude/config.toml");
+    let planted = fake_config.join("eidetic/config.toml");
     fs::create_dir_all(planted.parent().unwrap()).unwrap();
     fs::write(&planted, "[sync]\nplanted_guard = true\n").unwrap();
     let gitconfig = root.join("gitconfig");
@@ -14946,7 +14989,7 @@ fn test_ude_command_isolates_global_config() {
     let run = |name: &str, adjust: &dyn Fn(&mut Command)| -> Output {
         let project = project_with_local_templates(root, name);
         let path = project.to_string_lossy().to_string();
-        let mut cmd = ude_command(bin);
+        let mut cmd = eidetic_command(bin);
         cmd.current_dir(&project)
             .args(["init", "--path", &path, "--type", "rust"]);
         for name in FIXTURE_GIT_LOCAL_ENV_VARS {
@@ -14958,10 +15001,10 @@ fn test_ude_command_isolates_global_config() {
             .env("XDG_CACHE_HOME", &cache)
             .stdin(Stdio::null());
         adjust(&mut cmd);
-        cmd.output().expect("ude execution")
+        cmd.output().expect("eidetic execution")
     };
 
-    // Shielded: the ude_command default hides the planted file.
+    // Shielded: the eidetic_command default hides the planted file.
     let shielded = run("p1", &|_| {});
     let text = outputs(&shielded);
     assert_eq!(shielded.status.code(), Some(0), "{text}");
@@ -14974,7 +15017,7 @@ fn test_ude_command_isolates_global_config() {
     });
     let text = outputs(&routed);
     assert_eq!(routed.status.code(), Some(2), "{text}");
-    assert!(text.contains("ude/config.toml:2:"), "{text}");
+    assert!(text.contains("eidetic/config.toml:2:"), "{text}");
 
     // Failing control: without the default, the HOME-derived file is read.
     let unshielded = run("p3", &|cmd| {
@@ -14982,5 +15025,5 @@ fn test_ude_command_isolates_global_config() {
     });
     let text = outputs(&unshielded);
     assert_eq!(unshielded.status.code(), Some(2), "{text}");
-    assert!(text.contains("ude/config.toml"), "{text}");
+    assert!(text.contains("eidetic/config.toml"), "{text}");
 }

@@ -1,9 +1,9 @@
 [package]
-name = "ude"
+name = "eidetic"
 version = "0.1.0"
 edition = "2024"
 authors = ["Dennis Kim <d10475u5@outlook.com>"]
-description = "Universal Development Environment & Configuration Engine"
+description = "Understand, compare and reproduce development environments"
 license = "MIT OR Apache-2.0"
 
 [dependencies]

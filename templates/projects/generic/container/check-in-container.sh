@@ -4,7 +4,13 @@
 set -euo pipefail
 
 SUITE="${1:-all}"
-IMAGE="${UDE_CONTAINER_IMAGE:-rust:1.98-bookworm}"
+# UDE_CONTAINER_IMAGE is the variable's old name.
+if [ -n "${EIDETIC_CONTAINER_IMAGE:-}" ] && [ -n "${UDE_CONTAINER_IMAGE:-}" ] &&
+    [ "$EIDETIC_CONTAINER_IMAGE" != "$UDE_CONTAINER_IMAGE" ]; then
+    echo "ERROR: EIDETIC_CONTAINER_IMAGE and its old name UDE_CONTAINER_IMAGE differ; unset one." >&2
+    exit 1
+fi
+IMAGE="${EIDETIC_CONTAINER_IMAGE:-${UDE_CONTAINER_IMAGE:-rust:1.98-bookworm}}"
 CONTAINER_RUNTIME="$(command -v podman || command -v docker || true)"
 
 if [ -z "$CONTAINER_RUNTIME" ]; then

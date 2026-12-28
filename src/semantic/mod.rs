@@ -67,7 +67,7 @@ pub const MIN_MARGIN: f64 = 0.20;
 /// Absorbs binary rounding at the authorization thresholds.
 const SCORE_TOLERANCE: f64 = 1e-12;
 const EXPECTED_CHOICES: [&str; 3] = ["benign_rephrase", "project_exception", "policy_shift"];
-const HTTP_STATUS_PREFIX: &str = "UDE_TYPESAFE_STATUS:";
+const HTTP_STATUS_PREFIX: &str = "EIDETIC_TYPESAFE_STATUS:";
 
 /// TypeSafe's three-option Choice confidence, confirmed by the Phase 03 recorded answer.
 /// See <https://docs.typesafe.ai/confidence#how-confidence-is-calculated>.
@@ -584,21 +584,21 @@ mod tests {
     #[test]
     fn test_http_status_metadata_rows() {
         for status in [
-            b"\nUDE_TYPESAFE_STATUS:200\n".as_slice(),
-            b"\nUDE_TYPESAFE_STATUS:299\n",
-            b"\r\nUDE_TYPESAFE_STATUS:200\r\n",
+            b"\nEIDETIC_TYPESAFE_STATUS:200\n".as_slice(),
+            b"\nEIDETIC_TYPESAFE_STATUS:299\n",
+            b"\r\nEIDETIC_TYPESAFE_STATUS:200\r\n",
         ] {
             assert_eq!(check_http_status(status), Ok(()));
         }
         for status in [
             b"".as_slice(),
-            b"\nUDE_TYPESAFE_STATUS:200",
-            b"\nUDE_TYPESAFE_STATUS:20x\n",
-            b"\nUDE_TYPESAFE_STATUS:2000\n",
-            b"\nUDE_TYPESAFE_STATUS:199\n",
-            b"\nUDE_TYPESAFE_STATUS:300\n",
-            b"\nUDE_TYPESAFE_STATUS:503\n",
-            b"\nUDE_TYPESAFE_STATUS:200\nBODY_MARKER_HTTP\n",
+            b"\nEIDETIC_TYPESAFE_STATUS:200",
+            b"\nEIDETIC_TYPESAFE_STATUS:20x\n",
+            b"\nEIDETIC_TYPESAFE_STATUS:2000\n",
+            b"\nEIDETIC_TYPESAFE_STATUS:199\n",
+            b"\nEIDETIC_TYPESAFE_STATUS:300\n",
+            b"\nEIDETIC_TYPESAFE_STATUS:503\n",
+            b"\nEIDETIC_TYPESAFE_STATUS:200\nBODY_MARKER_HTTP\n",
         ] {
             let message = check_http_status(status).expect_err("invalid HTTP metadata must refuse");
             assert!(!message.contains("BODY_MARKER_HTTP"), "{message}");

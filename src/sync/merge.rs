@@ -87,7 +87,7 @@ pub fn render_conflict_sidecar(
 ) -> String {
     let rel = rel.display();
     let mut out = format!(
-        "# UDE sync conflict: {rel}\n# Resolve with: ude sync resolve {rel}\n{SIDECAR_LEGEND}"
+        "# Eidetic sync conflict: {rel}\n# Resolve with: eidetic sync resolve {rel}\n{SIDECAR_LEGEND}"
     );
     for (label, absent_note, side) in [
         ("LOCAL", "deleted locally", local),
@@ -321,8 +321,8 @@ mod tests {
         assert_eq!(marker_positions(&glued), (4, 3));
     }
 
-    const HEADER: &str = "# UDE sync conflict: .gitconfig\n\
-        # Resolve with: ude sync resolve .gitconfig\n\
+    const HEADER: &str = "# Eidetic sync conflict: .gitconfig\n\
+        # Resolve with: eidetic sync resolve .gitconfig\n\
         # LOCAL = your working copy, ANCESTOR = last synced version, UPSTREAM = central template\n";
 
     #[test]
@@ -340,7 +340,7 @@ mod tests {
         };
         assert_eq!(rendered, format!("{HEADER}\n{body}"));
         assert!(rendered.contains(".gitconfig"));
-        assert!(rendered.contains("ude sync resolve .gitconfig"));
+        assert!(rendered.contains("eidetic sync resolve .gitconfig"));
         let mut rest = rendered.as_str();
         for marker in [
             "<<<<<<< LOCAL\n",

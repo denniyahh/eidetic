@@ -18,7 +18,11 @@ pub const RULE_NAME: &str = "high-entropy";
 /// R11. It silences only the R11 check, and only on the line that contains it.
 /// The named rules (and the gitleaks rules) ignore it and still refuse the line
 /// (D-03), because `scan_view` runs them before R11.
-pub const ALLOW_MARKER: &str = "ude:allow-entropy";
+pub const ALLOW_MARKER: &str = "eidetic:allow-entropy";
+
+/// The marker's old name, from when the command was called `ude`. It has the same effect,
+/// so files marked before the rename still pass.
+const LEGACY_ALLOW_MARKER: &str = "ude:allow-entropy";
 
 /// Minimum candidate length in bytes, padding included (D-04).
 const MIN_TOKEN_LEN: usize = 20;
@@ -102,10 +106,12 @@ pub fn first_high_entropy_line(bytes: &[u8]) -> Option<usize> {
         .map(|index| index + 1)
 }
 
-/// True when `line` contains [`ALLOW_MARKER`] byte for byte (no normalization).
+/// True when `line` contains [`ALLOW_MARKER`] or its old name byte for byte (no
+/// normalization).
 fn has_allow_marker(line: &[u8]) -> bool {
-    line.windows(ALLOW_MARKER.len())
-        .any(|window| window == ALLOW_MARKER.as_bytes())
+    [ALLOW_MARKER, LEGACY_ALLOW_MARKER]
+        .iter()
+        .any(|marker| line.windows(marker.len()).any(|w| w == marker.as_bytes()))
 }
 
 /// True when some candidate of `line` is not a D-02 shape and passes R11.
@@ -1194,7 +1200,7 @@ mod tests {
 
     /// The D-02 marker as users write it, spelled out so the tests pin the
     /// contract rather than whatever the constant holds.
-    const MARKER: &str = "ude:allow-entropy";
+    const MARKER: &str = "eidetic:allow-entropy";
 
     /// A managed-file path for the marker fixtures (scan_bytes ignores it today).
     fn marker_path() -> &'static std::path::Path {
@@ -1306,16 +1312,33 @@ mod tests {
     }
 
     #[test]
+    fn test_old_marker_name_still_silences_entropy() {
+        use crate::sanitizer::Sanitizer;
+        let sanitizer = Sanitizer::new();
+        let tok = class_cycling_token();
+        let scan = |text: String| sanitizer.scan_bytes(text.as_bytes(), marker_path());
+        assert_eq!(scan(format!("{tok} ude:allow-entropy\n")), None);
+        assert_eq!(
+            scan(format!("{tok} ude:allow_entropy\n")),
+            entropy_finding(1)
+        );
+        assert_eq!(
+            scan(format!("{tok} rude-allow-entropy\n")),
+            entropy_finding(1)
+        );
+    }
+
+    #[test]
     fn test_marker_near_misses_do_not_silence() {
         use crate::sanitizer::Sanitizer;
         let sanitizer = Sanitizer::new();
         let tok = class_cycling_token();
         let cases = [
-            ("underscore", format!("{tok} ude:allow_entropy\n"), 1),
-            ("upper case", format!("{tok} UDE:ALLOW-ENTROPY\n"), 1),
+            ("underscore", format!("{tok} eidetic:allow_entropy\n"), 1),
+            ("upper case", format!("{tok} EIDETIC:ALLOW-ENTROPY\n"), 1),
             (
                 "space after colon",
-                format!("{tok} ude: allow-entropy\n"),
+                format!("{tok} eidetic: allow-entropy\n"),
                 1,
             ),
             ("marker on the line before", format!("{MARKER}\n{tok}\n"), 2),

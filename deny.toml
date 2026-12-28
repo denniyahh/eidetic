@@ -1,4 +1,4 @@
-# cargo-deny policy for ude. Run with `mise run supply-chain` (pinned cargo-deny,
+# cargo-deny policy for eidetic. Run with `mise run supply-chain` (pinned cargo-deny,
 # see mise.toml). Reference: https://embarkstudios.github.io/cargo-deny/
 
 [graph]

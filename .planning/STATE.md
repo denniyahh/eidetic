@@ -5,11 +5,11 @@ milestone_name: Discovery and Version Control
 current_phase: 9
 current_phase_name: Snapshots and history
 status: planning
-stopped_at: "Rename merged and workspace synced. Investigating issue #12 before Phase 9."
-last_updated: "2026-12-28T18:44:04.645Z"
+stopped_at: "Issue #12 fix passes the full local suite and is in draft PR #21. Workspace push blocked by stale rename references."
+last_updated: "2026-12-28T19:06:59.478Z"
 last_activity: 2026-12-25
 last_activity_desc: Phase 08 complete, transitioned to Phase 9
-state_head: e3161bb51032d060a1429a003d9814c2ab022d70
+state_head: f2104942a47bd87781eab7d9824bd7ae26f9aa94
 progress:
   total_phases: 9
   completed_phases: 4
@@ -124,8 +124,8 @@ Progress: [████████████████████] 9/9 pla
 
 ## Session Continuity
 
-Last session: 2026-12-28T18:44:01.514Z
-Stopped at: Rename merged and workspace synced. Investigating issue #12 before Phase 9.
+Last session: 2026-12-28T19:06:56.845Z
+Stopped at: Issue #12 fix passes the full local suite and is in draft PR #21. Workspace push blocked by stale rename references.
 Resume file: .planning/.continue-here.md
 
 The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEOUT.md) records the merged implementation and verification. The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) retains the earlier DevFlow history.

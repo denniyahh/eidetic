@@ -6,10 +6,10 @@ current_phase: 9
 current_phase_name: Snapshots and history
 status: planning
 stopped_at: "Paused after the eidetic rename (issue 15): draft PR 18 is open, external review is next"
-last_updated: "2026-12-28T13:14:29.213Z"
+last_updated: "2026-12-28T16:20:24.369Z"
 last_activity: 2026-12-25
 last_activity_desc: Phase 08 complete, transitioned to Phase 9
-state_head: 140d9defbac19d8c8e3006fb1c911b3151ecc051
+state_head: 0068db09c433ab7274e9074590760200ded587e1
 progress:
   total_phases: 9
   completed_phases: 4
@@ -111,6 +111,9 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 09]: [auto] Ship no ude alias with the eidetic rename — Issue 15 suggested none, and old project files stay readable without one.
 - [Phase 09]: [auto] Do not read the old ~/.cache/ude cache — It only holds copies that are fetched again.
 - [Phase 09]: [auto] Keep the old name in docs/REMEDIATION_PLAN.md — It is a historical record.
+- [Phase 09]: [auto] Keep an existing .eidetic/.gitignore as it is — Only a user can have written it, and doctor reports a missing rule.
+- [Phase 09]: [auto] Update the workspace text about the ude command after PR 18 merges, not before — The files then never describe a command that has not landed.
+- [Phase 09]: [auto] Fix the intermittent loopback tests (issue 12) after the rename and before Phase 9 — Phase 9 relies on the full suite, and the fix touches fixtures that the rename changes.
 
 ### Quick Tasks Completed
 

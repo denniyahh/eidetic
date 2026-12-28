@@ -5,11 +5,11 @@ milestone_name: Discovery and Version Control
 current_phase: 9
 current_phase_name: Snapshots and history
 status: planning
-stopped_at: "Paused after the eidetic rename (issue 15): draft PR 18 is open, external review is next"
-last_updated: "2026-12-28T16:20:24.369Z"
+stopped_at: "Paused at 4/7: PR 18 is reviewed at 8a4047c and waits for authorization to mark ready and merge"
+last_updated: "2026-12-28T16:30:50.937Z"
 last_activity: 2026-12-25
 last_activity_desc: Phase 08 complete, transitioned to Phase 9
-state_head: 0068db09c433ab7274e9074590760200ded587e1
+state_head: 5fca113b087c7baea303c688ec0f462c4c92176e
 progress:
   total_phases: 9
   completed_phases: 4
@@ -123,8 +123,8 @@ Progress: [████████████████████] 9/9 pla
 
 ## Session Continuity
 
-Last session: 2026-12-28T13:14:27.053Z
-Stopped at: Paused after the eidetic rename (issue 15): draft PR 18 is open, external review is next
+Last session: 2026-12-28T16:30:48.568Z
+Stopped at: Paused at 4/7: PR 18 is reviewed at 8a4047c and waits for authorization to mark ready and merge
 Resume file: None
 
 The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEOUT.md) records the merged implementation and verification. The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) retains the earlier DevFlow history.

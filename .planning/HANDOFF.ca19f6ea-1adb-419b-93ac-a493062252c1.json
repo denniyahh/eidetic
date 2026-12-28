@@ -1,0 +1,102 @@
+{
+  "version": "1.0",
+  "timestamp": "2026-12-28T16:30:42.718Z",
+  "session_id": "ca19f6ea-1adb-419b-93ac-a493062252c1",
+  "role": null,
+  "role_id": null,
+  "phase": "09",
+  "phase_name": "Snapshots and history",
+  "phase_dir": null,
+  "plan": null,
+  "task": 4,
+  "total_tasks": 7,
+  "status": "paused",
+  "completed_tasks": [
+    {
+      "id": 1,
+      "name": "Rename ude to eidetic with the old names still readable (issue 15)",
+      "status": "done",
+      "commit": "78923cf"
+    },
+    {
+      "id": 2,
+      "name": "Push feature/eidetic-rename and open draft PR 18 into develop",
+      "status": "done",
+      "commit": "78923cf"
+    },
+    {
+      "id": 3,
+      "name": "External review of PR 18 in four rounds, fixes for issue 19, review note recorded on 8a4047c",
+      "status": "done",
+      "commit": "8a4047c"
+    }
+  ],
+  "remaining_tasks": [
+    {
+      "id": 4,
+      "name": "Mark PR 18 ready and merge it into develop, once the operator authorizes it. Rebase first if develop has moved from c3b14e4",
+      "status": "not_started"
+    },
+    {
+      "id": 5,
+      "name": "After the merge: sync develop into workspace/denniyahh; update AGENTS.md line 9, PROJECT.md lines 15 and 36 and REQUIREMENTS.md line 57; remove the rename worktree; clear the old handoffs and the Phase 06 checkpoint; push the workspace",
+      "status": "not_started"
+    },
+    {
+      "id": 6,
+      "name": "Fix the intermittent loopback tests (issue 12). Issue 20, unreadable overrides, is proposed for the same slot",
+      "status": "not_started"
+    },
+    {
+      "id": 7,
+      "name": "Start the Phase 9 discussion",
+      "status": "not_started"
+    }
+  ],
+  "blockers": [
+    {
+      "description": "Marking PR 18 ready and merging it need the operator's authorization",
+      "type": "human_action",
+      "workaround": "None"
+    }
+  ],
+  "async_jobs": [],
+  "human_actions_pending": [
+    {
+      "action": "Authorize marking PR 18 ready and merging it into develop",
+      "context": "Asked at the end of the session and not answered. Pausing is not approval.",
+      "blocking": true
+    },
+    {
+      "action": "Say whether issue 20 is fixed together with issue 12, before Phase 9",
+      "context": "Proposed by the agent because an unreadable override can let a private file be pushed. The defect is older than the rename.",
+      "blocking": false
+    },
+    {
+      "action": "Decide when Eidetic stops reading the old ude names",
+      "context": "Open decision in the PRD on the feature branch. Recommendation: before the first public release.",
+      "blocking": false
+    }
+  ],
+  "decisions": [
+    {
+      "decision": "Order of work: review, merge, workspace clean-up, issue 12, Phase 9",
+      "rationale": "The operator said to proceed as suggested on 2026-12-28.",
+      "phase": "09"
+    },
+    {
+      "decision": "[auto] Keep an existing .eidetic/.gitignore as it is",
+      "rationale": "Only a user can have written it, and doctor reports a missing rule.",
+      "phase": "09"
+    },
+    {
+      "decision": "[auto] Update the workspace text about the ude command after PR 18 merges",
+      "rationale": "The files then never describe a command that has not landed.",
+      "phase": "09"
+    }
+  ],
+  "uncommitted_files": [],
+  "uncommitted_files_note": "Measured in the main checkout and in .worktrees/eidetic-rename before this pause wrote its files.",
+  "next_action": "Ask the operator to authorize marking PR 18 ready and merging it into develop. Before acting, confirm that the head is still 8a4047c, the checks pass and develop is still c3b14e4.",
+  "context_notes": "This handoff supersedes HANDOFF.8d0d66c6-41d1-445e-ab16-f3459563e5e6.json, which describes the same work before the review. At 8a4047c the full local suite passed (1033 passed, 1 skipped), CI passed and no review lane found a blocking defect. Commits after 8a4047c need a new review record. workspace/denniyahh is ahead of its remote and has not been pushed."
+}

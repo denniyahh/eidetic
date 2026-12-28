@@ -128,7 +128,7 @@ impl StagedState {
 
 /// Reads the state from `selected`, or from `current` when another command has moved it there
 /// since it was selected: a moved state must not read as a missing one.
-fn read_or_moved(selected: &Path, current: &Path) -> std::io::Result<String> {
+pub(crate) fn read_or_moved(selected: &Path, current: &Path) -> std::io::Result<String> {
     match fs::read_to_string(selected) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && selected != current => {
             fs::read_to_string(current)
@@ -144,14 +144,14 @@ fn ignore_state_in(eidetic_dir: &Path) -> Result<(), String> {
     if names::present(&path) {
         return Ok(());
     }
-    let failed = |e: std::io::Error| format!("Failed to write {}: {e}", path.display());
-    let mut temp = tempfile::NamedTempFile::new_in(eidetic_dir).map_err(failed)?;
-    temp.write_all(b"/.gitignore\n/state.json\n/.tmp*\n")
-        .map_err(failed)?;
-    match temp.persist_noclobber(&path) {
-        Err(e) if e.error.kind() != std::io::ErrorKind::AlreadyExists => Err(failed(e.error)),
-        _ => Ok(()),
+    // Not a temp file: that would be private to this user, and Git under another one could
+    // then not read the rules.
+    match fs::File::create_new(&path) {
+        Ok(mut file) => file.write_all(b"/.gitignore\n/state.json\n/.tmp*\n"),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e),
     }
+    .map_err(|e| format!("Failed to write {}: {e}", path.display()))
 }
 
 impl Default for ProjectState {
@@ -258,7 +258,8 @@ impl ProjectState {
 
     /// Writes the serialized state to a temp file in `<project_dir>/.eidetic/` without
     /// touching `state.json`. Refuses a symlinked or escaping `.eidetic` / `state.json`
-    /// before creating anything. The temp file gets the existing `state.json` mode,
+    /// before creating anything. Creates `.eidetic/.gitignore` when there is none, which stays
+    /// when the staged state is dropped. The temp file gets the existing `state.json` mode,
     /// or [`STATE_FILE_MODE`] when there is none.
     pub fn stage_to_dir(&self, project_dir: &Path) -> Result<StagedState, String> {
         let target = super::validate_safe_write_target(project_dir, Path::new(STATE_FILE_REL))?;
@@ -278,7 +279,12 @@ impl ProjectState {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = match fs::symlink_metadata(&existing) {
+            // The state can move to its new name after `existing` was chosen.
+            let metadata = match fs::symlink_metadata(&existing) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => fs::symlink_metadata(&target),
+                metadata => metadata,
+            };
+            let mode = match metadata {
                 Ok(meta) => meta.permissions().mode() & 0o7777,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => STATE_FILE_MODE,
                 Err(e) => return Err(write_err(e)),
@@ -971,6 +977,15 @@ mod tests {
         let ignore = project.path().join(".eidetic/.gitignore");
         state_with("new").save_to_dir(project.path()).unwrap();
         assert!(fs::read_to_string(&ignore).unwrap().contains("/state.json"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // As readable as any new file here, unlike a temp file.
+            let plain = project.path().join("plain");
+            fs::write(&plain, "").unwrap();
+            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode();
+            assert_eq!(mode(&ignore), mode(&plain));
+        }
         fs::write(&ignore, "mine\n").unwrap();
         state_with("new").save_to_dir(project.path()).unwrap();
         assert_eq!(fs::read_to_string(&ignore).unwrap(), "mine\n");

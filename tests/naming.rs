@@ -383,6 +383,29 @@ fn old_names_are_read_when_they_are_the_only_ones() {
     assert_eq!(status.status.code(), Some(0), "{}", text(&status));
 }
 
+#[cfg(unix)]
+#[test]
+fn unreadable_old_state_is_not_reported_as_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::initialized();
+    move_state_to_the_old_name(&world);
+    let directory = world.path(".ude");
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o000)).unwrap();
+    // Root can read it anyway.
+    let hidden = fs::read(directory.join("state.json")).is_err();
+    let marked = world.run(&["sync", "resolve", "mise.toml", "--project-only"]);
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+    if hidden {
+        assert_eq!(marked.status.code(), Some(2), "{}", text(&marked));
+        assert!(!text(&marked).contains("init first"), "{}", text(&marked));
+        assert!(
+            text(&marked).contains(".ude/state.json"),
+            "{}",
+            text(&marked)
+        );
+    }
+}
+
 #[test]
 fn messages_name_the_configuration_file_in_use() {
     let world = World::initialized();

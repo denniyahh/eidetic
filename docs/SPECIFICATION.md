@@ -467,7 +467,7 @@ Each save therefore creates `.eidetic/.gitignore`, unless it exists, which keeps
 out of Git. Backups lie beside the files they copy and need `*.eidetic-*.bak` in the
 project's `.gitignore`. `eidetic sync pull` adds it when the template store is up to date and
 the file has no local edits; otherwise add it by hand. Moving the state prints a reminder,
-and `eidetic doctor` warns until the pattern is there.
+and `eidetic doctor` warns while only the old names are covered.
 
 There is no `ude` command alias. No removal date is set for the old names.
 

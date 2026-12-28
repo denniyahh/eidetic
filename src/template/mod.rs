@@ -199,7 +199,8 @@ pub fn resolve_project_type(
 /// missing or corrupt state file gives `None` here and is reported by the engine.
 pub fn recorded_project_type(project_dir: &Path) -> Option<String> {
     let state_path = crate::sync::ProjectState::path_in_use(project_dir).ok()?;
-    let state = std::fs::read_to_string(state_path).ok()?;
+    let current = project_dir.join(crate::names::STATE_FILE);
+    let state = crate::sync::state::read_or_moved(&state_path, &current).ok()?;
     let json = serde_json::from_str::<serde_json::Value>(&state).ok()?;
     json.get("project_type")?.as_str().map(str::to_string)
 }

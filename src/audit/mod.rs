@@ -699,12 +699,6 @@ fn sync_state_tracking_status(repo_path: &Path) -> CheckStatus {
             (_, Ok(ignored)) => *ignored_name = ignored,
         }
     }
-    if ignored_names == [false, true] {
-        return CheckStatus::Warning(format!(
-            ".gitignore ignores {legacy}, the old name of the per-machine sync state, but not {SYNC_STATE_PATH} (run 'eidetic sync pull' to update .gitignore, or add the new name)"
-        ));
-    }
-    // Saving the state makes Git ignore it, but backups lie beside the files they copy.
     let ignored = |path| {
         git_exit_flag(
             repo_path,
@@ -712,18 +706,29 @@ fn sync_state_tracking_status(repo_path: &Path) -> CheckStatus {
             "git check-ignore",
         )
     };
-    match (
+    let ignored_backups = match (
         ignored(crate::names::BACKUP_EXAMPLE),
         ignored(crate::names::LEGACY_BACKUP_EXAMPLE),
     ) {
+        (Ok(current), Ok(old)) => [current, old],
         (Err(e), _) | (_, Err(e)) => {
-            CheckStatus::Fail(format!("Could not check whether backups are ignored: {e}"))
+            return CheckStatus::Fail(format!("Could not check whether backups are ignored: {e}"));
         }
-        (Ok(false), Ok(true)) => CheckStatus::Warning(
-            ".gitignore ignores backups under their old name, but not *.eidetic-*.bak (run 'eidetic sync pull' to update .gitignore, or add the new pattern)".to_string(),
-        ),
-        _ => CheckStatus::Pass,
+    };
+    let missing: Vec<_> = [
+        (ignored_names, SYNC_STATE_PATH),
+        (ignored_backups, "*.eidetic-*.bak"),
+    ]
+    .into_iter()
+    .filter_map(|(names, new)| (names == [false, true]).then_some(new))
+    .collect();
+    if missing.is_empty() {
+        return CheckStatus::Pass;
     }
+    CheckStatus::Warning(format!(
+        ".gitignore covers the names from before the rename, but not {} (run 'eidetic sync pull' to update .gitignore, or add what is missing)",
+        missing.join(" and ")
+    ))
 }
 
 /// Runs `git <args>` in `repo_path` through the bounded runner and maps exit 0 to
@@ -1344,7 +1349,15 @@ mod tests {
             CheckStatus::Pass
         );
         // The rule for backups under their old name, alone and with the new one.
-        let old_backups = crate::names::LEGACY_BACKUP_EXAMPLE.replace("x.", "*.");
+        let old_backups = crate::names::LEGACY_BACKUP_EXAMPLE
+            .replace("x.", "*.")
+            .replace("-0", "-*");
+        let status = ignore(format!("{legacy}\n{old_backups}\n"));
+        assert!(
+            matches!(&status, CheckStatus::Warning(m)
+                if m.contains("but not .eidetic/state.json and *.eidetic-*.bak")),
+            "{status:?}"
+        );
         let status = ignore(format!("{old_backups}\n"));
         assert!(
             matches!(&status, CheckStatus::Warning(m) if m.contains("but not *.eidetic-*.bak")),

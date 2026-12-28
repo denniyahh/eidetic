@@ -3,7 +3,8 @@
 //! Eidetic absorbed the UDE project and its command was called `ude`. Files written under
 //! the old names stay readable: Eidetic writes only the new name, reads the old one when
 //! the new one does not exist, and refuses to choose when both exist and differ. This
-//! module and the sanitizer's entropy marker are the only code that knows the old names.
+//! module and the sanitizer's entropy marker are the only Rust code that knows the old
+//! names. The `.gitignore` and container script templates repeat some of them.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -24,6 +25,10 @@ pub const LEGACY_STATE_FILE: &str = ".ude/state.json";
 /// Directories of project-only overrides. A file in either one counts.
 pub const OVERRIDE_DIRS: [&str; 2] = [".eidetic/overrides", ".ude/overrides"];
 
+/// A backup of a file `x` under the new and the old name, to test ignore rules with.
+pub const BACKUP_EXAMPLE: &str = "x.eidetic-0.bak";
+pub const LEGACY_BACKUP_EXAMPLE: &str = "x.ude-0.bak";
+
 /// Template trees below the user's data directory, in search order.
 pub const DATA_TEMPLATES: [&str; 2] = ["eidetic/templates", "ude/templates"];
 
@@ -32,10 +37,20 @@ pub const SHARE_TEMPLATES: [&str; 2] = ["../share/eidetic/templates", "../share/
 
 /// Whether something is at `path`. A dangling link counts, and so does a path that cannot
 /// be examined, so that reading it reports the problem instead of using the other name.
-fn present(path: &Path) -> bool {
+pub fn present(path: &Path) -> bool {
     match fs::symlink_metadata(path) {
         Ok(_) => true,
         Err(e) => !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
+    }
+}
+
+/// Whichever of two names below `root` is in use, for messages: `legacy` when only that one
+/// exists, and otherwise `current`.
+pub fn in_use<'a>(root: &Path, current: &'a str, legacy: &'a str) -> &'a str {
+    if !present(&root.join(current)) && present(&root.join(legacy)) {
+        legacy
+    } else {
+        current
     }
 }
 

@@ -665,8 +665,8 @@ fn hooks_path_status(dir: &Path) -> CheckStatus {
 /// Warns when the sync state is tracked by git although the project's ignore rules
 /// ignore it: the committed copy makes init on another machine treat every uncommitted
 /// managed file as deleted locally. The state's old name is checked too, and so are
-/// ignore rules that cover only the old name. The warning names the remedy. A failed Git
-/// query fails the check.
+/// ignore rules that cover only the old name of the state or of the backups. The warning
+/// names the remedy. A failed Git query fails the check.
 fn sync_state_tracking_status(repo_path: &Path) -> CheckStatus {
     let legacy = crate::names::LEGACY_STATE_FILE;
     let mut ignored_names = [false; 2];
@@ -704,7 +704,26 @@ fn sync_state_tracking_status(repo_path: &Path) -> CheckStatus {
             ".gitignore ignores {legacy}, the old name of the per-machine sync state, but not {SYNC_STATE_PATH} (run 'eidetic sync pull' to update .gitignore, or add the new name)"
         ));
     }
-    CheckStatus::Pass
+    // Saving the state makes Git ignore it, but backups lie beside the files they copy.
+    let ignored = |path| {
+        git_exit_flag(
+            repo_path,
+            &["check-ignore", "-q", "--no-index", "--", path],
+            "git check-ignore",
+        )
+    };
+    match (
+        ignored(crate::names::BACKUP_EXAMPLE),
+        ignored(crate::names::LEGACY_BACKUP_EXAMPLE),
+    ) {
+        (Err(e), _) | (_, Err(e)) => {
+            CheckStatus::Fail(format!("Could not check whether backups are ignored: {e}"))
+        }
+        (Ok(false), Ok(true)) => CheckStatus::Warning(
+            ".gitignore ignores backups under their old name, but not *.eidetic-*.bak (run 'eidetic sync pull' to update .gitignore, or add the new pattern)".to_string(),
+        ),
+        _ => CheckStatus::Pass,
+    }
 }
 
 /// Runs `git <args>` in `repo_path` through the bounded runner and maps exit 0 to
@@ -1322,6 +1341,19 @@ mod tests {
         );
         assert_eq!(
             ignore(format!("{legacy}\n{SYNC_STATE_PATH}\n")),
+            CheckStatus::Pass
+        );
+        // The rule for backups under their old name, alone and with the new one.
+        let old_backups = crate::names::LEGACY_BACKUP_EXAMPLE.replace("x.", "*.");
+        let status = ignore(format!("{old_backups}\n"));
+        assert!(
+            matches!(&status, CheckStatus::Warning(m) if m.contains("but not *.eidetic-*.bak")),
+            "{status:?}"
+        );
+        assert_eq!(
+            ignore(format!(
+                "{legacy}\n{SYNC_STATE_PATH}\n{old_backups}\n*.eidetic-*.bak\n"
+            )),
             CheckStatus::Pass
         );
 

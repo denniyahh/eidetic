@@ -4893,9 +4893,10 @@ fn validate_safe_write_target(local_root: &Path, rel_path: &Path) -> Result<Path
 /// Refuses a project with no `.eidetic/state.json`: [`ProjectState::load_from_dir`] reads a
 /// missing file as an empty state, which must not be created by a mark or take.
 fn require_state_file(local_root: &Path) -> Result<(), String> {
-    if [STATE_FILE_REL, names::LEGACY_STATE_FILE]
+    // A path that cannot be examined counts as present; loading it reports the reason.
+    if ![STATE_FILE_REL, names::LEGACY_STATE_FILE]
         .iter()
-        .all(|rel| fs::symlink_metadata(local_root.join(rel)).is_err())
+        .any(|rel| names::present(&local_root.join(rel)))
     {
         return Err(format!(
             "No {STATE_FILE_REL} in {}; run eidetic init first",

@@ -41,6 +41,10 @@ const ALLOWED: [(&str, &[&str]); 7] = [
             "UDE_CONTAINER_IMAGE",
             ".ude-<stamp>.bak",
             "~/.cache/ude",
+            ".ude/cache/local-push/",
+            "`ude-sync-*`",
+            "run `ude` and `eidetic`",
+            "and `ude` does not find",
         ],
     ),
     (
@@ -232,6 +236,12 @@ fn help_never_shows_the_old_name() {
     assert!(visited > 10, "only {visited} commands were found");
 }
 
+/// Renames the state directory as `ude` left it, which is without an ignore file.
+fn move_state_to_the_old_name(world: &World) {
+    fs::remove_file(world.path(".eidetic/.gitignore")).unwrap();
+    fs::rename(world.path(".eidetic"), world.path(".ude")).unwrap();
+}
+
 #[test]
 fn project_with_the_old_names_keeps_its_state_and_configuration() {
     let world = World::initialized();
@@ -241,7 +251,7 @@ fn project_with_the_old_names_keeps_its_state_and_configuration() {
     let expected = world.run(&["sync", "status"]);
     assert_eq!(expected.status.code(), Some(1), "{}", text(&expected));
 
-    fs::rename(world.path(".eidetic"), world.path(".ude")).unwrap();
+    move_state_to_the_old_name(&world);
     let status = world.run(&["sync", "status"]);
     assert_eq!(status.status.code(), Some(1));
     assert_eq!(text(&status), text(&expected));
@@ -265,20 +275,146 @@ fn project_with_the_old_names_keeps_its_state_and_configuration() {
     );
 }
 
+/// Takes the project back to a setup from before the rename: the old state directory, and
+/// ignore rules that name only the old files, in a Git repository.
+fn use_old_setup(world: &World) {
+    let rules = fs::read_to_string(world.path(".gitignore")).unwrap();
+    let old: Vec<_> = rules
+        .lines()
+        .filter(|rule| !rule.contains("eidetic"))
+        .collect();
+    assert!(old.contains(&".ude/state.json") && old.contains(&"*.ude-*.bak"));
+    world.write(".gitignore", &format!("{}\n", old.join("\n")));
+    move_state_to_the_old_name(world);
+    let init = world.command("git").args(["init", "-q"]).output().unwrap();
+    assert!(init.status.success(), "{}", text(&init));
+}
+
+/// What `git add -A` would add below `.eidetic/`.
+fn unignored_state(world: &World) -> String {
+    let listed = world
+        .command("git")
+        .args([
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "--",
+            ".eidetic",
+        ])
+        .output()
+        .unwrap();
+    assert!(listed.status.success(), "{}", text(&listed));
+    text(&listed)
+}
+
+#[test]
+fn state_stays_ignored_under_ignore_rules_from_before_the_rename() {
+    let world = World::initialized();
+    use_old_setup(&world);
+    world.write("mise.toml", "# local\n");
+    // The control: Git does list a file here that nothing ignores.
+    world.write(".eidetic/other", "");
+    let taken = world.run(&["sync", "resolve", "mise.toml", "--take-template"]);
+    assert!(taken.status.success(), "{}", text(&taken));
+    assert!(world.path(".eidetic/state.json").exists());
+    assert_eq!(unignored_state(&world), ".eidetic/other\n");
+    // The backup lies beside the file, so the user has to add its rule.
+    assert!(text(&taken).contains("*.eidetic-*.bak"), "{}", text(&taken));
+    let doctor = text(&world.run(&["doctor"]));
+    assert!(doctor.contains("but not *.eidetic-*.bak"), "{doctor}");
+
+    // A new clone has the old rules and no state to move.
+    fs::remove_dir_all(world.path(".eidetic")).unwrap();
+    let init = world.run(&["init", "--type", "rust"]);
+    assert!(init.status.success(), "{}", text(&init));
+    assert!(world.path(".eidetic/state.json").exists());
+    assert_eq!(unignored_state(&world), "");
+}
+
+#[test]
+fn conflicting_state_stops_sync_before_it_opens_the_template_store() {
+    let world = World::initialized();
+    world.write(".ude/state.json", "{}");
+    // A template store of the project's own, where a local push takes its lock.
+    fs::create_dir_all(world.path("templates/projects/generic")).unwrap();
+    for action in [
+        &["push"][..],
+        &["push", "--remote", "file:///nonexistent"],
+        &["status", "--remote", "file:///nonexistent"],
+        &["pull", "--remote", "file:///nonexistent"],
+        &["resolve", "mise.toml", "--take-template"],
+    ] {
+        let output = world.run(&[&["sync"], action].concat());
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{action:?}: {}",
+            text(&output)
+        );
+        assert!(
+            text(&output).contains("both exist and differ"),
+            "{action:?}: {}",
+            text(&output)
+        );
+        assert!(!world.path("templates/.eidetic").exists(), "{action:?}");
+        assert!(!world.root.path().join("cache").exists(), "{action:?}");
+    }
+}
+
+#[test]
+fn old_names_are_read_when_they_are_the_only_ones() {
+    // The global configuration: this one excludes the edited file.
+    let world = World::initialized();
+    world.write("scripts/hooks/pre-push", "#!/bin/sh\nexit 0\n");
+    assert_eq!(world.run(&["sync", "status"]).status.code(), Some(1));
+    let global = world.root.path().join("config/ude/config.toml");
+    fs::create_dir_all(global.parent().unwrap()).unwrap();
+    fs::write(&global, "[sync]\nexclude = [\"scripts/**\"]\n").unwrap();
+    let status = world.run(&["sync", "status"]);
+    assert_eq!(status.status.code(), Some(0), "{}", text(&status));
+
+    // The project type recorded in the state. Without it the type is detected as rust.
+    fs::remove_dir_all(world.path(".eidetic")).unwrap();
+    fs::remove_file(world.path("mise.toml")).unwrap();
+    let init = world.run(&["init", "--type", "node"]);
+    assert!(init.status.success(), "{}", text(&init));
+    move_state_to_the_old_name(&world);
+    let status = world.run(&["sync", "status"]);
+    assert_eq!(status.status.code(), Some(0), "{}", text(&status));
+}
+
+#[test]
+fn messages_name_the_configuration_file_in_use() {
+    let world = World::initialized();
+    for name in [".eidetic.toml", ".ude.toml"] {
+        world.write(name, "[sync]\nauto_pr = true\n");
+        let push = text(&world.run(&["sync", "push"]));
+        assert!(
+            push.contains(&format!("sync.central_repo in {name}")),
+            "{push}"
+        );
+        fs::remove_file(world.path(name)).unwrap();
+    }
+}
+
 #[test]
 fn override_under_either_name_counts() {
     for directory in [".eidetic/overrides", ".ude/overrides"] {
-        let world = World::initialized();
-        world.write("mise.toml", "# local\n");
-        assert_eq!(world.run(&["sync", "status"]).status.code(), Some(1));
-        world.write(&format!("{directory}/mise.toml"), "# local\n");
-        let status = world.run(&["sync", "status"]);
-        assert_eq!(
-            status.status.code(),
-            Some(0),
-            "{directory}: {}",
-            text(&status)
-        );
+        // Agent rules have their own check, which also withholds them from a push.
+        for file in ["mise.toml", ".agents/AGENTS.md"] {
+            let world = World::initialized();
+            assert!(world.path(file).exists(), "{file}");
+            world.write(file, "# local\n");
+            assert_eq!(world.run(&["sync", "status"]).status.code(), Some(1));
+            world.write(&format!("{directory}/{file}"), "# local\n");
+            let status = world.run(&["sync", "status"]);
+            assert_eq!(
+                status.status.code(),
+                Some(0),
+                "{directory}/{file}: {}",
+                text(&status)
+            );
+        }
     }
 }
 
@@ -336,6 +472,7 @@ fn container_image_variable_is_read_under_either_name() {
         (None, None, Some("rust:")),
         (None, Some("old-image"), Some("old-image")),
         (Some("new-image"), None, Some("new-image")),
+        (Some(""), Some("old-image"), Some("old-image")),
         (Some("one-image"), Some("one-image"), Some("one-image")),
         (Some("new-image"), Some("old-image"), None),
     ] {

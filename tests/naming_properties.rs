@@ -44,6 +44,7 @@ proptest! {
 
         let resolved = names::resolve(&current, &legacy);
         let adopted = names::adopt(&current, &legacy);
+        let old_was_absent = old.is_none();
         if new.is_some() && old.is_some() && new != old {
             prop_assert!(resolved.is_err() && adopted.is_err());
             prop_assert_eq!(fs::read(&current).ok(), new);
@@ -54,6 +55,8 @@ proptest! {
             prop_assert_eq!(adopted, Ok(old.is_some()));
             prop_assert_eq!(fs::read(&current).ok(), new.or(old));
             prop_assert!(!legacy.exists());
+            // The old directory goes with its last file.
+            prop_assert_eq!(legacy.parent().unwrap().exists(), sibling || old_was_absent);
             prop_assert_eq!(names::adopt(&current, &legacy), Ok(false));
             prop_assert_eq!(names::resolve(&current, &legacy), Ok(current));
         }

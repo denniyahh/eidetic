@@ -534,6 +534,13 @@ fn main() {
 
             let local_project = PathBuf::from(".");
 
+            // State files that conflict stop every action before it opens the template
+            // store, which can change the remote cache or take the local push lock.
+            if let Err(e) = sync::ProjectState::path_in_use(&local_project) {
+                eprintln!("  {} Cannot use the sync state: {e}", "✗".red());
+                std::process::exit(EXIT_HARD_FAILURE);
+            }
+
             match sync_args.action {
                 // Resolve is offline: it reads only state.json and the local file, so it
                 // runs before (and without) any remote cache access or lock. Only
@@ -908,14 +915,19 @@ fn main() {
                     // refusal (D-21). There is no --no-pr flag.
                     let pr = pr_flag || cfg.sync.auto_pr;
                     if missing_proposal_remote(pr, remote_url.as_deref()) {
+                        let config = names::in_use(
+                            &local_project,
+                            names::PROJECT_CONFIG,
+                            names::LEGACY_PROJECT_CONFIG,
+                        );
                         if pr_flag {
                             eprintln!(
-                                "  {} sync push --pr requires a remote. Pass --remote or set sync.central_repo in .eidetic.toml.",
+                                "  {} sync push --pr requires a remote. Pass --remote or set sync.central_repo in {config}.",
                                 "✗".red()
                             );
                         } else {
                             eprintln!(
-                                "  {} sync push opens a pull request (sync.auto_pr = true in the effective config) and requires a remote. Pass --remote or set sync.central_repo in .eidetic.toml.",
+                                "  {} sync push opens a pull request (sync.auto_pr = true in the effective config) and requires a remote. Pass --remote or set sync.central_repo in {config}.",
                                 "✗".red()
                             );
                         }
@@ -1339,8 +1351,9 @@ fn typesafe_push_approval(
     match sync::ProjectState::load_from_dir(local_project) {
         Err(e) => {
             eprintln!(
-                "  {} TypeSafe check skipped: could not read .eidetic/state.json: {e}",
-                "!".yellow()
+                "  {} TypeSafe check skipped: could not read {}: {e}",
+                "!".yellow(),
+                names::in_use(local_project, names::STATE_FILE, names::LEGACY_STATE_FILE)
             );
             return fallback;
         }
@@ -2106,24 +2119,32 @@ fn is_eidetic_templates(dir: &Path) -> bool {
 }
 
 fn find_templates_dir() -> Option<PathBuf> {
+    let executable = std::env::current_exe().ok();
+    let base_dirs = directories::BaseDirs::new();
+    first_eidetic_templates(template_candidates(
+        executable.as_deref().and_then(Path::parent),
+        base_dirs.as_ref().map(directories::BaseDirs::data_dir),
+    ))
+}
+
+/// Where templates can be, in search order. Every place with the new name comes before any
+/// with the old one, so that an old installation cannot hide a new one.
+fn template_candidates(executable_dir: Option<&Path>, data_dir: Option<&Path>) -> Vec<PathBuf> {
     let mut candidates = vec![PathBuf::from("templates")];
     if let Some(manifest_dir) = option_env!("CARGO_MANIFEST_DIR") {
         candidates.push(Path::new(manifest_dir).join("templates"));
     }
-    if let Ok(exe_path) = std::env::current_exe()
-        && let Some(parent) = exe_path.parent()
+    if let Some(dir) = executable_dir {
+        candidates.extend(["../../templates", "../templates"].map(|rel| dir.join(rel)));
+    }
+    for (share, data) in names::SHARE_TEMPLATES
+        .into_iter()
+        .zip(names::DATA_TEMPLATES)
     {
-        for rel in ["../../templates", "../templates"]
-            .into_iter()
-            .chain(names::SHARE_TEMPLATES)
-        {
-            candidates.push(parent.join(rel));
-        }
+        candidates.extend(executable_dir.map(|dir| dir.join(share)));
+        candidates.extend(data_dir.map(|dir| dir.join(data)));
     }
-    if let Some(base_dirs) = directories::BaseDirs::new() {
-        candidates.extend(names::DATA_TEMPLATES.map(|rel| base_dirs.data_dir().join(rel)));
-    }
-    first_eidetic_templates(candidates)
+    candidates
 }
 
 /// The first candidate that is an eidetic template tree. `None` when there is none, which
@@ -2831,6 +2852,27 @@ mod tests {
         let eidetic = eidetic_tree(temp.path());
         let candidates = [foreign_tree(temp.path()), eidetic.clone()];
         assert_eq!(first_eidetic_templates(candidates), Some(eidetic));
+    }
+
+    #[test]
+    fn test_template_candidates_put_every_new_name_before_an_old_one() {
+        let candidates = template_candidates(Some(Path::new("/p/bin")), Some(Path::new("/d")));
+        let installed: Vec<_> = candidates
+            .iter()
+            .rev()
+            .take(4)
+            .rev()
+            .map(|path| path.to_str().unwrap())
+            .collect();
+        assert_eq!(
+            installed,
+            [
+                "/p/bin/../share/eidetic/templates",
+                "/d/eidetic/templates",
+                &format!("/p/bin/{}", names::SHARE_TEMPLATES[1]),
+                &format!("/d/{}", names::DATA_TEMPLATES[1]),
+            ]
+        );
     }
 
     #[test]

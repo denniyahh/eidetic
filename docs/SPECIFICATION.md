@@ -143,7 +143,8 @@ Pushes refined local templates, prompts, or scripts back to the central reposito
   project-only override is never sent to TypeSafe and never stops the push: push prints
   `TypeSafe check not needed: .agents/AGENTS.md is a project-only override; push never
   publishes it`. When `.eidetic/state.json` cannot be read, nothing is sent either
-  (`TypeSafe check skipped: could not read .eidetic/state.json: <error>`).
+  (`TypeSafe check skipped: could not read .eidetic/state.json: <error>`, or the state's old
+  name when that is in use, §3.3).
 - Pushes verified diff or creates upstream PR.
 - Never publishes a project-only override (§3.2). Each one is skipped with
   `<file>: project-only override, not published`, followed by two route lines, the shared
@@ -186,7 +187,7 @@ eidetic sync resolve <file> [--project-only | --publish | --take-template]
 - `--project-only` and `--publish` leave an open conflict open and say so; `--take-template`
   refuses a file with an open conflict.
 - All three exit 2, writing nothing, for an unsafe or unmanaged path or a project without
-  `.eidetic/state.json`. `--project-only` and `--take-template` also refuse a managed file with
+  a state file (§3.2, or its old name in §3.3). `--project-only` and `--take-template` also refuse a managed file with
   no state record (`<file> is not tracked; run eidetic init or eidetic sync pull first`), and
   `--take-template` refuses a file with no shared template, a symlinked file or parent
   directory, a template that fails to render and an unreachable template store.
@@ -444,19 +445,29 @@ reads the old ones:
 | `~/.config/ude/config.toml` | `~/.config/eidetic/config.toml` | Read when the new file does not exist. |
 | `.ude/state.json` | `.eidetic/state.json` | Read when the new file does not exist. The next save moves it to the new name. |
 | `.ude/overrides/` | `.eidetic/overrides/` | An override in either directory counts. |
-| `ude/templates` in the data and share directories | `eidetic/templates` | Searched after the new directory. |
+| `ude/templates` in the data and share directories | `eidetic/templates` | Searched after the new name in both places. |
 | `ude:allow-entropy` | `eidetic:allow-entropy` | Either marker works. |
-| `UDE_CONTAINER_IMAGE` | `EIDETIC_CONTAINER_IMAGE` | Read when the new variable is not set. |
+| `UDE_CONTAINER_IMAGE` | `EIDETIC_CONTAINER_IMAGE` | Read when the new variable is not set or is empty. |
 | `<file>.ude-<stamp>.bak` | `<file>.eidetic-<stamp>.bak` | Ignored by the generated `.gitignore`. |
+| `.ude/cache/local-push/` in a local template store | `.eidetic/cache/local-push/` | Not read. It holds only the lock of a local push. It can be deleted. |
+| `ude-sync-*` branches of a pull request push | `eidetic-sync-*` | Not recognized. Update rules in the template repository that match the old prefix. |
 | `~/.cache/ude` | `~/.cache/eidetic` | Not read. It holds only copies of the template repository, which are fetched again. It can be deleted. |
 
 **Both names at once.** When a configuration file, the state file or the variable exists
-under both names with different values, the command stops, names both and changes nothing.
-Keep the one you want under the new name. Identical files are accepted.
+under both names with different content, the command stops, names both and changes nothing.
+Files are compared byte by byte. Keep the one you want under the new name. Identical files
+are accepted.
 
-**Ignore rules.** A `.gitignore` generated before the rename does not cover
-`.eidetic/state.json`. `eidetic sync pull` updates it, and `eidetic doctor` warns until it
-does. Moving the state also prints a reminder.
+**Both versions at once.** Do not run `ude` and `eidetic` on the same project or local
+template store. They do not wait for each other's push lock, and `ude` does not find a state
+that `eidetic` has moved.
+
+**Ignore rules.** A `.gitignore` generated before the rename does not cover the new names.
+Each save therefore creates `.eidetic/.gitignore`, unless it exists, which keeps the state
+out of Git. Backups lie beside the files they copy and need `*.eidetic-*.bak` in the
+project's `.gitignore`. `eidetic sync pull` adds it when the template store is up to date and
+the file has no local edits; otherwise add it by hand. Moving the state prints a reminder,
+and `eidetic doctor` warns until the pattern is there.
 
 There is no `ude` command alias. No removal date is set for the old names.
 

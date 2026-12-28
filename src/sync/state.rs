@@ -111,7 +111,7 @@ impl StagedState {
         )?;
         if names::adopt(&self.target, &legacy)? {
             eprintln!(
-                "  Moved {} to {STATE_FILE_REL}; .gitignore must cover the new name",
+                "  Moved {} to {STATE_FILE_REL}; add *.eidetic-*.bak to .gitignore if it is missing",
                 names::LEGACY_STATE_FILE
             );
         }
@@ -123,6 +123,34 @@ impl StagedState {
             )
         })?;
         Ok(())
+    }
+}
+
+/// Reads the state from `selected`, or from `current` when another command has moved it there
+/// since it was selected: a moved state must not read as a missing one.
+fn read_or_moved(selected: &Path, current: &Path) -> std::io::Result<String> {
+    match fs::read_to_string(selected) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && selected != current => {
+            fs::read_to_string(current)
+        }
+        read => read,
+    }
+}
+
+/// Creates `.eidetic/.gitignore` when there is none, so that Git leaves out the state, which
+/// holds file contents, even when the project's own rules know only its old name.
+fn ignore_state_in(eidetic_dir: &Path) -> Result<(), String> {
+    let path = eidetic_dir.join(".gitignore");
+    if names::present(&path) {
+        return Ok(());
+    }
+    let failed = |e: std::io::Error| format!("Failed to write {}: {e}", path.display());
+    let mut temp = tempfile::NamedTempFile::new_in(eidetic_dir).map_err(failed)?;
+    temp.write_all(b"/.gitignore\n/state.json\n/.tmp*\n")
+        .map_err(failed)?;
+    match temp.persist_noclobber(&path) {
+        Err(e) if e.error.kind() != std::io::ErrorKind::AlreadyExists => Err(failed(e.error)),
+        _ => Ok(()),
     }
 }
 
@@ -149,13 +177,8 @@ impl ProjectState {
     /// A version 1 or version 2 file is migrated in memory; the next save persists the
     /// result.
     pub fn load_from_dir(project_dir: &Path) -> Result<Self, String> {
-        let current = project_dir.join(STATE_FILE_REL);
-        let legacy = project_dir.join(names::LEGACY_STATE_FILE);
-        // A dangling link must not read as a missing file (a fresh, empty state).
-        crate::sync::refuse_symlink_under(project_dir, &current)?;
-        crate::sync::refuse_symlink_under(project_dir, &legacy)?;
-        let state_path = names::resolve(&current, &legacy)?;
-        let content = match fs::read_to_string(&state_path) {
+        let state_path = Self::path_in_use(project_dir)?;
+        let content = match read_or_moved(&state_path, &project_dir.join(STATE_FILE_REL)) {
             Ok(content) => content,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => {
@@ -187,6 +210,17 @@ impl ProjectState {
             }),
             _ => Ok(state),
         }
+    }
+
+    /// The state file to read: the new name, or the old one when only that exists. An
+    /// error when both exist and differ, or when either is or lies below a symlink, which
+    /// must not read as a missing file (a fresh, empty state).
+    pub fn path_in_use(project_dir: &Path) -> Result<PathBuf, String> {
+        let current = project_dir.join(STATE_FILE_REL);
+        let legacy = project_dir.join(names::LEGACY_STATE_FILE);
+        crate::sync::refuse_symlink_under(project_dir, &current)?;
+        crate::sync::refuse_symlink_under(project_dir, &legacy)?;
+        names::resolve(&current, &legacy)
     }
 
     /// Converts a version 1 state to fingerprint semantics (D-07).
@@ -238,6 +272,7 @@ impl ProjectState {
             .map_err(|e| format!("Failed to serialize state: {e}"))?;
         let write_err =
             |e: std::io::Error| format!("Failed to stage state file {}: {e}", target.display());
+        ignore_state_in(&eidetic_dir)?;
         let mut temp = tempfile::NamedTempFile::new_in(&eidetic_dir).map_err(write_err)?;
         temp.write_all(json.as_bytes()).map_err(write_err)?;
         #[cfg(unix)]
@@ -908,6 +943,37 @@ mod tests {
         let mode = fs::metadata(&current).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         assert!(kept.is_dir() && !legacy.exists());
+    }
+
+    #[test]
+    fn test_state_moved_while_it_is_read_is_not_a_missing_one() {
+        let project = tempdir().unwrap();
+        legacy_state(project.path(), &state_with("old"));
+        let current = project.path().join(STATE_FILE_REL);
+        let selected = ProjectState::path_in_use(project.path()).unwrap();
+        assert_ne!(selected, current);
+        // Another command saves between the choice of the path and the read.
+        state_with("new").save_to_dir(project.path()).unwrap();
+        assert!(fs::read_to_string(&selected).is_err());
+        assert_eq!(
+            read_or_moved(&selected, &current).unwrap(),
+            fs::read_to_string(&current).unwrap()
+        );
+        // Without a file under either name the state is missing.
+        fs::remove_file(&current).unwrap();
+        let missing = read_or_moved(&selected, &current).unwrap_err();
+        assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn test_saving_keeps_an_ignore_file_that_exists() {
+        let project = tempdir().unwrap();
+        let ignore = project.path().join(".eidetic/.gitignore");
+        state_with("new").save_to_dir(project.path()).unwrap();
+        assert!(fs::read_to_string(&ignore).unwrap().contains("/state.json"));
+        fs::write(&ignore, "mine\n").unwrap();
+        state_with("new").save_to_dir(project.path()).unwrap();
+        assert_eq!(fs::read_to_string(&ignore).unwrap(), "mine\n");
     }
 
     #[test]

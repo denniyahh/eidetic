@@ -1,4 +1,4 @@
-//! Bounded subprocess runner for every `git` / `gh` spawn in UDE (SYNC-03), and a capped one
+//! Bounded subprocess runner for every `git` / `gh` spawn in Eidetic (SYNC-03), and a capped one
 //! for commands whose output is not trusted.
 
 use process_wrap::std::{ChildWrapper, CommandWrap};
@@ -244,7 +244,7 @@ impl RunFailure {
             Self::Spawn(e) => format!("Failed to spawn {label}: {e}"),
             Self::NoStdin => format!("{label}: the child has no stdin pipe to write to"),
             Self::TimedOut => format!(
-                "{label} timed out after {secs:.1}s and was terminated (UDE runs git/gh non-interactively: cache your credentials or load your SSH key into ssh-agent)",
+                "{label} timed out after {secs:.1}s and was terminated (Eidetic runs git/gh non-interactively: cache your credentials or load your SSH key into ssh-agent)",
                 secs = timeout.as_secs_f64()
             ),
             Self::Wait(e) => format!("{label}: failed to wait for child: {e}"),
@@ -682,7 +682,7 @@ mod tests {
 
     #[test]
     fn test_spawn_failure_names_label() {
-        let mut cmd = Command::new("ude-test-no-such-program-7f3a9c");
+        let mut cmd = Command::new("eidetic-test-no-such-program-7f3a9c");
         cmd.arg("https://user:secret@example.invalid/x");
         let err = match run_bounded(cmd, "fake fetch", Duration::from_secs(10)) {
             Ok(out) => panic!("missing program spawned: {:?}", out.status),
@@ -1025,7 +1025,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn test_capped_missing_program_is_spawn_error() {
-        let cmd = Command::new("ude-test-no-such-program-7f3a9c");
+        let cmd = Command::new("eidetic-test-no-such-program-7f3a9c");
         let result = run_capped(cmd, Duration::from_secs(10), CAPS);
         assert_eq!(result.err(), Some(CappedError::Spawn));
     }

@@ -4,10 +4,10 @@ use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "ude",
+    name = "eidetic",
     author = "Dennis Kim <d10475u5@outlook.com>",
     version,
-    about = "Universal Development Environment & Configuration Engine",
+    about = "Understand, compare and reproduce development environments",
     long_about = "Auditable, iterable, and bidirectionally synchronizable AI development environment system."
 )]
 pub struct Cli {
@@ -212,7 +212,7 @@ impl InitArgs {
 
 #[derive(Args, Debug)]
 pub struct SyncArgs {
-    /// Remote git repository URL to synchronize with (defaults to central_repo in .ude.toml or cached upstream)
+    /// Remote git repository URL to synchronize with (defaults to central_repo in .eidetic.toml or cached upstream)
     #[arg(long, global = true)]
     pub remote: Option<String>,
 

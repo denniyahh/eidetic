@@ -1,5 +1,5 @@
 # Global baseline Gitleaks configuration (rendered to {{ xdg_config }}/gitleaks/gitleaks.toml)
-title = "UDE Global Secret Scanner Baseline"
+title = "Eidetic Global Secret Scanner Baseline"
 
 [extend]
 useDefault = true

@@ -1,6 +1,6 @@
-# Universal Development Environment — Functional & CLI Specification
+# Eidetic — Functional & CLI Specification
 
-This specification formalizes the data models, directory hierarchy, CLI interface, and verification contracts for the UDE engine (`ude`).
+This specification formalizes the data models, directory hierarchy, CLI interface, and verification contracts for the Eidetic engine (`eidetic`).
 
 ---
 
@@ -9,7 +9,7 @@ This specification formalizes the data models, directory hierarchy, CLI interfac
 The central configuration store organizes templates and configurations into the four quadrants:
 
 ```text
-universal-dev-env/
+eidetic/
 ├── docs/
 │   ├── ARCHITECTURE.md                  # Design principles, 2x2 matrix, sync contracts
 │   ├── SPECIFICATION.md                 # CLI commands, state schemas, and contracts
@@ -48,20 +48,20 @@ universal-dev-env/
 │               ├── sync-personal-env.sh # Worktree <-> personal workspace reconciler
 │               ├── new-worktree.sh      # Capability-injected task worktree creator
 │               └── check-publish-boundary.sh # Upstream open-source PR boundary guard
-└── src/                                 # Rust UDE CLI engine (engine, doctor, sync)
+└── src/                                 # Rust Eidetic CLI engine (engine, doctor, sync)
 ```
 
 ---
 
 ## 2. CLI Command Interface
 
-The `ude` CLI provides deterministic lifecycle operations across host and repositories:
+The `eidetic` CLI provides deterministic lifecycle operations across host and repositories:
 
-### 2.1. Environment Auditing: `ude doctor`
+### 2.1. Environment Auditing: `eidetic doctor`
 Inspects host machine and target repository against the specification without mutating files.
 
 ```bash
-ude doctor [--host] [--repo <path>] [--format text|json]
+eidetic doctor [--host] [--repo <path>] [--format text|json]
 ```
 
 - **Host Assertions:**
@@ -79,11 +79,11 @@ ude doctor [--host] [--repo <path>] [--format text|json]
   - `1`: One or more drift warnings or missing non-critical items.
   - `2`: Critical security invariant failed (e.g. unencrypted private key, missing allowed signers, unsigned commits enabled).
 
-### 2.2. Project Initialization: `ude project init`
+### 2.2. Project Initialization: `eidetic project init`
 Drops in the Tier 2 project baseline (`PG` + `PA`) into any new or existing repository.
 
 ```bash
-ude project init [path] --type <rust|node|polyglot> [--mempalace] [--graphify]
+eidetic project init [path] --type <rust|node|polyglot> [--mempalace] [--graphify]
 ```
 
 - Generates tracked `.gitconfig`, `.gitignore`, and chained `scripts/hooks/`.
@@ -92,31 +92,31 @@ ude project init [path] --type <rust|node|polyglot> [--mempalace] [--graphify]
 - Configures publish boundary guards preventing personal workflow leaks to upstream open-source repositories.
 - A file init keeps over the shared template (a committed file it does not overwrite, or an
   existing uncommitted `.gitignore`, whether or not `gitignore.repo` exists) is recorded in
-  `.ude/state.json` `project_overrides` as a project-only override (§3.2) only when its bytes
+  `.eidetic/state.json` `project_overrides` as a project-only override (§3.2) only when its bytes
   differ from what init would have written (line endings ignored) or it has no shared
   template. A kept file equal to the render is not an override and stays publishable.
 - Re-running init clears the mark of a recorded file that matches the render again (line
   endings ignored) and prints `<file>: matches the shared template again; no longer a
   project-only override`.
 
-### 2.3. Bidirectional Sync: `ude sync`
+### 2.3. Bidirectional Sync: `eidetic sync`
 Coordinates reconciliation between local files and the central configuration store.
 
-#### `ude sync status`
+#### `eidetic sync status`
 Compares local configuration files against upstream templates and reports drift.
 - Categorizes each file: `In Sync`, `Locally Modified`, `Upstream Updated`, `Conflicted`, `Overridden (.local)`.
 - A project-only override (§3.2) that differs from the shared template is reported as
   `Locally Modified (project-only override, not published)` or, when the file is absent,
   `Deleted locally (project-only override, deletion not published)`, never as ready to push.
   Two route lines follow it, the shared template first:
-  `to take the shared template: ude sync resolve <file> --take-template` and
-  `to publish your version over it: ude sync resolve <file> --publish` (for a deleted file,
+  `to take the shared template: eidetic sync resolve <file> --take-template` and
+  `to publish your version over it: eidetic sync resolve <file> --publish` (for a deleted file,
   `to restore it from the shared template: ...` and
   `to delete the shared template as well: ...`).
 - A project-only override that differs from the shared template still counts as drift:
-  `ude sync status` exits 1 while it differs.
+  `eidetic sync status` exits 1 while it differs.
 
-#### `ude sync pull`
+#### `eidetic sync pull`
 Pulls updates from central configuration store into the target environment.
 - Applies clean 3-way updates.
 - If conflicts exist, leaves local file untouched and writes `.conflict` report for operator decision.
@@ -128,13 +128,13 @@ Pulls updates from central configuration store into the target environment.
   override`.
 - In a fresh clone whose committed file is an older render, init records the current render
   as the ancestor, so that clone's pull reads the file as locally modified and changes
-  nothing. `ude sync resolve <file> --take-template` is the route for that clone. It is also
+  nothing. `eidetic sync resolve <file> --take-template` is the route for that clone. It is also
   the way to restore a locally deleted managed file, which pull never restores; pull's
   advice for a deleted project-only override reads `deleted locally — a project-only
   override, deletion not published`, followed by the two route lines, the shared template
   first.
 
-#### `ude sync push`
+#### `eidetic sync push`
 Pushes refined local templates, prompts, or scripts back to the central repository.
 - **Gate 1:** Checks path against `publish-boundary` rules.
 - **Gate 2:** Runs Secret Sanitizer (rejects API keys and private keys).
@@ -142,8 +142,9 @@ Pushes refined local templates, prompts, or scripts back to the central reposito
 - **Gate 4 (Optional):** Evaluates semantic drift via TypeSafe Jev if configured. A
   project-only override is never sent to TypeSafe and never stops the push: push prints
   `TypeSafe check not needed: .agents/AGENTS.md is a project-only override; push never
-  publishes it`. When `.ude/state.json` cannot be read, nothing is sent either
-  (`TypeSafe check skipped: could not read .ude/state.json: <error>`).
+  publishes it`. When `.eidetic/state.json` cannot be read, nothing is sent either
+  (`TypeSafe check skipped: could not read .eidetic/state.json: <error>`, or the state's old
+  name when that is in use, §3.3).
 - Pushes verified diff or creates upstream PR.
 - Never publishes a project-only override (§3.2). Each one is skipped with
   `<file>: project-only override, not published`, followed by two route lines, the shared
@@ -151,51 +152,51 @@ Pushes refined local templates, prompts, or scripts back to the central reposito
 
   ```text
     ! <file>: project-only override, not published
-        to take the shared template: ude sync resolve <file> --take-template
-        to publish your version over it: ude sync resolve <file> --publish
+        to take the shared template: eidetic sync resolve <file> --take-template
+        to publish your version over it: eidetic sync resolve <file> --publish
   ```
 
-  For a file absent locally the routes read `to restore it from the shared template: ude sync
-  resolve <file> --take-template` and `to delete the shared template as well: ude sync resolve
+  For a file absent locally the routes read `to restore it from the shared template: eidetic sync
+  resolve <file> --take-template` and `to delete the shared template as well: eidetic sync resolve
   <file> --publish`. The remaining files are published, and the push exits 1. This holds
   whether or not the shared template exists, so push never creates a template from a marked
   file.
 
-#### `ude sync resolve`
+#### `eidetic sync resolve`
 Resolves an open conflict, or moves one managed file into or out of the project-only override
 state (§3.2).
 
 ```bash
-ude sync resolve <file> [--project-only | --publish | --take-template]
+eidetic sync resolve <file> [--project-only | --publish | --take-template]
 ```
 
 - Without a flag it resolves an open conflict with the file's current local state and removes
   the `.conflict` sidecar. It is offline.
 - `--project-only` marks a tracked managed file as a project-only override: push never
-  publishes it. For a file with no local change it says that the next `ude sync pull` clears
-  the mark, and so does a re-run of `ude init` while the file matches the shared template.
+  publishes it. For a file with no local change it says that the next `eidetic sync pull` clears
+  the mark, and so does a re-run of `eidetic init` while the file matches the shared template.
 - `--publish` removes the mark, so the next push publishes your local version over the shared
   template. In a clone holding an older render this replaces the team's newer template with
   the older one; `--take-template` is the route for that clone.
 - `--take-template` replaces the file with the current shared render (the bytes pull would
-  write), saving differing local bytes to `<file>.ude-<stamp>.bak` first, records the render
+  write), saving differing local bytes to `<file>.eidetic-<stamp>.bak` first, records the render
   as the ancestor and clears the mark. A locally deleted file is restored.
 - The flags are mutually exclusive. `--project-only` and `--publish` are offline and
   idempotent: a repeated mark or unmark writes nothing. `--take-template` reads the shared
-  templates as `ude sync status` does.
+  templates as `eidetic sync status` does.
 - `--project-only` and `--publish` leave an open conflict open and say so; `--take-template`
   refuses a file with an open conflict.
 - All three exit 2, writing nothing, for an unsafe or unmanaged path or a project without
-  `.ude/state.json`. `--project-only` and `--take-template` also refuse a managed file with
-  no state record (`<file> is not tracked; run ude init or ude sync pull first`), and
+  a state file (§3.2, or its old name in §3.3). `--project-only` and `--take-template` also refuse a managed file with
+  no state record (`<file> is not tracked; run eidetic init or eidetic sync pull first`), and
   `--take-template` refuses a file with no shared template, a symlinked file or parent
   directory, a template that fails to render and an unreachable template store.
 
-### 2.4. System Inventory: `ude scan`
+### 2.4. System Inventory: `eidetic scan`
 Lists what is installed and configured on a Fedora machine, as the current user and without setup. The report goes to stdout. The scan saves, sends and schedules nothing.
 
 ```bash
-ude scan [--include <name[/scope]>]... [--exclude <name[/scope]>]... [--root <path>]... [--format text|json]
+eidetic scan [--include <name[/scope]>]... [--exclude <name[/scope]>]... [--root <path>]... [--format text|json]
 ```
 
 - `--include` scans only the named collectors, or one scope of a collector. Without it, all of them run.
@@ -334,8 +335,8 @@ Automation should use `--format json` and read `incomplete` and `coverage`. The 
 
 ## 3. Configuration & State Schema
 
-### 3.1. Manifest Schema (`.ude.toml` / `ude.manifest.json`)
-Placed at root of projects or host `~/.config/ude/config.toml`:
+### 3.1. Manifest Schema (`.eidetic.toml`)
+Placed at root of projects or host `~/.config/eidetic/config.toml`:
 
 ```toml
 [environment]
@@ -358,6 +359,7 @@ allow_overrides = true
 auto_pr = false
 exclude = [
     "*.local.*",
+    ".eidetic/overrides/**",
     ".ude/overrides/**",
     "target/**",
     "node_modules/**"
@@ -369,19 +371,19 @@ fork_repo = "<user>/<repo>"
 integration_branch = "develop"
 ```
 
-**Layers and precedence.** `ude init` and every `ude sync` action load the effective
+**Layers and precedence.** `eidetic init` and every `eidetic sync` action load the effective
 configuration from four layers, highest first: CLI flags (`--remote`, `--branch`), the
-project `.ude.toml`, the global `~/.config/ude/config.toml` (`<XDG config dir>/ude/config.toml`),
+project `.eidetic.toml`, the global `~/.config/eidetic/config.toml` (`<XDG config dir>/eidetic/config.toml`),
 then the built-in defaults. Tables merge key by key; a higher layer replaces a scalar or an
 array wholesale, so arrays such as `exclude` are never concatenated.
 
 **Locations.** The project file is read from the project root (the current directory for
-`ude sync`, the `--path` directory for `ude init`) with no upward search. A missing file at
+`eidetic sync`, the `--path` directory for `eidetic init`) with no upward search. A missing file at
 either layer is fine and contributes nothing. Both files are read through symlinks; a
 dangling symlink is an error.
 
 **Optional sections.** Every section and every key is optional; an omitted one takes its
-built-in default. An omitted `sync.exclude` means the four default patterns above, while
+built-in default. An omitted `sync.exclude` means the five default patterns above, while
 `exclude = []` means no exclusions. `matrix.project.type` is one of `rust`, `node`,
 `polyglot` or `generic`.
 
@@ -398,46 +400,82 @@ back to the defaults.
   directory name is not a prefix match: `scratch` excludes nothing, while `scratch/**`
   excludes every managed path under `scratch/`. `\` escapes the next character. The
   patterns are compiled into one set, so each managed path is matched once however many
-  patterns there are. An excluded path is left out of `ude sync status`, `pull` and `push`.
+  patterns there are. An excluded path is left out of `eidetic sync status`, `pull` and `push`.
   A pattern that does not compile stops the command with exit 2 and
   `<file>: sync.exclude[<index>]: invalid glob pattern (<reason>)`, naming the layer file at
   fault but never the pattern.
-- `sync.auto_pr = true` makes a plain `ude sync push` open a pull request exactly as
+- `sync.auto_pr = true` makes a plain `eidetic sync push` open a pull request exactly as
   `--pr` does, including the exit-2 refusal when no remote is set (`--remote` or
   `sync.central_repo`). There is no flag to turn it off for a single push.
 - `sync.allow_overrides` is reserved: it is parsed and type-checked but has no behaviour yet.
 - `[vars]` holds string values only. Templates read user values only as `vars.<name>`.
 
-### 3.2. Sync State (`.ude/state.json`)
-Per-project ledger written by `ude init` and `ude sync`. Keys are project-relative paths.
+### 3.2. Sync State (`.eidetic/state.json`)
+Per-project ledger written by `eidetic init` and `eidetic sync`. Keys are project-relative paths.
 
 - `version`: schema version. This build reads versions 1 to 3 and writes version 3.
 - `project_type`, `files` (ancestor fingerprint and content per managed file),
   `tombstones` (managed files deleted while tracked) and `conflicts` (open conflicts).
 - `project_overrides` (version 3): files that are this project's own and differ from the
-  shared render. Set by init (§2.2) or by `ude sync resolve <file> --project-only` (§2.3).
+  shared render. Set by init (§2.2) or by `eidetic sync resolve <file> --project-only` (§2.3).
   Cleared by a pull or re-init that finds the file equal to the render, by
-  `ude sync resolve <file> --take-template`, when tracking of the file ends, or by
-  `ude sync resolve <file> --publish`. Push never publishes them and exits 1 when it skips
+  `eidetic sync resolve <file> --take-template`, when tracking of the file ends, or by
+  `eidetic sync resolve <file> --publish`. Push never publishes them and exits 1 when it skips
   one; pull merges into them like any recorded file (§2.3). Omitted from the file when empty.
 
 **Versions.** A version 1 or version 2 file is migrated in memory on load with no user
 action: version 2 records load unchanged with no overrides, and the file is not rewritten
 until the next save, which writes version 3. A file with a version newer than this build is
-refused with `State file <path> has version <n>, written by a newer ude (this build supports
-up to 3); upgrade ude`, and version 0 is refused as unsupported; neither is ever reset. A ude
+refused with `State file <path> has version <n>, written by a newer eidetic (this build supports
+up to 3); upgrade eidetic`, and version 0 is refused as unsupported; neither is ever reset. An eidetic
 built before version 3 therefore refuses a version 3 file instead of dropping its override
 markers.
 
 **Files kept before version 3.** A file kept by an init that ran before version 3 already
 has a state record, so init does not mark it, and push can publish it.
-`ude sync resolve <file> --project-only` is how to keep such a file out of the shared store.
+`eidetic sync resolve <file> --project-only` is how to keep such a file out of the shared store.
+
+### 3.3. Names from before the rename
+The command was called `ude` until 2026-12-28. Eidetic writes only the new names and still
+reads the old ones:
+
+| Old name | New name | How the old name is used |
+| --- | --- | --- |
+| `.ude.toml` | `.eidetic.toml` | Read when the new file does not exist. |
+| `~/.config/ude/config.toml` | `~/.config/eidetic/config.toml` | Read when the new file does not exist. |
+| `.ude/state.json` | `.eidetic/state.json` | Read when the new file does not exist. The next save moves it to the new name. |
+| `.ude/overrides/` | `.eidetic/overrides/` | An override in either directory counts. |
+| `ude/templates` in the data and share directories | `eidetic/templates` | Searched after the new name in both places. |
+| `ude:allow-entropy` | `eidetic:allow-entropy` | Either marker works. |
+| `UDE_CONTAINER_IMAGE` | `EIDETIC_CONTAINER_IMAGE` | Read when the new variable is not set or is empty. |
+| `<file>.ude-<stamp>.bak` | `<file>.eidetic-<stamp>.bak` | Ignored by the generated `.gitignore`. |
+| `.ude/cache/local-push/` in a local template store | `.eidetic/cache/local-push/` | Not read. It holds only the lock of a local push. It can be deleted. |
+| `ude-sync-*` branches of a pull request push | `eidetic-sync-*` | Not recognized. Update rules in the template repository that match the old prefix. |
+| `~/.cache/ude` | `~/.cache/eidetic` | Not read. It holds only copies of the template repository, which are fetched again. It can be deleted. |
+
+**Both names at once.** When a configuration file, the state file or the variable exists
+under both names with different content, the command stops, names both and changes nothing.
+Files are compared byte by byte. Keep the one you want under the new name. Identical files
+are accepted.
+
+**Both versions at once.** Do not run `ude` and `eidetic` on the same project or local
+template store. They do not wait for each other's push lock, and `ude` does not find a state
+that `eidetic` has moved.
+
+**Ignore rules.** A `.gitignore` generated before the rename does not cover the new names.
+Each save therefore creates `.eidetic/.gitignore`, unless it exists, which keeps the state
+out of Git. Backups lie beside the files they copy and need `*.eidetic-*.bak` in the
+project's `.gitignore`. `eidetic sync pull` adds it when the template store is up to date and
+the file has no local edits; otherwise add it by hand. Moving the state prints a reminder,
+and `eidetic doctor` warns while only the old names are covered.
+
+There is no `ude` command alias. No removal date is set for the old names.
 
 ---
 
 ## 4. Verification & Negative Controls
 
-Every component in UDE must adhere to the high-assurance verification harness:
+Every component in Eidetic must adhere to the high-assurance verification harness:
 1. **Sanitizer Negative Controls:**
    - Test suite feeds dummy private keys, AWS tokens, and GitHub PATs to `sync push` sanitizer; test MUST assert rejection with exit code > 0.
    - Test suite feeds hardcoded `/home/username` paths; test MUST assert rejection or automatic tokenization into `{{ user.home }}`.

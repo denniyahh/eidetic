@@ -144,14 +144,21 @@ fn ignore_state_in(eidetic_dir: &Path) -> Result<(), String> {
     if names::present(&path) {
         return Ok(());
     }
-    // Not a temp file: that would be private to this user, and Git under another one could
-    // then not read the rules.
-    match fs::File::create_new(&path) {
-        Ok(mut file) => file.write_all(b"/.gitignore\n/state.json\n/.tmp*\n"),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => Err(e),
+    let failed = |e: std::io::Error| format!("Failed to write {}: {e}", path.display());
+    // Renamed into place when complete: a later save would trust a partly written file.
+    let mut temp = tempfile::NamedTempFile::new_in(eidetic_dir).map_err(failed)?;
+    temp.write_all(b"/.gitignore\n/state.json\n/.tmp*\n")
+        .map_err(failed)?;
+    // A temp file is private, and Git under another user must be able to read the rules.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        temp.as_file()
+            .set_permissions(fs::Permissions::from_mode(STATE_FILE_MODE))
+            .map_err(failed)?;
     }
-    .map_err(|e| format!("Failed to write {}: {e}", path.display()))
+    temp.persist(&path).map_err(|e| failed(e.error))?;
+    Ok(())
 }
 
 impl Default for ProjectState {
@@ -980,11 +987,9 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            // As readable as any new file here, unlike a temp file.
-            let plain = project.path().join("plain");
-            fs::write(&plain, "").unwrap();
-            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode();
-            assert_eq!(mode(&ignore), mode(&plain));
+            // Readable by Git under another user, whatever the umask is.
+            let mode = fs::metadata(&ignore).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, STATE_FILE_MODE);
         }
         fs::write(&ignore, "mine\n").unwrap();
         state_with("new").save_to_dir(project.path()).unwrap();

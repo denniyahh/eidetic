@@ -11188,6 +11188,32 @@ exec "$EIDETIC_TEST_TYPESAFE_REAL_CURL" -q --noproxy '*' --proto '=http' --http1
 }
 
 #[cfg(unix)]
+fn queue_unrelated_loopback_request(listener: &std::net::TcpListener) {
+    use std::io::Write;
+
+    let mut probe = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    probe
+        .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+}
+
+#[cfg(unix)]
+fn is_typesafe_request(
+    request: &mut std::io::BufReader<std::net::TcpStream>,
+    line: &mut String,
+) -> bool {
+    use std::io::{BufRead, Write};
+
+    if request.read_line(line).is_ok() && line.starts_with("POST /systemone ") {
+        return true;
+    }
+    let _ = request
+        .get_mut()
+        .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    false
+}
+
+#[cfg(unix)]
 #[test]
 fn test_typesafe_http_status_gate() {
     use std::io::{BufRead, BufReader, Read, Write};
@@ -11202,6 +11228,7 @@ fn test_typesafe_http_status_gate() {
         let temp = tempdir().unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
+        queue_unrelated_loopback_request(&listener);
         let eidetic = typesafe_loopback_cli(temp.path(), listener.local_addr().unwrap().port());
         let project = typesafe_edited_project(temp.path(), &eidetic);
         let template = project.join(AGENTS_TEMPLATE);
@@ -11237,8 +11264,9 @@ fn test_typesafe_http_status_gate() {
                     .unwrap();
                 let mut request = BufReader::new(stream);
                 let mut line = String::new();
-                request.read_line(&mut line).unwrap();
-                assert!(line.starts_with("POST /systemone "));
+                if !is_typesafe_request(&mut request, &mut line) {
+                    continue;
+                }
                 let mut length = None;
                 let mut fixture_key = false;
                 loop {
@@ -11314,8 +11342,7 @@ fn test_typesafe_skips_project_only_agent_rules() {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    /// Answers every request with HTTP 200 and `body`; the handle returns the number
-    /// of accepted connections once `stop` is signalled.
+    /// Answers TypeSafe requests with HTTP 200 and returns their count when stopped.
     fn serve(
         listener: TcpListener,
         body: String,
@@ -11341,7 +11368,6 @@ fn test_typesafe_skips_project_only_agent_rules() {
                     }
                     Err(error) => panic!("loopback accept failed: {error}"),
                 };
-                connections += 1;
                 stream.set_nonblocking(false).unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(5)))
@@ -11351,6 +11377,10 @@ fn test_typesafe_skips_project_only_agent_rules() {
                     .unwrap();
                 let mut request = BufReader::new(stream);
                 let mut line = String::new();
+                if !is_typesafe_request(&mut request, &mut line) {
+                    continue;
+                }
+                connections += 1;
                 let mut length = 0;
                 loop {
                     line.clear();
@@ -11392,6 +11422,7 @@ fn test_typesafe_skips_project_only_agent_rules() {
         let temp = tempdir().unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
+        queue_unrelated_loopback_request(&listener);
         let eidetic = typesafe_loopback_cli(temp.path(), listener.local_addr().unwrap().port());
         let project = project_with_plain_agents(temp.path(), "project");
         reinit_rust(&eidetic, &project);

@@ -645,16 +645,30 @@ mod tests {
     /// including quotes, backslashes and newlines.
     #[test]
     fn test_curl_config_round_trips_through_curl() {
-        use std::io::{Read, Write};
+        use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        let mut probe = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        probe
+            .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        drop(probe);
         let body = r#"{"state":{"code":"say \"hi\"\\n","path":"C:\\x"},"raw":"tab\there"}"#;
         let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-                .unwrap();
-            let mut request = Vec::new();
+            let (mut stream, mut request) = loop {
+                let (stream, _) = listener.accept().unwrap();
+                let timeout = Some(std::time::Duration::from_secs(5));
+                stream.set_read_timeout(timeout).unwrap();
+                stream.set_write_timeout(timeout).unwrap();
+                let mut stream = BufReader::new(stream);
+                let mut line = Vec::new();
+                if stream.read_until(b'\n', &mut line).is_ok() && line.starts_with(b"POST / ") {
+                    break (stream, line);
+                }
+                let _ = stream.get_mut().write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            };
             let mut buf = [0u8; 4096];
             loop {
                 let n = stream.read(&mut buf).unwrap_or(0);
@@ -674,12 +688,16 @@ mod tests {
                     }
                 }
             }
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+            let _ = stream
+                .get_mut()
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
             String::from_utf8(request).unwrap()
         });
         let mut child = Command::new("curl")
             .args([
                 "-s",
+                "--max-time",
+                "15",
                 "-X",
                 "POST",
                 &format!("http://127.0.0.1:{port}/"),

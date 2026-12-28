@@ -5,6 +5,8 @@ node_modules/
 # Local state & overrides
 *.local.*
 *.local
+.eidetic/overrides/
+.eidetic/cache/
 .ude/overrides/
 .ude/cache/
 

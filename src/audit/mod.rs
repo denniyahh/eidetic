@@ -402,8 +402,8 @@ fn hook_mode_status(
     }
 }
 
-/// Project-relative path of UDE's per-machine sync ancestor state.
-const SYNC_STATE_PATH: &str = ".ude/state.json";
+/// Project-relative path of Eidetic's per-machine sync ancestor state.
+const SYNC_STATE_PATH: &str = crate::names::STATE_FILE;
 
 #[derive(Debug)]
 struct RepoPaths {
@@ -662,31 +662,73 @@ fn hooks_path_status(dir: &Path) -> CheckStatus {
     ))
 }
 
-/// Warns when [`SYNC_STATE_PATH`] is tracked by git although the project's ignore
-/// rules ignore it: the committed copy makes init on another machine treat every
-/// uncommitted managed file as deleted locally. The warning names the remedy.
-/// A failed Git query fails the check.
+/// Warns when the sync state is tracked by git although the project's ignore rules
+/// ignore it: the committed copy makes init on another machine treat every uncommitted
+/// managed file as deleted locally. The state's old name is checked too, and so are
+/// ignore rules that cover only the old name of the state or of the backups. The warning
+/// names the remedy. A failed Git query fails the check.
 fn sync_state_tracking_status(repo_path: &Path) -> CheckStatus {
-    let tracked = git_exit_flag(
-        repo_path,
-        &["ls-files", "--error-unmatch", "--", SYNC_STATE_PATH],
-        "git ls-files --error-unmatch",
-    );
-    // `--no-index`: without it check-ignore reports every tracked path as not ignored.
-    let ignored = git_exit_flag(
-        repo_path,
-        &["check-ignore", "-q", "--no-index", "--", SYNC_STATE_PATH],
-        "git check-ignore",
-    );
-    match (tracked, ignored) {
-        (Ok(true), Ok(true)) => CheckStatus::Warning(format!(
-            "{SYNC_STATE_PATH} is tracked by git but is per-machine sync state that .gitignore ignores; another machine's init would treat uncommitted managed files as deleted (run 'git rm --cached {SYNC_STATE_PATH}', then commit)"
-        )),
-        (Err(e), _) | (_, Err(e)) => CheckStatus::Fail(format!(
-            "Could not check whether {SYNC_STATE_PATH} is tracked and ignored: {e}"
-        )),
-        _ => CheckStatus::Pass,
+    let legacy = crate::names::LEGACY_STATE_FILE;
+    let mut ignored_names = [false; 2];
+    for (path, ignored_name) in [SYNC_STATE_PATH, legacy]
+        .into_iter()
+        .zip(&mut ignored_names)
+    {
+        let tracked = git_exit_flag(
+            repo_path,
+            &["ls-files", "--error-unmatch", "--", path],
+            "git ls-files --error-unmatch",
+        );
+        // `--no-index`: without it check-ignore reports every tracked path as not ignored.
+        let ignored = git_exit_flag(
+            repo_path,
+            &["check-ignore", "-q", "--no-index", "--", path],
+            "git check-ignore",
+        );
+        match (tracked, ignored) {
+            (Ok(true), Ok(true)) => {
+                return CheckStatus::Warning(format!(
+                    "{path} is tracked by git but is per-machine sync state that .gitignore ignores; another machine's init would treat uncommitted managed files as deleted (run 'git rm --cached {path}', then commit)"
+                ));
+            }
+            (Err(e), _) | (_, Err(e)) => {
+                return CheckStatus::Fail(format!(
+                    "Could not check whether {path} is tracked and ignored: {e}"
+                ));
+            }
+            (_, Ok(ignored)) => *ignored_name = ignored,
+        }
     }
+    let ignored = |path| {
+        git_exit_flag(
+            repo_path,
+            &["check-ignore", "-q", "--no-index", "--", path],
+            "git check-ignore",
+        )
+    };
+    let ignored_backups = match (
+        ignored(crate::names::BACKUP_EXAMPLE),
+        ignored(crate::names::LEGACY_BACKUP_EXAMPLE),
+    ) {
+        (Ok(current), Ok(old)) => [current, old],
+        (Err(e), _) | (_, Err(e)) => {
+            return CheckStatus::Fail(format!("Could not check whether backups are ignored: {e}"));
+        }
+    };
+    let missing: Vec<_> = [
+        (ignored_names, SYNC_STATE_PATH),
+        (ignored_backups, "*.eidetic-*.bak"),
+    ]
+    .into_iter()
+    .filter_map(|(names, new)| (names == [false, true]).then_some(new))
+    .collect();
+    if missing.is_empty() {
+        return CheckStatus::Pass;
+    }
+    CheckStatus::Warning(format!(
+        ".gitignore covers the names from before the rename, but not {} (run 'eidetic sync pull' to update .gitignore, or add what is missing)",
+        missing.join(" and ")
+    ))
 }
 
 /// Runs `git <args>` in `repo_path` through the bounded runner and maps exit 0 to
@@ -1260,7 +1302,9 @@ mod tests {
         let CheckStatus::Fail(message) = status else {
             panic!("sync state read failure should be Fail, got {status:?}");
         };
-        assert!(message.contains("Could not check whether .ude/state.json is tracked and ignored"));
+        assert!(
+            message.contains("Could not check whether .eidetic/state.json is tracked and ignored")
+        );
         assert!(message.contains("128"), "{message}");
         let repo = git_test_repo();
         assert_eq!(sync_state_tracking_status(repo.path()), CheckStatus::Pass);
@@ -1269,7 +1313,7 @@ mod tests {
     #[test]
     fn test_sync_state_check_warns_when_a_tracked_state_file_is_ignored() {
         let repo = git_test_repo();
-        std::fs::create_dir(repo.path().join(".ude")).unwrap();
+        std::fs::create_dir(repo.path().join(".eidetic")).unwrap();
         std::fs::write(repo.path().join(SYNC_STATE_PATH), "{}\n").unwrap();
         let out = fixture_git(repo.path(), &["add", "--", SYNC_STATE_PATH]);
         assert!(
@@ -1279,11 +1323,61 @@ mod tests {
         );
         assert_eq!(sync_state_tracking_status(repo.path()), CheckStatus::Pass);
 
-        std::fs::write(repo.path().join(".gitignore"), ".ude/state.json\n").unwrap();
+        std::fs::write(repo.path().join(".gitignore"), ".eidetic/state.json\n").unwrap();
         let status = sync_state_tracking_status(repo.path());
         assert!(
             matches!(status, CheckStatus::Warning(message) if message.contains("tracked by git") && message.contains(SYNC_STATE_PATH)),
             "expected the warning to identify the tracked sync state"
+        );
+    }
+
+    #[test]
+    fn test_sync_state_check_covers_the_old_name() {
+        let legacy = crate::names::LEGACY_STATE_FILE;
+        let repo = git_test_repo();
+        let ignore = |rules: String| {
+            std::fs::write(repo.path().join(".gitignore"), rules).unwrap();
+            sync_state_tracking_status(repo.path())
+        };
+        let status = ignore(format!("{legacy}\n"));
+        assert!(
+            matches!(&status, CheckStatus::Warning(m) if m.contains("but not .eidetic/state.json")),
+            "{status:?}"
+        );
+        assert_eq!(
+            ignore(format!("{legacy}\n{SYNC_STATE_PATH}\n")),
+            CheckStatus::Pass
+        );
+        // The rule for backups under their old name, alone and with the new one.
+        let old_backups = crate::names::LEGACY_BACKUP_EXAMPLE
+            .replace("x.", "*.")
+            .replace("-0", "-*");
+        let status = ignore(format!("{legacy}\n{old_backups}\n"));
+        assert!(
+            matches!(&status, CheckStatus::Warning(m)
+                if m.contains("but not .eidetic/state.json and *.eidetic-*.bak")),
+            "{status:?}"
+        );
+        let status = ignore(format!("{old_backups}\n"));
+        assert!(
+            matches!(&status, CheckStatus::Warning(m) if m.contains("but not *.eidetic-*.bak")),
+            "{status:?}"
+        );
+        assert_eq!(
+            ignore(format!(
+                "{legacy}\n{SYNC_STATE_PATH}\n{old_backups}\n*.eidetic-*.bak\n"
+            )),
+            CheckStatus::Pass
+        );
+
+        std::fs::create_dir_all(repo.path().join(legacy).parent().unwrap()).unwrap();
+        std::fs::write(repo.path().join(legacy), "{}\n").unwrap();
+        let out = fixture_git(repo.path(), &["add", "-f", "--", legacy]);
+        assert!(out.status.success());
+        let status = sync_state_tracking_status(repo.path());
+        assert!(
+            matches!(&status, CheckStatus::Warning(m) if m.contains(&format!("git rm --cached {legacy}"))),
+            "{status:?}"
         );
     }
 

@@ -1,12 +1,12 @@
 # Environment discovery and history
 
-Draft proposal for the next UDE milestone
+Draft proposal for the next Eidetic milestone
 
 ## User outcome
 
-A developer can point UDE at their own machine, discover the development environment with minimal setup, and compare any two saved scans. If monitoring stops for a week, the next scan shows what changed over that week and where the comparison is incomplete. A developer can select changes to carry forward into a portable environment definition.
+A developer can point Eidetic at their own machine, discover the development environment with minimal setup, and compare any two saved scans. If monitoring stops for a week, the next scan shows what changed over that week and where the comparison is incomplete. A developer can select changes to carry forward into a portable environment definition.
 
-The long-term goal is to reproduce that definition on another machine. A target may use a different provider for a capability. The reproduction plan should explain which requirements can be satisfied exactly, which need substitution or manual action, and which are unavailable. A provider mapping needs a behavioral check before UDE can claim equivalence.
+The long-term goal is to reproduce that definition on another machine. A target may use a different provider for a capability. The reproduction plan should explain which requirements can be satisfied exactly, which need substitution or manual action, and which are unavailable. A provider mapping needs a behavioral check before Eidetic can claim equivalence.
 
 ## Proposed first workflow
 
@@ -21,7 +21,7 @@ Users can maintain a separate, versioned description of what belongs on each tar
 
 For example, a developer might share a Rust toolchain and formatter across these targets.
 
-| Target | Explicit choices | What UDE should explain |
+| Target | Explicit choices | What Eidetic should explain |
 | --- | --- | --- |
 | Main workstation | Desktop editor and local database | Which settings a new clone would inherit |
 | Laptop | Same editor, remote database | Why the local database is absent |
@@ -56,7 +56,7 @@ Compare each scan with the effective configuration assigned at scan time. Keep i
 
 Use one comparison engine for full scans and incremental updates. While monitoring is enabled, events identify which components need another observation. On restart, reconcile against the last complete observation for each affected scope. Run a full scan whenever coverage of the gap is uncertain.
 
-For example, a developer pauses monitoring, upgrades Rust, edits shell preferences and removes an editor extension. On restart UDE can report all three changes if it can still inspect those classes. If the extension collector fails, show its coverage gap. Once it recovers, compare with the last successful extension inventory to decide whether the extension was removed.
+For example, a developer pauses monitoring, upgrades Rust, edits shell preferences and removes an editor extension. On restart Eidetic can report all three changes if it can still inspect those classes. If the extension collector fails, show its coverage gap. Once it recovers, compare with the last successful extension inventory to decide whether the extension was removed.
 
 Snapshots establish the net difference between observations. An installation and removal entirely inside the gap can leave no observable difference. Record the gap and avoid assigning exact event times or authors without independent evidence.
 

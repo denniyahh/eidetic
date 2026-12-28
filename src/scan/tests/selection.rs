@@ -180,7 +180,7 @@ fn selection_unknown_names_are_errors() {
             "config/system",
             "config/user/",
         ] {
-            let error = Cli::try_parse_from(["ude", "scan", flag, value])
+            let error = Cli::try_parse_from(["eidetic", "scan", flag, value])
                 .err()
                 .unwrap_or_else(|| panic!("{flag} {value:?} is an error"));
             assert_eq!(error.kind(), ErrorKind::ValueValidation, "{value:?}");
@@ -193,7 +193,14 @@ fn selection_unknown_names_are_errors() {
         }
     }
     // The other names are checked too when one is valid.
-    let mixed = ["ude", "scan", "--include", "config", "--include", "brew"];
+    let mixed = [
+        "eidetic",
+        "scan",
+        "--include",
+        "config",
+        "--include",
+        "brew",
+    ];
     assert!(Cli::try_parse_from(mixed).is_err());
 }
 

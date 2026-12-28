@@ -1,4 +1,5 @@
 use super::SyncEngine;
+use crate::names;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -15,7 +16,7 @@ pub struct FileStateRecord {
     pub ancestor_content: Option<String>,
 }
 
-/// Marker for a managed path whose file was deleted while UDE tracked it.
+/// Marker for a managed path whose file was deleted while Eidetic tracked it.
 ///
 /// It replaces the path's files record, so a later local re-creation is not mistaken
 /// for a new file to publish (SYNC-01). Tombstones have no TTL (D-01).
@@ -32,7 +33,7 @@ pub struct Tombstone {
 /// An unresolved conflict on a managed path (D-08, D-09).
 ///
 /// Records the upstream version the conflict was detected against, which is what
-/// `ude sync resolve` resolves against. Kept in its own map (not in the files record)
+/// `eidetic sync resolve` resolves against. Kept in its own map (not in the files record)
 /// so a conflict on a path with no ancestor record can be recorded too.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ConflictRecord {
@@ -44,7 +45,7 @@ pub struct ConflictRecord {
     pub detected_at: Option<String>,
 }
 
-/// Project synchronization state persisted in `.ude/state.json`.
+/// Project synchronization state persisted in `.eidetic/state.json`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProjectState {
     pub version: u32,
@@ -63,11 +64,11 @@ pub struct ProjectState {
     pub project_overrides: BTreeSet<String>,
 }
 
-/// Newest `.ude/state.json` schema version this build reads and writes.
+/// Newest `.eidetic/state.json` schema version this build reads and writes.
 ///
 /// Version 3 adds `project_overrides`, the files init kept over the shared template
-/// that push never publishes (D-13). The version bump makes a ude built before it
-/// refuse the file ("written by a newer ude") instead of loading it, dropping the
+/// that push never publishes (D-13). The version bump makes an eidetic built before it
+/// refuse the file ("written by a newer eidetic") instead of loading it, dropping the
 /// override markers and saving it without them. Version 2 records ancestors as
 /// [`SyncEngine::fingerprint`] plus LF-normalized content; a version 2 file loads
 /// unchanged with no overrides. Version 1 and version 2 files are migrated in memory
@@ -82,13 +83,13 @@ const RAW_HASH_STATE_VERSION: u32 = 1;
 const FINGERPRINT_STATE_VERSION: u32 = 2;
 
 /// Location of the state ledger relative to the project root.
-pub(crate) const STATE_FILE_REL: &str = ".ude/state.json";
+pub(crate) const STATE_FILE_REL: &str = names::STATE_FILE;
 
 /// Mode for a newly created `state.json` (an existing file keeps its own mode).
 #[cfg(unix)]
 const STATE_FILE_MODE: u32 = 0o644;
 
-/// A serialized state written to a temp file in `.ude/`, not yet visible as `state.json`.
+/// A serialized state written to a temp file in `.eidetic/`, not yet visible as `state.json`.
 ///
 /// [`StagedState::commit`] renames it over `state.json`; dropping it without a commit
 /// deletes the temp file and leaves the existing `state.json` untouched.
@@ -99,10 +100,21 @@ pub struct StagedState {
 }
 
 impl StagedState {
-    /// Re-validates `.ude/state.json` against symlinks and escapes, then atomically
-    /// replaces it with the staged content.
+    /// Re-validates `.eidetic/state.json` against symlinks and escapes, then atomically
+    /// replaces it with the staged content. A state file under its old name is moved to
+    /// the new name first, so no moment leaves two that differ.
     pub fn commit(self) -> Result<(), String> {
         super::validate_safe_write_target(&self.project_dir, Path::new(STATE_FILE_REL))?;
+        let legacy = super::validate_safe_write_target(
+            &self.project_dir,
+            Path::new(names::LEGACY_STATE_FILE),
+        )?;
+        if names::adopt(&self.target, &legacy)? {
+            eprintln!(
+                "  Moved {} to {STATE_FILE_REL}; add *.eidetic-*.bak to .gitignore if it is missing",
+                names::LEGACY_STATE_FILE
+            );
+        }
         self.temp.persist(&self.target).map_err(|e| {
             format!(
                 "Failed to replace state file {}: {}",
@@ -112,6 +124,41 @@ impl StagedState {
         })?;
         Ok(())
     }
+}
+
+/// Reads the state from `selected`, or from `current` when another command has moved it there
+/// since it was selected: a moved state must not read as a missing one.
+pub(crate) fn read_or_moved(selected: &Path, current: &Path) -> std::io::Result<String> {
+    match fs::read_to_string(selected) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && selected != current => {
+            fs::read_to_string(current)
+        }
+        read => read,
+    }
+}
+
+/// Creates `.eidetic/.gitignore` when there is none, so that Git leaves out the state, which
+/// holds file contents, even when the project's own rules know only its old name.
+fn ignore_state_in(eidetic_dir: &Path) -> Result<(), String> {
+    let path = eidetic_dir.join(".gitignore");
+    if names::present(&path) {
+        return Ok(());
+    }
+    let failed = |e: std::io::Error| format!("Failed to write {}: {e}", path.display());
+    // Renamed into place when complete: a later save would trust a partly written file.
+    let mut temp = tempfile::NamedTempFile::new_in(eidetic_dir).map_err(failed)?;
+    temp.write_all(b"/.gitignore\n/state.json\n/.tmp*\n")
+        .map_err(failed)?;
+    // A temp file is private, and Git under another user must be able to read the rules.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        temp.as_file()
+            .set_permissions(fs::Permissions::from_mode(STATE_FILE_MODE))
+            .map_err(failed)?;
+    }
+    temp.persist(&path).map_err(|e| failed(e.error))?;
+    Ok(())
 }
 
 impl Default for ProjectState {
@@ -128,7 +175,8 @@ impl Default for ProjectState {
 }
 
 impl ProjectState {
-    /// Loads the project state from `<project_dir>/.ude/state.json`.
+    /// Loads the project state from `<project_dir>/.eidetic/state.json`, or from its old
+    /// name when only that exists ([`names::resolve`]).
     ///
     /// A missing file yields the default empty state (first sync of a fresh project).
     /// An unreadable or corrupt file, version 0, or a version newer than
@@ -136,10 +184,8 @@ impl ProjectState {
     /// A version 1 or version 2 file is migrated in memory; the next save persists the
     /// result.
     pub fn load_from_dir(project_dir: &Path) -> Result<Self, String> {
-        let state_path = project_dir.join(STATE_FILE_REL);
-        // A dangling link must not read as a missing file (a fresh, empty state).
-        crate::sync::refuse_symlink_under(project_dir, &state_path)?;
-        let content = match fs::read_to_string(&state_path) {
+        let state_path = Self::path_in_use(project_dir)?;
+        let content = match read_or_moved(&state_path, &project_dir.join(STATE_FILE_REL)) {
             Ok(content) => content,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => {
@@ -161,7 +207,7 @@ impl ProjectState {
                 state_path.display()
             )),
             v if v > CURRENT_STATE_VERSION => Err(format!(
-                "State file {} has version {v}, written by a newer ude (this build supports up to {CURRENT_STATE_VERSION}); upgrade ude",
+                "State file {} has version {v}, written by a newer eidetic (this build supports up to {CURRENT_STATE_VERSION}); upgrade eidetic",
                 state_path.display()
             )),
             RAW_HASH_STATE_VERSION => Ok(state.migrated_from_raw_hashes(project_dir)),
@@ -171,6 +217,17 @@ impl ProjectState {
             }),
             _ => Ok(state),
         }
+    }
+
+    /// The state file to read: the new name, or the old one when only that exists. An
+    /// error when both exist and differ, or when either is or lies below a symlink, which
+    /// must not read as a missing file (a fresh, empty state).
+    pub fn path_in_use(project_dir: &Path) -> Result<PathBuf, String> {
+        let current = project_dir.join(STATE_FILE_REL);
+        let legacy = project_dir.join(names::LEGACY_STATE_FILE);
+        crate::sync::refuse_symlink_under(project_dir, &current)?;
+        crate::sync::refuse_symlink_under(project_dir, &legacy)?;
+        names::resolve(&current, &legacy)
     }
 
     /// Converts a version 1 state to fingerprint semantics (D-07).
@@ -200,31 +257,41 @@ impl ProjectState {
         self
     }
 
-    /// Atomically saves the project state to `<project_dir>/.ude/state.json`
+    /// Atomically saves the project state to `<project_dir>/.eidetic/state.json`
     /// ([`Self::stage_to_dir`] followed by [`StagedState::commit`]).
     pub fn save_to_dir(&self, project_dir: &Path) -> Result<(), String> {
         self.stage_to_dir(project_dir)?.commit()
     }
 
-    /// Writes the serialized state to a temp file in `<project_dir>/.ude/` without
-    /// touching `state.json`. Refuses a symlinked or escaping `.ude` / `state.json`
-    /// before creating anything. The temp file gets the existing `state.json` mode,
+    /// Writes the serialized state to a temp file in `<project_dir>/.eidetic/` without
+    /// touching `state.json`. Refuses a symlinked or escaping `.eidetic` / `state.json`
+    /// before creating anything. Creates `.eidetic/.gitignore` when there is none, which stays
+    /// when the staged state is dropped. The temp file gets the existing `state.json` mode,
     /// or [`STATE_FILE_MODE`] when there is none.
     pub fn stage_to_dir(&self, project_dir: &Path) -> Result<StagedState, String> {
         let target = super::validate_safe_write_target(project_dir, Path::new(STATE_FILE_REL))?;
-        let ude_dir = project_dir.join(".ude");
-        fs::create_dir_all(&ude_dir)
-            .map_err(|e| format!("Failed to create .ude directory: {e}"))?;
+        let legacy =
+            super::validate_safe_write_target(project_dir, Path::new(names::LEGACY_STATE_FILE))?;
+        let existing = names::resolve(&target, &legacy)?;
+        let eidetic_dir = project_dir.join(".eidetic");
+        fs::create_dir_all(&eidetic_dir)
+            .map_err(|e| format!("Failed to create .eidetic directory: {e}"))?;
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| format!("Failed to serialize state: {e}"))?;
         let write_err =
             |e: std::io::Error| format!("Failed to stage state file {}: {e}", target.display());
-        let mut temp = tempfile::NamedTempFile::new_in(&ude_dir).map_err(write_err)?;
+        ignore_state_in(&eidetic_dir)?;
+        let mut temp = tempfile::NamedTempFile::new_in(&eidetic_dir).map_err(write_err)?;
         temp.write_all(json.as_bytes()).map_err(write_err)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = match fs::symlink_metadata(&target) {
+            // The state can move to its new name after `existing` was chosen.
+            let metadata = match fs::symlink_metadata(&existing) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => fs::symlink_metadata(&target),
+                metadata => metadata,
+            };
+            let mode = match metadata {
                 Ok(meta) => meta.permissions().mode() & 0o7777,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => STATE_FILE_MODE,
                 Err(e) => return Err(write_err(e)),
@@ -464,11 +531,11 @@ mod tests {
         assert!(loaded.files.is_empty());
     }
 
-    /// Writes `content` as `<dir>/.ude/state.json` and returns its path.
+    /// Writes `content` as `<dir>/.eidetic/state.json` and returns its path.
     fn write_state_file(dir: &Path, content: &[u8]) -> std::path::PathBuf {
-        let ude_dir = dir.join(".ude");
-        fs::create_dir_all(&ude_dir).unwrap();
-        let path = ude_dir.join("state.json");
+        let eidetic_dir = dir.join(".eidetic");
+        fs::create_dir_all(&eidetic_dir).unwrap();
+        let path = eidetic_dir.join("state.json");
         fs::write(&path, content).unwrap();
         path
     }
@@ -490,7 +557,7 @@ mod tests {
     fn test_load_unreadable_state_errors() {
         let dir = tempdir().unwrap();
         // A directory in place of the file: the read fails with something other than NotFound.
-        fs::create_dir_all(dir.path().join(".ude/state.json")).unwrap();
+        fs::create_dir_all(dir.path().join(".eidetic/state.json")).unwrap();
 
         let err = ProjectState::load_from_dir(dir.path())
             .expect_err("an unreadable state.json must not load as empty state");
@@ -507,7 +574,7 @@ mod tests {
             let content = format!(r#"{{"version": {version}, "files": {{}}}}"#);
             let path = write_state_file(dir.path(), content.as_bytes());
             let err = ProjectState::load_from_dir(dir.path())
-                .expect_err("a state.json from a newer ude must be refused");
+                .expect_err("a state.json from a newer eidetic must be refused");
             assert!(err.contains("newer"), "version {version}: {err}");
             assert!(
                 err.contains(&version.to_string()),
@@ -795,7 +862,7 @@ mod tests {
     fn test_state_save_atomic() {
         let dir = tempdir().unwrap();
         state_with("old").save_to_dir(dir.path()).unwrap();
-        let state_path = dir.path().join(".ude/state.json");
+        let state_path = dir.path().join(".eidetic/state.json");
         let before = fs::read(&state_path).unwrap();
 
         // Staged but never committed (a crash before commit): the old file is untouched.
@@ -807,7 +874,7 @@ mod tests {
             "an uncommitted staged state replaced state.json"
         );
         assert!(
-            tmp_entries(&dir.path().join(".ude")).is_empty(),
+            tmp_entries(&dir.path().join(".eidetic")).is_empty(),
             "a dropped staged state left a temp file"
         );
 
@@ -822,7 +889,7 @@ mod tests {
             loaded.get_ancestor_hash(Path::new("mise.toml")),
             Some("new")
         );
-        assert!(tmp_entries(&dir.path().join(".ude")).is_empty());
+        assert!(tmp_entries(&dir.path().join(".eidetic")).is_empty());
     }
 
     #[cfg(unix)]
@@ -830,7 +897,7 @@ mod tests {
     fn test_state_save_mode() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempdir().unwrap();
-        let state_path = dir.path().join(".ude/state.json");
+        let state_path = dir.path().join(".eidetic/state.json");
         let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
 
         state_with("a").save_to_dir(dir.path()).unwrap();
@@ -850,25 +917,149 @@ mod tests {
         );
     }
 
+    /// Writes `state` under the old name and returns the old and new paths.
+    fn legacy_state(project: &Path, state: &ProjectState) -> (PathBuf, PathBuf) {
+        let legacy = project.join(names::LEGACY_STATE_FILE);
+        fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        fs::write(&legacy, serde_json::to_string_pretty(state).unwrap()).unwrap();
+        (legacy, project.join(STATE_FILE_REL))
+    }
+
+    #[test]
+    fn test_state_under_the_old_name_loads_and_moves_on_save() {
+        let project = tempdir().unwrap();
+        let old = state_with("old");
+        let (legacy, current) = legacy_state(project.path(), &old);
+        assert_eq!(ProjectState::load_from_dir(project.path()).unwrap(), old);
+        assert!(legacy.exists(), "a load must not move the file");
+
+        // A stage that is dropped leaves the old file as it was.
+        drop(state_with("new").stage_to_dir(project.path()).unwrap());
+        assert!(legacy.exists() && !current.exists());
+
+        state_with("new").save_to_dir(project.path()).unwrap();
+        assert!(!legacy.exists() && !legacy.parent().unwrap().exists());
+        let loaded = ProjectState::load_from_dir(project.path()).unwrap();
+        assert_eq!(loaded, state_with("new"));
+    }
+
     #[cfg(unix)]
     #[test]
-    fn test_state_save_refuses_symlinked_ude_dir() {
-        use std::os::unix::fs::symlink;
+    fn test_state_move_keeps_the_mode_and_other_old_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let project = tempdir().unwrap();
+        let (legacy, current) = legacy_state(project.path(), &state_with("old"));
+        fs::set_permissions(&legacy, fs::Permissions::from_mode(0o600)).unwrap();
+        let kept = legacy.with_file_name("overrides");
+        fs::create_dir(&kept).unwrap();
+        state_with("new").save_to_dir(project.path()).unwrap();
+        let mode = fs::metadata(&current).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(kept.is_dir() && !legacy.exists());
+    }
 
-        // Case A, stage time: `.ude` is a symlink to a directory outside the project.
+    #[test]
+    fn test_state_moved_while_it_is_read_is_not_a_missing_one() {
+        let project = tempdir().unwrap();
+        legacy_state(project.path(), &state_with("old"));
+        let current = project.path().join(STATE_FILE_REL);
+        let selected = ProjectState::path_in_use(project.path()).unwrap();
+        assert_ne!(selected, current);
+        // Another command saves between the choice of the path and the read.
+        state_with("new").save_to_dir(project.path()).unwrap();
+        assert!(fs::read_to_string(&selected).is_err());
+        assert_eq!(
+            read_or_moved(&selected, &current).unwrap(),
+            fs::read_to_string(&current).unwrap()
+        );
+        // Without a file under either name the state is missing.
+        fs::remove_file(&current).unwrap();
+        let missing = read_or_moved(&selected, &current).unwrap_err();
+        assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn test_saving_keeps_an_ignore_file_that_exists() {
+        let project = tempdir().unwrap();
+        let ignore = project.path().join(".eidetic/.gitignore");
+        state_with("new").save_to_dir(project.path()).unwrap();
+        assert!(fs::read_to_string(&ignore).unwrap().contains("/state.json"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // Readable by Git under another user, whatever the umask is.
+            let mode = fs::metadata(&ignore).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, STATE_FILE_MODE);
+        }
+        fs::write(&ignore, "mine\n").unwrap();
+        state_with("new").save_to_dir(project.path()).unwrap();
+        assert_eq!(fs::read_to_string(&ignore).unwrap(), "mine\n");
+    }
+
+    #[test]
+    fn test_state_under_both_names_must_match() {
+        let project = tempdir().unwrap();
+        let (legacy, current) = legacy_state(project.path(), &state_with("old"));
+        fs::create_dir_all(current.parent().unwrap()).unwrap();
+        fs::write(&current, "{}").unwrap();
+        let before = fs::read(&legacy).unwrap();
+        for error in [
+            ProjectState::load_from_dir(project.path()).unwrap_err(),
+            state_with("new").save_to_dir(project.path()).unwrap_err(),
+        ] {
+            assert!(error.contains("both exist and differ"), "{error}");
+        }
+        assert_eq!(fs::read(&legacy).unwrap(), before);
+        assert_eq!(fs::read(&current).unwrap(), b"{}");
+
+        // Identical copies are not a conflict, and a save leaves only the new name.
+        fs::write(&current, &before).unwrap();
+        assert_eq!(
+            ProjectState::load_from_dir(project.path()).unwrap(),
+            state_with("old")
+        );
+        state_with("new").save_to_dir(project.path()).unwrap();
+        assert!(!legacy.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_state_refuses_a_symlinked_old_directory() {
         let project = tempdir().unwrap();
         let outside = tempdir().unwrap();
-        symlink(outside.path(), project.path().join(".ude")).unwrap();
+        let (legacy, _) = legacy_state(outside.path(), &state_with("old"));
+        let link = project.path().join(names::LEGACY_STATE_FILE);
+        std::os::unix::fs::symlink(legacy.parent().unwrap(), link.parent().unwrap()).unwrap();
+        assert!(ProjectState::load_from_dir(project.path()).is_err());
+        assert!(state_with("new").save_to_dir(project.path()).is_err());
+        assert!(legacy.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_state_save_refuses_symlinked_eidetic_dir() {
+        use std::os::unix::fs::symlink;
+
+        // Case A, stage time: `.eidetic` is a symlink to a directory outside the project.
+        let project = tempdir().unwrap();
+        let outside = tempdir().unwrap();
+        symlink(outside.path(), project.path().join(".eidetic")).unwrap();
 
         let err = state_with("a")
             .save_to_dir(project.path())
-            .expect_err("save_to_dir wrote through a symlinked .ude");
-        assert!(err.contains(".ude"), "error does not name the path: {err}");
+            .expect_err("save_to_dir wrote through a symlinked .eidetic");
+        assert!(
+            err.contains(".eidetic"),
+            "error does not name the path: {err}"
+        );
         let err = state_with("a")
             .stage_to_dir(project.path())
             .err()
-            .expect("stage_to_dir accepted a symlinked .ude");
-        assert!(err.contains(".ude"), "error does not name the path: {err}");
+            .expect("stage_to_dir accepted a symlinked .eidetic");
+        assert!(
+            err.contains(".eidetic"),
+            "error does not name the path: {err}"
+        );
         assert!(!outside.path().join("state.json").exists());
         assert!(tmp_entries(outside.path()).is_empty());
 
@@ -879,7 +1070,7 @@ mod tests {
         let victim = outside.path().join("victim.json");
         fs::write(&victim, b"outside").unwrap();
         let staged = state_with("new").stage_to_dir(project.path()).unwrap();
-        let state_path = project.path().join(".ude/state.json");
+        let state_path = project.path().join(".eidetic/state.json");
         fs::remove_file(&state_path).unwrap();
         symlink(&victim, &state_path).unwrap();
 
@@ -898,7 +1089,7 @@ mod tests {
         );
         assert_eq!(fs::read(&victim).unwrap(), b"outside");
 
-        // Negative control: a regular `.ude` saves and holds the new state.
+        // Negative control: a regular `.eidetic` saves and holds the new state.
         let project = tempdir().unwrap();
         state_with("new").save_to_dir(project.path()).unwrap();
         let loaded = ProjectState::load_from_dir(project.path()).unwrap();

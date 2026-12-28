@@ -1,4 +1,4 @@
-//! Two-phase `ude init` (TMPL-02; D-07, D-08, D-10): [`plan_init`] does every read,
+//! Two-phase `eidetic init` (TMPL-02; D-07, D-08, D-10): [`plan_init`] does every read,
 //! render and refusal with no write, then [`apply_init_plan`] makes the backups, creates
 //! the directories and stages every managed write through one [`StagedTransaction`].
 //! A failure before the commit leaves the project as it was.
@@ -97,7 +97,7 @@ fn backup_mode(original: &Path) -> u32 {
 }
 
 /// Copies `bytes` (the current content of `rel` under `project`) to a new backup
-/// `<rel>.ude-<stamp>.bak` beside it and returns the backup's project-relative path.
+/// `<rel>.eidetic-<stamp>.bak` beside it and returns the backup's project-relative path.
 ///
 /// An existing backup is never overwritten: the file is created with `create_new`, and
 /// when the name is taken the next of `-1` .. `-99` is tried. A symlinked target or
@@ -116,9 +116,9 @@ pub fn create_backup(
     let mode = backup_mode(&project.join(rel));
     for suffix in 0..=MAX_BACKUP_SUFFIX {
         let file_name = if suffix == 0 {
-            format!("{name}.ude-{stamp}.bak")
+            format!("{name}.eidetic-{stamp}.bak")
         } else {
-            format!("{name}.ude-{stamp}-{suffix}.bak")
+            format!("{name}.eidetic-{stamp}-{suffix}.bak")
         };
         let backup_rel = rel.with_file_name(file_name);
         let target = project.join(&backup_rel);
@@ -219,7 +219,7 @@ pub struct TypeChange {
     /// The type this init renders and records.
     pub to: String,
     /// Recorded managed files whose template renders differently for the two types, in
-    /// managed-path order. Init does not write them (D-07); `ude sync pull` applies them.
+    /// managed-path order. Init does not write them (D-07); `eidetic sync pull` applies them.
     pub files: Vec<PathBuf>,
 }
 
@@ -343,10 +343,10 @@ fn lacks_owner_exec(_path: &Path) -> bool {
     false
 }
 
-/// `<rel>.ude-<stamp>.bak`, the first backup name tried for `rel`.
+/// `<rel>.eidetic-<stamp>.bak`, the first backup name tried for `rel`.
 fn first_backup_rel(rel: &Path, stamp: &str) -> PathBuf {
     let name = rel.file_name().unwrap_or_default().to_string_lossy();
-    rel.with_file_name(format!("{name}.ude-{stamp}.bak"))
+    rel.with_file_name(format!("{name}.eidetic-{stamp}.bak"))
 }
 
 /// The error for a file init must write whose template does not exist (D-10).
@@ -773,7 +773,7 @@ pub fn apply_init_plan(project: &Path, plan: &InitPlan) -> Result<ApplyReport, S
     // own file as publishable.
     plan.final_state()
         .save_to_dir(project)
-        .map_err(|e| format!("cannot persist .ude/state.json: {e}"))?;
+        .map_err(|e| format!("cannot persist .eidetic/state.json: {e}"))?;
     Ok(ApplyReport { backups })
 }
 
@@ -1176,7 +1176,9 @@ mod tests {
         let project = tempfile::tempdir().unwrap();
         let stamp = "20000229T000000Z";
         fs::write(project.path().join("mise.toml"), "fixture original\n").unwrap();
-        let first = project.path().join(format!("mise.toml.ude-{stamp}.bak"));
+        let first = project
+            .path()
+            .join(format!("mise.toml.eidetic-{stamp}.bak"));
         fs::write(&first, "fixture earlier backup\n").unwrap();
 
         let second = create_backup(
@@ -1188,7 +1190,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             second,
-            PathBuf::from(format!("mise.toml.ude-{stamp}-1.bak"))
+            PathBuf::from(format!("mise.toml.eidetic-{stamp}-1.bak"))
         );
         assert_eq!(
             fs::read(project.path().join(&second)).unwrap(),
@@ -1198,7 +1200,10 @@ mod tests {
 
         let third =
             create_backup(project.path(), Path::new("mise.toml"), b"again\n", stamp).unwrap();
-        assert_eq!(third, PathBuf::from(format!("mise.toml.ude-{stamp}-2.bak")));
+        assert_eq!(
+            third,
+            PathBuf::from(format!("mise.toml.eidetic-{stamp}-2.bak"))
+        );
         assert_eq!(fs::read(project.path().join(&third)).unwrap(), b"again\n");
         assert_eq!(
             fs::read(project.path().join(&second)).unwrap(),

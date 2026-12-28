@@ -1,15 +1,16 @@
+use crate::names;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Top-level UDE configuration manifest (.ude.toml or ~/.config/ude/config.toml).
+/// Top-level Eidetic configuration manifest (.eidetic.toml or ~/.config/eidetic/config.toml).
 ///
 /// Every table is optional: an omitted one takes its [`Default`] value. An unknown
 /// key is an error, never ignored (D-19, D-20).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, default)]
-pub struct UdeManifest {
+pub struct EideticManifest {
     pub environment: EnvironmentConfig,
     pub matrix: MatrixConfig,
     pub sync: SyncConfig,
@@ -69,7 +70,8 @@ impl Default for SyncConfig {
             auto_pr: false,
             exclude: vec![
                 "*.local.*".to_string(),
-                ".ude/overrides/**".to_string(),
+                format!("{}/**", names::OVERRIDE_DIRS[0]),
+                format!("{}/**", names::OVERRIDE_DIRS[1]),
                 "target/**".to_string(),
                 "node_modules/**".to_string(),
             ],
@@ -141,7 +143,7 @@ pub enum SyncStrategy {
     ThreeWay,
 }
 
-/// A project archetype, spelled as `ude init --type` spells it.
+/// A project archetype, spelled as `eidetic init --type` spells it.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ProjectKind {
@@ -199,7 +201,7 @@ impl Default for ProjectConfig {
     }
 }
 
-impl UdeManifest {
+impl EideticManifest {
     pub fn parse_str(content: &str) -> Result<Self, toml::de::Error> {
         toml::from_str(content)
     }
@@ -230,7 +232,7 @@ pub fn load_layer(path: &Path) -> Result<Option<toml::Table>, String> {
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
     let manifest =
-        UdeManifest::parse_str(&text).map_err(|e| describe_toml_error(path, &text, &e))?;
+        EideticManifest::parse_str(&text).map_err(|e| describe_toml_error(path, &text, &e))?;
     // Each layer's exclude patterns compile on their own, so the error names this file.
     manifest
         .sync
@@ -242,9 +244,22 @@ pub fn load_layer(path: &Path) -> Result<Option<toml::Table>, String> {
     Ok(Some(table))
 }
 
-/// The global layer file under `config_dir`: `<config_dir>/ude/config.toml`.
-pub fn global_config_path(config_dir: &Path) -> PathBuf {
-    config_dir.join("ude/config.toml")
+/// The global layer file under `config_dir`: `<config_dir>/eidetic/config.toml`, or its
+/// old name when only that exists.
+pub fn global_config_path(config_dir: &Path) -> Result<PathBuf, String> {
+    names::resolve(
+        &config_dir.join(names::GLOBAL_CONFIG),
+        &config_dir.join(names::LEGACY_GLOBAL_CONFIG),
+    )
+}
+
+/// The project layer file: `<project_dir>/.eidetic.toml`, or its old name when only that
+/// exists.
+pub fn project_config_path(project_dir: &Path) -> Result<PathBuf, String> {
+    names::resolve(
+        &project_dir.join(names::PROJECT_CONFIG),
+        &project_dir.join(names::LEGACY_PROJECT_CONFIG),
+    )
 }
 
 /// A toml error message with every user value cut out.
@@ -308,27 +323,28 @@ fn describe_toml_error(path: &Path, text: &str, err: &toml::de::Error) -> String
 /// Loads the effective configuration for `project_dir`.
 ///
 /// Layers, lowest first: the built-in defaults, the global
-/// `<global_config_dir>/ude/config.toml` (when a directory is given), then
-/// `<project_dir>/.ude.toml` (no upward search, D-18). Each file is validated alone, so
+/// `<global_config_dir>/eidetic/config.toml` (when a directory is given), then
+/// `<project_dir>/.eidetic.toml` (no upward search, D-18). Each file is validated alone, so
 /// an error names the file at fault; tables merge key by key and every other value
-/// replaces the lower layer's (D-17). CLI flags, the top layer, are applied by the
+/// replaces the lower layer's (D-17). Each file is also read under its old name, and a
+/// pair that differs is an error ([`names::resolve`]). CLI flags, the top layer, are applied by the
 /// caller. A missing file is skipped; an invalid one is an error, never a fallback to
 /// the defaults (D-20).
 pub fn load_effective_config(
     project_dir: &Path,
     global_config_dir: Option<&Path>,
-) -> Result<UdeManifest, String> {
-    let mut merged = toml::Table::try_from(UdeManifest::default())
+) -> Result<EideticManifest, String> {
+    let mut merged = toml::Table::try_from(EideticManifest::default())
         .map_err(|_| "the built-in default configuration could not be built".to_string())?;
-    let global = global_config_dir.map(global_config_path);
-    let project = project_dir.join(".ude.toml");
+    let global = global_config_dir.map(global_config_path).transpose()?;
+    let project = project_config_path(project_dir)?;
     for path in global.iter().chain(std::iter::once(&project)) {
         if let Some(layer) = load_layer(path)? {
             merge_tables(&mut merged, layer);
         }
     }
     toml::Value::Table(merged)
-        .try_into::<UdeManifest>()
+        .try_into::<EideticManifest>()
         .map_err(|_| "the merged configuration layers are invalid".to_string())
 }
 
@@ -338,9 +354,10 @@ mod tests {
 
     #[test]
     fn test_default_manifest_roundtrip() {
-        let manifest = UdeManifest::default();
+        let manifest = EideticManifest::default();
         let toml_str = manifest.to_toml_string().expect("serialize toml");
-        let parsed: UdeManifest = UdeManifest::parse_str(&toml_str).expect("deserialize toml");
+        let parsed: EideticManifest =
+            EideticManifest::parse_str(&toml_str).expect("deserialize toml");
         assert_eq!(manifest, parsed);
     }
 
@@ -363,7 +380,7 @@ features = ["worktrees"]
 strategy = "three-way"
 allow_overrides = true
 "#;
-        let manifest: UdeManifest = UdeManifest::parse_str(raw).expect("parse custom");
+        let manifest: EideticManifest = EideticManifest::parse_str(raw).expect("parse custom");
         assert_eq!(manifest.environment.profile, "fedora-kinoite");
         assert_eq!(
             manifest.matrix.project.project_type,
@@ -375,7 +392,7 @@ allow_overrides = true
     #[test]
     fn test_manifest_load_layer_reports_file_and_line() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(".ude.toml");
+        let path = dir.path().join(".eidetic.toml");
         std::fs::write(&path, "[sync]\nautopr = true\n").unwrap();
         let err = load_layer(&path).expect_err("an unknown key must be an error");
         assert!(err.contains(&format!("{}:2:", path.display())), "{err}");
@@ -407,10 +424,10 @@ allow_overrides = true
         }
     }
 
-    /// Writes `text` to a fresh `.ude.toml` and returns the layer error and its path.
+    /// Writes `text` to a fresh `.eidetic.toml` and returns the layer error and its path.
     fn layer_error(text: &str) -> (String, String) {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(".ude.toml");
+        let path = dir.path().join(".eidetic.toml");
         std::fs::write(&path, text).unwrap();
         let err = load_layer(&path).expect_err(text);
         (err, path.display().to_string())
@@ -486,14 +503,17 @@ allow_overrides = true
 
     #[test]
     fn test_manifest_optional_sections() {
-        assert_eq!(UdeManifest::parse_str("").unwrap(), UdeManifest::default());
+        assert_eq!(
+            EideticManifest::parse_str("").unwrap(),
+            EideticManifest::default()
+        );
 
-        let only_sync = UdeManifest::parse_str("[sync]\ncentral_repo = \"x\"\n").unwrap();
+        let only_sync = EideticManifest::parse_str("[sync]\ncentral_repo = \"x\"\n").unwrap();
         assert_eq!(only_sync.sync.central_repo.as_deref(), Some("x"));
         assert_eq!(only_sync.sync.exclude, SyncConfig::default().exclude);
-        assert_eq!(only_sync.sync.exclude.len(), 4);
+        assert_eq!(only_sync.sync.exclude.len(), 5);
 
-        let no_exclude = UdeManifest::parse_str("[sync]\nexclude = []\n").unwrap();
+        let no_exclude = EideticManifest::parse_str("[sync]\nexclude = []\n").unwrap();
         assert!(no_exclude.sync.exclude.is_empty());
 
         assert_eq!(
@@ -501,25 +521,25 @@ allow_overrides = true
             SyncConfig::default()
         );
 
-        let vars = UdeManifest::parse_str("[vars]\nupstream_repo = \"org/repo\"\n").unwrap();
+        let vars = EideticManifest::parse_str("[vars]\nupstream_repo = \"org/repo\"\n").unwrap();
         assert_eq!(
             vars.vars.get("upstream_repo").map(String::as_str),
             Some("org/repo")
         );
 
-        let untyped = UdeManifest::parse_str("[matrix.project]\nfeatures = []\n").unwrap();
+        let untyped = EideticManifest::parse_str("[matrix.project]\nfeatures = []\n").unwrap();
         assert_eq!(untyped.matrix.project.project_type, None);
 
         // A zero-byte project file and a missing one both give the defaults (D-18).
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(
             load_effective_config(dir.path(), None),
-            Ok(UdeManifest::default())
+            Ok(EideticManifest::default())
         );
-        std::fs::write(dir.path().join(".ude.toml"), "").unwrap();
+        std::fs::write(dir.path().join(".eidetic.toml"), "").unwrap();
         assert_eq!(
             load_effective_config(dir.path(), None),
-            Ok(UdeManifest::default())
+            Ok(EideticManifest::default())
         );
     }
 
@@ -531,11 +551,11 @@ allow_overrides = true
         // Both layers missing: the built-in defaults.
         assert_eq!(
             load_effective_config(project.path(), Some(config.path())),
-            Ok(UdeManifest::default())
+            Ok(EideticManifest::default())
         );
 
-        let global = global_config_path(config.path());
-        assert_eq!(global, config.path().join("ude").join("config.toml"));
+        let global = global_config_path(config.path()).unwrap();
+        assert_eq!(global, config.path().join("eidetic").join("config.toml"));
         std::fs::create_dir_all(global.parent().unwrap()).unwrap();
         std::fs::write(
             &global,
@@ -543,7 +563,7 @@ allow_overrides = true
              [vars]\nteam = \"g\"\nregion = \"eu\"\n",
         )
         .unwrap();
-        let local = project.path().join(".ude.toml");
+        let local = project.path().join(".eidetic.toml");
         std::fs::write(
             &local,
             "[sync]\ncentral_repo = \"file:///p.git\"\nexclude = [\"c/**\"]\n\
@@ -610,9 +630,11 @@ allow_overrides = true
 
         // Negative controls: the parser itself echoes the values, so the redaction is
         // what removes them.
-        let display = UdeManifest::parse_str(rows[0].0).unwrap_err().to_string();
+        let display = EideticManifest::parse_str(rows[0].0)
+            .unwrap_err()
+            .to_string();
         assert!(display.contains("value_sentinel_z9"), "{display}");
-        let raw = UdeManifest::parse_str(rows[1].0).unwrap_err();
+        let raw = EideticManifest::parse_str(rows[1].0).unwrap_err();
         assert!(
             raw.message().contains("wrongtype_sentinel_q7"),
             "{}",
@@ -631,13 +653,13 @@ allow_overrides = true
         // The same pattern in the global layer names the global file.
         let config = tempfile::tempdir().unwrap();
         let project = tempfile::tempdir().unwrap();
-        let global = global_config_path(config.path());
+        let global = global_config_path(config.path()).unwrap();
         std::fs::create_dir_all(global.parent().unwrap()).unwrap();
         std::fs::write(&global, "[sync]\nexclude = [\"a[\"]\n").unwrap();
         let err = load_effective_config(project.path(), Some(config.path())).unwrap_err();
         assert!(err.contains(&global.display().to_string()), "{err}");
         assert!(err.contains("sync.exclude[0]"), "{err}");
-        assert!(!err.contains(".ude.toml"), "{err}");
+        assert!(!err.contains(".eidetic.toml"), "{err}");
 
         // Negative control: a valid pattern loads and compiles.
         std::fs::write(&global, "[sync]\nexclude = [\"target/**\"]\n").unwrap();

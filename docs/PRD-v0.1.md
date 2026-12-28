@@ -22,7 +22,7 @@ Success means the user can explain every difference using the history, profile a
 
 ## Scope and delivery boundary
 
-The existing UDE implementation provides project initialization, template rendering, local state migration, bidirectional sync, conflict handling and doctor checks. The working CLI remains `ude`. Its [implementation specification](SPECIFICATION.md) describes current behavior.
+The existing Eidetic implementation provides project initialization, template rendering, local state migration, bidirectional sync, conflict handling and doctor checks. The command is `eidetic`; it was called `ude` before the rename. Its [implementation specification](SPECIFICATION.md) describes current behavior.
 
 The proposed first Eidetic milestone delivers read-only system discovery, editable profiles, history, comparisons, optional monitoring and cloning previews. Saving a profile changes Eidetic's own records. Applying a plan to install software, modify services or restore user data is a later milestone. That work will require reviewed execution plans, recovery from partial application, and post-application verification.
 
@@ -120,13 +120,13 @@ Support on-demand scans even when unattended monitoring is disabled. Monitoring 
 - Select the minimum collector set and define scan time, storage and monitoring overhead budgets on representative hosts.
 - Decide which content may be retained, how long history survives and how deletion interacts with shared content.
 - Compare the original [storage proposal](data-model-proposal.md) and [architecture alternatives](../SPECIFICATION.md) against the acceptance criteria. SQLite and Markdown remain candidates.
-- Decide how scheduled reconciliation and optional native event monitoring coexist with UDE's original on-demand scope.
+- Decide how scheduled reconciliation and optional native event monitoring coexist with Eidetic's original on-demand scope.
 - Define provider equivalence checks and minimum supported platform versions. Windows runtime verification remains an explicit follow-up.
-- Decide when to introduce the Eidetic executable and migrate legacy configuration paths. Preserve existing UDE projects throughout the transition.
+- Decide when to stop reading the [names from before the rename](SPECIFICATION.md#33-names-from-before-the-rename). Preserve existing projects throughout the transition.
 
 ## Related material
 
 - [Environment history and profile examples](ENVIRONMENT_HISTORY.md)
 - [Original Eidetic design brief](EIDETIC_ORIGINAL.md)
 - [Original operator decisions](../DECISIONS.md)
-- [UDE implementation architecture](ARCHITECTURE.md)
+- [Eidetic implementation architecture](ARCHITECTURE.md)

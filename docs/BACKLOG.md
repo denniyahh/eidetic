@@ -1,4 +1,4 @@
-# UDE Project Backlog
+# Eidetic Project Backlog
 
 This backlog tracks identified enhancements, test harness expansions, and integrations deferred from the core synchronization and security milestone.
 
@@ -11,7 +11,7 @@ This backlog tracks identified enhancements, test harness expansions, and integr
 * **Context**:
   `src/semantic/mod.rs` implements `TypeSafeClient`, structured payload models, pre-transmission secret sanitization, and verdict classification (`PolicyShift`, `ProjectException`, `BenignRephrase`, `Uncertain`). `src/main.rs` inspects `typesafe.is_available()` before evaluating `AGENTS.md` drift.
 * **Scope & Next Steps**:
-  1. Add runtime configuration support in `.ude.toml` (`[sync.semantic]`) for endpoint URL, model selection (`jev`), and policy sensitivity thresholds.
+  1. Add runtime configuration support in `.eidetic.toml` (`[sync.semantic]`) for endpoint URL, model selection (`jev`), and policy sensitivity thresholds.
   2. Implement secure credential resolution (e.g., `TYPESAFE_API_KEY` environment variable or local Jev sidecar container socket).
   3. Add network timeout and graceful degradation policies (e.g., `--require-semantic` vs non-blocking advisory warnings).
   4. Expand test coverage with mock HTTP server fixtures (e.g. `wiremock`) asserting on verdict handling during `sync push`.
@@ -21,7 +21,7 @@ This backlog tracks identified enhancements, test harness expansions, and integr
 ## 2. Hook Chaining Automated Test Harness
 
 * **Area**: `template/scripts/hooks/`, `tests/`, `docs/SPECIFICATION.md:155-160`
-* **Status**: Hook installation and `100755` mode verification validated in `ude doctor`; direct hook script behavior tested manually / via host pre-commit.
+* **Status**: Hook installation and `100755` mode verification validated in `eidetic doctor`; direct hook script behavior tested manually / via host pre-commit.
 * **Context**:
   `docs/SPECIFICATION.md` outlines negative controls for generated git hooks:
   - Pre-commit: Attempts direct commit to protected branches (`main`, `master`) fail closed.
@@ -43,6 +43,6 @@ This backlog tracks identified enhancements, test harness expansions, and integr
   Hermetic offline test suites intentionally do not make outbound network requests or require GitHub credentials. Real-world edge cases (GitHub API rate limiting, `gh` auth expiration, network disconnections during multi-part pack upload) can only be exercised against live remotes.
 * **Scope & Next Steps**:
   1. Create credential-gated integration tests marked with `#[ignore]` by default.
-  2. Enable tests via environment flag (e.g., `UDE_LIVE_GITHUB_TEST=1` and `GITHUB_TOKEN`).
+  2. Enable tests via environment flag (e.g., `EIDETIC_LIVE_GITHUB_TEST=1` and `GITHUB_TOKEN`).
   3. Validate real `gh pr create` response parsing and branch URL output.
   4. Verify graceful error messaging when `gh` CLI is installed but unauthenticated (`gh auth status` exit 1).

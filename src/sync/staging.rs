@@ -320,7 +320,7 @@ fn test_checked_agent_write_keeps_stale_target() {
         (
             Some(approved.as_slice()),
             Some(candidate.as_slice()),
-            Some(".ude/overrides/.agents/AGENTS.md"),
+            Some(".eidetic/overrides/.agents/AGENTS.md"),
             false,
         ),
     ] {

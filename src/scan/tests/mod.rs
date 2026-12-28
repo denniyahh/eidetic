@@ -44,7 +44,8 @@ fn fake_item(at: CollectorScope, name: &'static str) -> RawItem {
 }
 
 pub(super) fn scan_args(flags: &[&str]) -> ScanArgs {
-    let cli = Cli::try_parse_from(["ude", "scan"].iter().chain(flags)).expect("valid scan flags");
+    let cli =
+        Cli::try_parse_from(["eidetic", "scan"].iter().chain(flags)).expect("valid scan flags");
     let Commands::Scan(args) = cli.command else {
         panic!("expected scan command");
     };

@@ -6,10 +6,10 @@ current_phase: 9
 current_phase_name: Snapshots and history
 status: planning
 stopped_at: Phase 08 complete, ready to plan Phase 9
-last_updated: "2026-12-25T13:07:35.520Z"
+last_updated: "2026-12-28T05:57:05.650Z"
 last_activity: 2026-12-25
 last_activity_desc: Phase 08 complete, transitioned to Phase 9
-state_head: ae32fec56ddc49fca28cbdefeb7ef9f0d5316a6d
+state_head: 6c0786ff14037816c84498bf028b6afe293e7443
 progress:
   total_phases: 9
   completed_phases: 4
@@ -107,6 +107,7 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 08]: [auto] Report Homebrew and mise links that lead outside their directory as items-unreadable — A complete row must not hide a skipped version; this replaces the documented mise gap
 - [Phase 08]: [auto] Capture the Phase 08 summaries into MemPalace at phase close and not from the linked worktree — Drawers keep the source path, and the worktree is removed after the merge. The review fixes were already filed from there and need the same check
 - [Phase 08]: [auto] Rename the ude binary to eidetic after the phase 08 PR merges, tracked in issue 15, to avoid conflicts with the open branch
+- [Phase 09]: Rename the ude binary to eidetic (issue 15) before planning Phase 9, on a branch from origin/develop — Operator denniyahh agreed on 2026-12-28. No other branch is open, so Phase 9 is written with the new name
 
 ### Quick Tasks Completed
 

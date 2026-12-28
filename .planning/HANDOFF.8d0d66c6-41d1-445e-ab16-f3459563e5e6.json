@@ -1,0 +1,85 @@
+{
+  "version": "1.0",
+  "timestamp": "2026-12-28T13:14:23.531Z",
+  "session_id": "8d0d66c6-41d1-445e-ab16-f3459563e5e6",
+  "role": null,
+  "role_id": null,
+  "phase": "09",
+  "phase_name": "Snapshots and history",
+  "phase_dir": null,
+  "plan": null,
+  "task": null,
+  "total_tasks": null,
+  "status": "paused",
+  "completed_tasks": [
+    {
+      "id": 1,
+      "name": "Rename ude to eidetic with the old names still readable (issue 15)",
+      "status": "done",
+      "commit": "78923cf"
+    },
+    {
+      "id": 2,
+      "name": "Push feature/eidetic-rename and open draft PR 18 into develop",
+      "status": "done",
+      "commit": "78923cf"
+    }
+  ],
+  "remaining_tasks": [
+    {
+      "id": 3,
+      "name": "Independent external review of PR 18, recorded against the reviewed commit",
+      "status": "not_started"
+    },
+    {
+      "id": 4,
+      "name": "Rebase if develop moved, then mark PR 18 ready and merge, each once the operator authorizes it",
+      "status": "not_started"
+    },
+    {
+      "id": 5,
+      "name": "Update the workspace-only text that still describes the UDE command: AGENTS.md line 9, PROJECT.md lines 15 and 36, REQUIREMENTS.md line 57",
+      "status": "not_started"
+    },
+    {
+      "id": 6,
+      "name": "After the merge, sync develop into workspace/denniyahh, remove the rename worktree, and start Phase 9 discussion",
+      "status": "not_started"
+    }
+  ],
+  "blockers": [],
+  "async_jobs": [],
+  "human_actions_pending": [
+    {
+      "action": "Authorize marking PR 18 ready, and its merge",
+      "context": "Neither has been authorized. The external review comes first.",
+      "blocking": true
+    },
+    {
+      "action": "Decide when Eidetic stops reading the old ude names",
+      "context": "Listed as an open decision in the PRD on the feature branch. Recommendation: decide before the first public release.",
+      "blocking": false
+    }
+  ],
+  "decisions": [
+    {
+      "decision": "[auto] Ship no ude alias with the eidetic rename",
+      "rationale": "Issue 15 suggested none, and old project files stay readable without one.",
+      "phase": "09"
+    },
+    {
+      "decision": "[auto] Do not read the old ~/.cache/ude cache",
+      "rationale": "It only holds copies that are fetched again.",
+      "phase": "09"
+    },
+    {
+      "decision": "[auto] Keep the old name in docs/REMEDIATION_PLAN.md",
+      "rationale": "It is a historical record.",
+      "phase": "09"
+    }
+  ],
+  "uncommitted_files": [],
+  "uncommitted_files_note": "Measured in .worktrees/eidetic-rename. The main checkout held only this pause's own files.",
+  "next_action": "Run the external-review skill on PR #18 at commit 78923cf (diff against origin/develop), then record the result on the PR against that commit.",
+  "context_notes": "The rename comes before Phase 9 and is not a phase, so it has no plan or phase directory. Last full local run on the final code: every suite passed except one e2e test, test_typesafe_http_status_gate, which is intermittent (issue 12) and also failed 4 of 30 runs on unmodified origin/develop. CI passed on 78923cf but runs only part of the suite."
+}

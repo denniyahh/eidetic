@@ -5,11 +5,11 @@ milestone_name: Discovery and Version Control
 current_phase: 9
 current_phase_name: Snapshots and history
 status: planning
-stopped_at: Phase 08 complete, ready to plan Phase 9
-last_updated: "2026-12-28T05:57:05.650Z"
+stopped_at: "Paused after the eidetic rename (issue 15): draft PR 18 is open, external review is next"
+last_updated: "2026-12-28T13:14:29.213Z"
 last_activity: 2026-12-25
 last_activity_desc: Phase 08 complete, transitioned to Phase 9
-state_head: 6c0786ff14037816c84498bf028b6afe293e7443
+state_head: 140d9defbac19d8c8e3006fb1c911b3151ecc051
 progress:
   total_phases: 9
   completed_phases: 4
@@ -108,6 +108,9 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 08]: [auto] Capture the Phase 08 summaries into MemPalace at phase close and not from the linked worktree — Drawers keep the source path, and the worktree is removed after the merge. The review fixes were already filed from there and need the same check
 - [Phase 08]: [auto] Rename the ude binary to eidetic after the phase 08 PR merges, tracked in issue 15, to avoid conflicts with the open branch
 - [Phase 09]: Rename the ude binary to eidetic (issue 15) before planning Phase 9, on a branch from origin/develop — Operator denniyahh agreed on 2026-12-28. No other branch is open, so Phase 9 is written with the new name
+- [Phase 09]: [auto] Ship no ude alias with the eidetic rename — Issue 15 suggested none, and old project files stay readable without one.
+- [Phase 09]: [auto] Do not read the old ~/.cache/ude cache — It only holds copies that are fetched again.
+- [Phase 09]: [auto] Keep the old name in docs/REMEDIATION_PLAN.md — It is a historical record.
 
 ### Quick Tasks Completed
 
@@ -117,8 +120,8 @@ Progress: [████████████████████] 9/9 pla
 
 ## Session Continuity
 
-Last session: 2026-12-25T02:50:23.611Z
-Stopped at: Phase 08 complete, ready to plan Phase 9
+Last session: 2026-12-28T13:14:27.053Z
+Stopped at: Paused after the eidetic rename (issue 15): draft PR 18 is open, external review is next
 Resume file: None
 
 The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEOUT.md) records the merged implementation and verification. The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) retains the earlier DevFlow history.

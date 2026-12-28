@@ -6,7 +6,7 @@ This document provides operating context, architecture contracts, and boundary c
 
 ## 1. Project Mission & Dual Mandate
 
-The [v.1 candidate PRD](docs/PRD-v0.1.md) describes the broader cross-platform product direction. The existing Rust CLI uses the UDE name and [implementation contract](docs/SPECIFICATION.md). The original Fedora scope below is the first inventory target. Treat the example ledger queries as proposed interfaces until implemented.
+The [v.1 candidate PRD](docs/PRD-v0.1.md) describes the broader cross-platform product direction. The Rust CLI is named Eidetic and follows the [implementation contract](docs/SPECIFICATION.md). The original Fedora scope below is the first inventory target. Treat the example ledger queries as proposed interfaces until implemented.
 
 **Eidetic** is a local system state monitoring and customization ledger designed for Fedora Atomic / Aurora Linux.
 Its purpose is to passively track, ledger, and surface system modifications over time:

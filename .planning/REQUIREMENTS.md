@@ -54,7 +54,7 @@ Provisioning, rollback, fleet rollout and opt-in optimization follow the [milest
 
 ## Out of scope
 
-No installation or remediation of target software, unattended publication, raw credential retention or mandatory background service. Preserve the current ude command and project state format.
+No installation or remediation of target software, unattended publication, raw credential retention or mandatory background service. Preserve the Eidetic command and compatibility with existing project state.
 
 ## Traceability
 

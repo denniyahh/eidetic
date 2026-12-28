@@ -12,7 +12,7 @@ Developers can understand what changed and decide what to reproduce before modif
 
 ### Validated
 
-- The existing UDE CLI and state format provide the compatibility baseline. Prior verification belongs to the [UDE archive](archive/ude/ROADMAP.md).
+- The Eidetic CLI reads project state and configuration saved under the former UDE names. Prior verification belongs to the [UDE archive](archive/ude/ROADMAP.md).
 - Phase 05 verified a read-only taxonomy demo with stable component and installation keys, validated relationships, and explicit evidence gaps using synthetic Fedora and macOS fixtures. [Phase verification](phases/05-taxonomy-and-component-identity/05-VERIFICATION.md)
 
 - Phase 06 verified exact profile revisions, inheritance and omissions with provenance, independent target histories, and read-only parent update previews. [Phase verification](phases/06-profiles-and-targets/06-VERIFICATION.md)
@@ -33,7 +33,7 @@ Developers can understand what changed and decide what to reproduce before modif
 ## Constraints
 
 - Retain local control and avoid collecting secret values.
-- Preserve existing UDE commands and state formats.
+- Preserve project state compatibility with existing UDE installations.
 - Live discovery covers Fedora Atomic only. Phases 05-07 used synthetic observations.
 
 ## Key Decisions

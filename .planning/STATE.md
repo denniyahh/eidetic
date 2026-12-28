@@ -5,11 +5,11 @@ milestone_name: Discovery and Version Control
 current_phase: 9
 current_phase_name: Snapshots and history
 status: planning
-stopped_at: "Paused at 4/7: PR 18 is reviewed at 8a4047c and waits for authorization to mark ready and merge"
-last_updated: "2026-12-28T16:30:50.937Z"
+stopped_at: "Rename merged and workspace synced. Investigating issue #12 before Phase 9."
+last_updated: "2026-12-28T18:44:04.645Z"
 last_activity: 2026-12-25
 last_activity_desc: Phase 08 complete, transitioned to Phase 9
-state_head: 5fca113b087c7baea303c688ec0f462c4c92176e
+state_head: e3161bb51032d060a1429a003d9814c2ab022d70
 progress:
   total_phases: 9
   completed_phases: 4
@@ -114,6 +114,7 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 09]: [auto] Keep an existing .eidetic/.gitignore as it is — Only a user can have written it, and doctor reports a missing rule.
 - [Phase 09]: [auto] Update the workspace text about the ude command after PR 18 merges, not before — The files then never describe a command that has not landed.
 - [Phase 09]: [auto] Fix the intermittent loopback tests (issue 12) after the rename and before Phase 9 — Phase 9 relies on the full suite, and the fix touches fixtures that the rename changes.
+- [Phase 09]: [auto] Preserve the rename build cache in the loopback worktree — The merged rename worktree can be removed cleanly and the next Rust checks can reuse its artifacts.
 
 ### Quick Tasks Completed
 
@@ -123,9 +124,9 @@ Progress: [████████████████████] 9/9 pla
 
 ## Session Continuity
 
-Last session: 2026-12-28T16:30:48.568Z
-Stopped at: Paused at 4/7: PR 18 is reviewed at 8a4047c and waits for authorization to mark ready and merge
-Resume file: None
+Last session: 2026-12-28T18:44:01.514Z
+Stopped at: Rename merged and workspace synced. Investigating issue #12 before Phase 9.
+Resume file: .planning/.continue-here.md
 
 The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEOUT.md) records the merged implementation and verification. The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) retains the earlier DevFlow history.
 

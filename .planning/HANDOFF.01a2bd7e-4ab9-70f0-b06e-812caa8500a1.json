@@ -1,0 +1,93 @@
+{
+  "version": "1.0",
+  "timestamp": "2026-12-29T12:57:19.541Z",
+  "session_id": "01a2bd7e-4ab9-70f0-b06e-812caa8500a1",
+  "role": null,
+  "role_id": null,
+  "phase": "9",
+  "phase_name": "Snapshots and history",
+  "phase_dir": null,
+  "plan": null,
+  "task": 6,
+  "total_tasks": 7,
+  "status": "paused",
+  "completed_tasks": [
+    {
+      "id": 1,
+      "name": "Rename the CLI and retain legacy reads",
+      "status": "done",
+      "commit": "78923cf"
+    },
+    {
+      "id": 2,
+      "name": "Publish rename draft",
+      "status": "done",
+      "commit": "78923cf"
+    },
+    {
+      "id": 3,
+      "name": "Complete rename review fixes",
+      "status": "done",
+      "commit": "8a4047c"
+    },
+    {
+      "id": 4,
+      "name": "Merge rename PR #18",
+      "status": "done",
+      "commit": "08cbaac"
+    },
+    {
+      "id": 5,
+      "name": "Sync and publish the workspace rename cleanup",
+      "status": "done",
+      "commit": "caa63b7"
+    },
+    {
+      "id": 6,
+      "name": "Fix the TypeSafe loopback fixtures",
+      "status": "in_progress",
+      "progress": "Signed and pushed e3d152c. Draft PR #21 awaits review and merge."
+    }
+  ],
+  "remaining_tasks": [
+    {
+      "id": 6,
+      "name": "Review, promote and merge PR #21 after approval",
+      "status": "in_progress"
+    },
+    {
+      "id": 7,
+      "name": "Sync the workspace after merge and discuss Phase 9",
+      "status": "not_started"
+    }
+  ],
+  "blockers": [
+    {
+      "description": "PR #21 readiness and merge need operator authorization and the recorded external review required for develop.",
+      "type": "human_action"
+    }
+  ],
+  "async_jobs": [],
+  "human_actions_pending": [
+    {
+      "action": "Authorize PR #21 readiness and merge when ready to proceed",
+      "context": "The repository requires independent external review and current checks before readiness.",
+      "blocking": true
+    }
+  ],
+  "decisions": [
+    {
+      "decision": "Keep the issue #12 fix before Phase 9",
+      "rationale": "Phase 9 depends on a reliable full-suite check.",
+      "phase": "9"
+    },
+    {
+      "decision": "Archive the historical review verbatim",
+      "rationale": "The operator approved keeping the historical evidence while the active files use the new name.",
+      "phase": "9"
+    }
+  ],
+  "uncommitted_files": [],
+  "next_action": "Recheck draft PR #21 and obtain authorization before requesting an external review or promoting and merging it.",
+  "context_notes": "Phase 9 is ready for discussion once issue #12 is addressed. This pause belongs to the pre-phase TypeSafe fixture work. Workspace cleanup is published at caa63b7. Draft PR #21 is at e3d152c into develop at 08cbaac. The probe broke all three original fixtures and all three passed with the fix. The fix suite passed 1,033 runnable tests across two runs and six hosted checks. The workspace suite separately passed 1,033 tests, with one ignored, in isolated loopback with capabilities dropped. Open operator decisions include whether issue #20 goes before Phase 9 and when legacy-name reads end."
+}

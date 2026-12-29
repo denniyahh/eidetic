@@ -5,11 +5,11 @@ milestone_name: Discovery and Version Control
 current_phase: 9
 current_phase_name: Snapshots and history
 status: planning
-stopped_at: "Issue #12 fix passes the full local suite and is in draft PR #21. Workspace push blocked by stale rename references."
-last_updated: "2026-12-28T19:06:59.478Z"
+stopped_at: "Workspace rename cleanup applied. Issue #12 is in draft PR #21 before Phase 9."
+last_updated: "2026-12-29T12:44:39.048Z"
 last_activity: 2026-12-25
 last_activity_desc: Phase 08 complete, transitioned to Phase 9
-state_head: f2104942a47bd87781eab7d9824bd7ae26f9aa94
+state_head: 0375f6dcb9cddd0c62f8f55902f7ed05dce86c95
 progress:
   total_phases: 9
   completed_phases: 4
@@ -115,6 +115,8 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 09]: [auto] Update the workspace text about the ude command after PR 18 merges, not before — The files then never describe a command that has not landed.
 - [Phase 09]: [auto] Fix the intermittent loopback tests (issue 12) after the rename and before Phase 9 — Phase 9 relies on the full suite, and the fix touches fixtures that the rename changes.
 - [Phase 09]: [auto] Preserve the rename build cache in the loopback worktree — The merged rename worktree can be removed cleanly and the next Rust checks can reuse its artifacts.
+- [Phase 09]: [auto] Update links to the archived adversarial review — Existing references in the remediation plan and codebase map should still resolve after the verbatim move.
+- [Phase 09]: [auto] Run the workspace suite with private loopback — The workspace still has the original TypeSafe fixtures, which can count unrelated host requests.
 
 ### Quick Tasks Completed
 
@@ -124,8 +126,8 @@ Progress: [████████████████████] 9/9 pla
 
 ## Session Continuity
 
-Last session: 2026-12-28T19:06:56.845Z
-Stopped at: Issue #12 fix passes the full local suite and is in draft PR #21. Workspace push blocked by stale rename references.
+Last session: 2026-12-29T12:44:38.677Z
+Stopped at: Workspace rename cleanup applied. Issue #12 is in draft PR #21 before Phase 9.
 Resume file: .planning/.continue-here.md
 
 The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEOUT.md) records the merged implementation and verification. The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) retains the earlier DevFlow history.

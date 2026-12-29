@@ -63,7 +63,7 @@ This document catalogs the verified, non-root inspection commands on this host a
   * Unit retirement: Unit disabled, masked, or deleted.
 
 ### B. System Services & Timers
-*Outside Phase 08. `ude scan` does not read system units.*
+*Outside Phase 08. `eidetic scan` does not read system units.*
 
 * **Unit Directory:** `/etc/systemd/system/`
 * **Command:** `systemctl list-unit-files --state=enabled --no-legend`

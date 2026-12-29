@@ -1,6 +1,6 @@
 # Universal Development Environment (UDE) — Comprehensive Remediation Plan
 
-This remediation plan organizes all confirmed defects and architectural risks from the external adversarial security review ([reviews/adversarial/review-codex.md](file:///home/denniyahh/Github/universal-dev-env/reviews/adversarial/review-codex.md)) into four parallel, prioritized engineering tracks.
+This remediation plan organizes all confirmed defects and architectural risks from the external adversarial security review ([archived adversarial review](../.planning/archive/reviews/adversarial/review-codex.md)) into four parallel, prioritized engineering tracks.
 
 ---
 

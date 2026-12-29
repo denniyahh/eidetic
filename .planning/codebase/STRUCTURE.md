@@ -27,7 +27,6 @@ universal-dev-env/
 ├── template/            # Copier template (used with copier.yaml)
 ├── scripts/             # this repo's hooks and checks
 ├── docs/                # specification, architecture contract, baselines, backlog
-├── reviews/             # external review outputs
 ├── .github/             # workflows, dependabot, secret scanning config
 ├── .config/nextest.toml # nextest profile
 ├── Cargo.toml / Cargo.lock / deny.toml / mise.toml / copier.yaml
@@ -118,8 +117,8 @@ universal-dev-env/
 **target/:**
 - Purpose: cargo build output; Generated: yes; Committed: no
 
-**reviews/:**
-- Purpose: external review transcripts (`reviews/adversarial/review-codex.md`); Committed: yes
+**.planning/archive/reviews/:**
+- Historical [adversarial review](../archive/reviews/adversarial/review-codex.md).
 
 ---
 

@@ -2,9 +2,9 @@
 
 ## Project
 
-**Universal Development Environment (UDE)**
+**Eidetic**
 
-Universal Development Environment (UDE) is a modular, high-assurance CLI tool and configuration engine written in Rust that provisions, audits, and bidirectionally synchronizes portable developer environments, agent instructions, and security baselines across machines and repositories. It ensures local developer workflows, AI agent environments, and security guardrails stay consistent without manual friction or configuration drift.
+Eidetic is a modular, high-assurance CLI tool and configuration engine written in Rust that provisions, audits, and bidirectionally synchronizes portable developer environments, agent instructions, and security baselines across machines and repositories. It ensures local developer workflows, AI agent environments, and security guardrails stay consistent without manual friction or configuration drift.
 
 **Core Value:** Reliable, hermetic, bidirectional developer environment and agent baseline synchronization with cryptographic ancestor state tracking and zero credential leakage.
 
@@ -26,12 +26,12 @@ Universal Development Environment (UDE) is a modular, high-assurance CLI tool an
 - Rust (Edition 2024) - All core CLI commands, synchronization engine, audit routines, template renderer, and boundary sanitizers (`src/`).
 - Bash / POSIX Shell - Repository lifecycle hooks (`templates/projects/generic/hooks/`), scratch utilities (`templates/projects/agents/scratch/`), and container validation scripts (`templates/projects/generic/container/check-in-container.sh`).
 - Jinja2 (MiniJinja) - Configuration templates for Git, Mise, MemPalace, Claude, Codex, and agent guidelines (`templates/`).
-- TOML - Configuration manifests (`Cargo.toml`, `templates/projects/agents/mise.toml.jinja`, `.ude.toml`).
+- TOML - Configuration manifests (`Cargo.toml`, `templates/projects/agents/mise.toml.jinja`, `.eidetic.toml`).
 
 ## Runtime
 
 - Target: Linux (Fedora Kinoite / Blue / immutable OS, Ubuntu/Debian), macOS, portable POSIX environments.
-- Compiled binary: Single statically-linked or dynamic native executable `ude`.
+- Compiled binary: Single statically-linked or dynamic native executable `eidetic`.
 - Host Toolchain: Managed via `mise` (`~/.local/share/mise/installs/`).
 - Cargo (Rust package manager)
 - Lockfile: `Cargo.lock` present and tracked.
@@ -42,7 +42,7 @@ Universal Development Environment (UDE) is a modular, high-assurance CLI tool an
 - `clap` 4.5 (`derive`, `env`) - Command-line parsing with subcommands, environment variable fallback, and typed structures in `src/cli/mod.rs`.
 - `colored` 3.0 - Terminal output styling, color-coded doctor diagnostics, and status reports.
 - `serde` 1.0 (`derive`) - Struct serialization/deserialization.
-- `serde_json` 1.0 - JSON serialization for `.ude/state.json` and machine-readable doctor output (`--format json`).
+- `serde_json` 1.0 - JSON serialization for `.eidetic/state.json` and machine-readable doctor output (`--format json`).
 - `toml` 0.8 - TOML parsing for project manifests and toolchain configurations.
 - `minijinja` 2.7 (`loader`) - In-memory and file-based Jinja template rendering for scaffolding files and global configurations.
 - `walkdir` 2.5 - Recursive directory traversal for scanning repository templates and project state.
@@ -59,7 +59,7 @@ Universal Development Environment (UDE) is a modular, high-assurance CLI tool an
 
 - `clap` 4.5 - Dictates CLI argument structure and subcommand routing (`doctor`, `init`, `project`, `sync`).
 - `minijinja` 2.7 - Powers all baseline scaffolding rendering without requiring Python or external runtimes.
-- `sha2` 0.10 - Forms the integrity foundation of `.ude/state.json` ancestor tracking.
+- `sha2` 0.10 - Forms the integrity foundation of `.eidetic/state.json` ancestor tracking.
 - `similar` 2.7 - Generates unified diffs and detects conflict regions during sync operations.
 - `tempfile` 3.17 - Ensures staging operations do not pollute production directories or leak partial states.
 - `walkdir` 2.5 - Scans projects and template trees for change detection.
@@ -77,7 +77,7 @@ Universal Development Environment (UDE) is a modular, high-assurance CLI tool an
 - Rust compiler 1.85+ (Edition 2024 support).
 - Git 2.38+ (supports `diff-tree --root`, `sparse-checkout`, and safe directory configurations).
 - External tools (optional/recommended): `gh`, `gitleaks`, `mise`.
-- Native binary `ude` installed to user path (e.g. `~/.local/bin/ude`).
+- Native binary `eidetic` installed to user path (e.g. `~/.local/bin/eidetic`).
 - File system access to target git repositories and user config paths.
 
 <!-- GSD:stack-end -->
@@ -123,7 +123,7 @@ Universal Development Environment (UDE) is a modular, high-assurance CLI tool an
 
 - **Single Executable:** Compiled native binary dispatching subcommands (`doctor`, `init`, `project`, `sync`).
 - **Filesystem & Subprocess Isolation:** Staging operations occur in isolated temporary workspaces (`tempfile::TempDir`) before atomic commit or materialization.
-- **Stateful Convergence Ledger:** Tracks cryptographic file hashes in `.ude/state.json` to enable reliable 3-way reconciliation without requiring persistent daemon processes.
+- **Stateful Convergence Ledger:** Tracks cryptographic file hashes in `.eidetic/state.json` to enable reliable 3-way reconciliation without requiring persistent daemon processes.
 - **Fail-Safe Sanitization Gate:** All outbound pushes to central repositories pass through deterministic pattern and regex filtering to block secret and path leakage.
 
 ## Conceptual Layers
@@ -163,11 +163,11 @@ Universal Development Environment (UDE) is a modular, high-assurance CLI tool an
 
 ## Execution Flows
 
-### Flow 1: Doctor Audit (`ude doctor`)
+### Flow 1: Doctor Audit (`eidetic doctor`)
 
-### Flow 2: Project Initialization (`ude init <path> -t <type>`)
+### Flow 2: Project Initialization (`eidetic init <path> -t <type>`)
 
-### Flow 3: Upstream Sync (`ude sync pull` / `ude sync push`)
+### Flow 3: Upstream Sync (`eidetic sync pull` / `eidetic sync push`)
 
 ## Key Abstractions
 

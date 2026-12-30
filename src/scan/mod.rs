@@ -1,7 +1,9 @@
-//! A read-only inventory of this machine. Nothing is saved, sent or scheduled.
+//! Inventory this machine. Only an explicit save writes local observation history.
 
 mod coverage;
 mod engine;
+#[cfg(target_os = "linux")]
+pub(crate) mod history;
 mod host;
 mod packages;
 mod parse;
@@ -25,7 +27,7 @@ use crate::records::live::{
     PresenceKind, RawId, RawItem, Requested, SafeId, ScanProjection,
 };
 use crate::records::{CoverageStatus, project_scan};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -204,9 +206,15 @@ pub(crate) fn parse_selector(raw: &str) -> Result<Selector, String> {
     plan::parse(raw, &known)
 }
 
-pub(crate) fn run(args: &ScanArgs) -> Result<(), &'static str> {
+pub(crate) fn run(args: &ScanArgs) -> Result<(), String> {
+    if args.save {
+        #[cfg(not(target_os = "linux"))]
+        return Err("history.unsupported".into());
+        #[cfg(target_os = "linux")]
+        return history::save(args, &mut io::stdout().lock());
+    }
     let env = ScanEnv::from_host().with_roots(&args.root)?;
-    run_with(args, env, &registry(), &mut io::stdout().lock())
+    Ok(run_with(args, env, &registry(), &mut io::stdout().lock())?)
 }
 
 /// Runs the selected `specs` and writes one report with a coverage row for every spec. Failed
@@ -217,6 +225,28 @@ fn run_with(
     specs: &[CollectorSpec],
     writer: &mut dyn Write,
 ) -> Result<(), &'static str> {
+    let captured = acquire(args, env, specs)?;
+    let report = report::Report::new(&captured.projection, &captured.reasons);
+    let rendered = match args.format {
+        ScanFormat::Text => report.text(),
+        ScanFormat::Json => report.json()?,
+    };
+    writer
+        .write_all(rendered.as_bytes())
+        .and_then(|()| writer.flush())
+        .map_err(|_| "scan.output-error")
+}
+
+struct CapturedScan {
+    projection: ScanProjection,
+    reasons: BTreeMap<CollectorScope, BTreeSet<CoverageReason>>,
+}
+
+fn acquire(
+    args: &ScanArgs,
+    env: ScanEnv,
+    specs: &[CollectorSpec],
+) -> Result<CapturedScan, &'static str> {
     let known: Vec<_> = specs.iter().map(|spec| spec.at).collect();
     let selection = plan::select(&known, &args.include, &args.exclude);
     let selected: Vec<_> = specs
@@ -244,13 +274,8 @@ fn run_with(
         items.extend(found);
     }
     let projection = project_scan(items, coverage, env.captured_at)?;
-    let report = report::Report::new(&projection, &reasons);
-    let rendered = match args.format {
-        ScanFormat::Text => report.text(),
-        ScanFormat::Json => report.json()?,
-    };
-    writer
-        .write_all(rendered.as_bytes())
-        .and_then(|()| writer.flush())
-        .map_err(|_| "scan.output-error")
+    Ok(CapturedScan {
+        projection,
+        reasons,
+    })
 }

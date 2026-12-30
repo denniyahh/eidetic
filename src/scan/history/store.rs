@@ -1,0 +1,323 @@
+//! The catalog rename is the sole publication point. Writers cooperate via
+//! a separate stable lock. A body without a catalog entry is never visible.
+use super::{
+    Capture, INCOMPATIBLE, INVALID, LIMIT, Report, ScanProjection, Snapshot, Target, VERSION,
+    valid_id,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::fs::{self, File, Metadata, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+const IO: &str = "history.unavailable";
+const MAX_CATALOG: u64 = 8 * 1024 * 1024;
+const MAX_BODY: u64 = 64 * 1024 * 1024;
+const MAX_CAPTURES: usize = 10_000;
+const CATALOG: &str = "catalog.json";
+const LOCK: &str = "writer.lock";
+const BODIES: &str = "bodies";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Catalog {
+    version: u16,
+    pub(super) captures: Vec<Capture>,
+    baselines: [(); 0],
+    last_complete: [(); 0],
+}
+
+impl Catalog {
+    fn empty() -> Self {
+        Self {
+            version: VERSION,
+            captures: vec![],
+            baselines: [],
+            last_complete: [],
+        }
+    }
+
+    fn validate(&self, store: &Store) -> Result<(), &'static str> {
+        if self.version != VERSION {
+            return Err(INCOMPATIBLE);
+        }
+        if self.captures.len() > MAX_CAPTURES {
+            return Err(LIMIT);
+        }
+        let mut ids = BTreeSet::new();
+        let mut previous = 0;
+        for entry in &self.captures {
+            entry.validate()?;
+            if entry.sequence <= previous || !ids.insert(&entry.id) {
+                return Err(INVALID);
+            }
+            previous = entry.sequence;
+            let metadata = store.check(&store.body(&entry.id), false)?.ok_or(INVALID)?;
+            if metadata.len() == 0 || metadata.len() > MAX_BODY {
+                return Err(INVALID);
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Store {
+    root: PathBuf,
+    owner: u32,
+}
+
+impl Store {
+    fn resolve() -> Result<Self, &'static str> {
+        let dirs = directories::BaseDirs::new().ok_or(IO)?;
+        let state = dirs.state_dir().filter(|p| p.is_absolute()).ok_or(IO)?;
+        Ok(Self {
+            root: state.join("eidetic/history"),
+            owner: fs::metadata("/proc/self").map_err(|_| IO)?.uid(),
+        })
+    }
+
+    fn body(&self, id: &str) -> PathBuf {
+        self.root.join(BODIES).join(format!("{id}.json"))
+    }
+
+    fn check(&self, path: &Path, directory: bool) -> Result<Option<Metadata>, &'static str> {
+        let meta = match fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(IO),
+        };
+        let valid = if directory {
+            meta.is_dir() && meta.mode() & 0o7777 == 0o700
+        } else {
+            meta.is_file() && meta.mode() & 0o7777 == 0o600
+        };
+        if !valid || meta.uid() != self.owner {
+            return Err(INVALID);
+        }
+        Ok(Some(meta))
+    }
+
+    fn directory(&self, path: &Path) -> Result<(), &'static str> {
+        match fs::DirBuilder::new().mode(0o700).create(path) {
+            Ok(()) => (),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+            Err(_) => return Err(IO),
+        }
+        self.check(path, true)?.ok_or(INVALID)?;
+        // Also sync entries left behind by an interrupted initializer.
+        sync(path)?;
+        sync(path.parent().ok_or(IO)?)
+    }
+
+    fn read(&self, path: &Path, limit: u64) -> Result<Option<Vec<u8>>, &'static str> {
+        let Some(meta) = self.check(path, false)? else {
+            return Ok(None);
+        };
+        if meta.len() > limit {
+            return Err(LIMIT);
+        }
+        let file = File::open(path).map_err(|_| IO)?;
+        let opened = file.metadata().map_err(|_| IO)?;
+        if opened.ino() != meta.ino() || opened.dev() != meta.dev() {
+            return Err(INVALID);
+        }
+        let mut bytes = Vec::new();
+        file.take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| IO)?;
+        if bytes.len() as u64 > limit {
+            return Err(LIMIT);
+        }
+        Ok(Some(bytes))
+    }
+
+    fn catalog(&self) -> Result<Option<Catalog>, &'static str> {
+        let bodies = self.root.join(BODIES);
+        let has_bodies = self.check(&bodies, true)?.is_some();
+        let Some(bytes) = self.read(&self.root.join(CATALOG), MAX_CATALOG)? else {
+            if has_bodies && fs::read_dir(bodies).map_err(|_| IO)?.next().is_some() {
+                return Err(INVALID);
+            }
+            return Ok(None);
+        };
+        let catalog: Catalog = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+        catalog.validate(self)?;
+        Ok(Some(catalog))
+    }
+
+    fn replace(&self, staged: tempfile::NamedTempFile, id: Option<&str>) -> Result<(), String> {
+        let path = self.root.join(CATALOG);
+        self.check(&path, false)?;
+        staged.persist(path).map_err(|_| IO)?;
+        sync(&self.root).map_err(|_| match id {
+            Some(id) => format!("history.uncertain-commit id:{id}"),
+            None => IO.into(),
+        })
+    }
+}
+
+fn sync(dir: &Path) -> Result<(), &'static str> {
+    File::open(dir)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|_| IO)
+}
+
+fn temporary(dir: &Path) -> Result<tempfile::NamedTempFile, &'static str> {
+    tempfile::Builder::new()
+        .prefix(".stage-")
+        .rand_bytes(24)
+        .tempfile_in(dir)
+        .map_err(|_| IO)
+}
+
+/// Bound serialization as it happens, including JSON escaping.
+struct Bounded<'a> {
+    file: &'a mut File,
+    remaining: u64,
+}
+impl Write for Bounded<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() as u64 > self.remaining {
+            self.remaining = 0;
+            return Err(io::Error::other(LIMIT));
+        }
+        let n = self.file.write(bytes)?;
+        self.remaining -= n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+fn stage(
+    mut file: tempfile::NamedTempFile,
+    value: &impl Serialize,
+    limit: u64,
+) -> Result<tempfile::NamedTempFile, &'static str> {
+    if file.as_file().metadata().map_err(|_| IO)?.mode() & 0o7777 != 0o600 {
+        return Err(INVALID);
+    }
+    let mut out = io::BufWriter::new(Bounded {
+        file: file.as_file_mut(),
+        remaining: limit,
+    });
+    if serde_json::to_writer(&mut out, value).is_err() || out.flush().is_err() {
+        return Err(if out.get_ref().remaining == 0 {
+            LIMIT
+        } else {
+            IO
+        });
+    }
+    drop(out);
+    file.as_file().sync_all().map_err(|_| IO)?;
+    Ok(file)
+}
+
+pub(super) struct Writer {
+    store: Store,
+    catalog: Catalog,
+    _lock: File,
+}
+
+impl Writer {
+    pub(super) fn open() -> Result<Self, String> {
+        let store = Store::resolve()?;
+        let app = store.root.parent().ok_or(IO)?;
+        let state = app.parent().ok_or(IO)?;
+        // Sync each newly created ancestor as well as the managed directories.
+        let mut missing = Vec::new();
+        for dir in state.ancestors() {
+            if dir.try_exists().map_err(|_| IO)? {
+                break;
+            }
+            missing.push(dir);
+        }
+        for dir in missing.into_iter().rev() {
+            store.directory(dir)?;
+        }
+        store.directory(app)?;
+        store.directory(&store.root)?;
+        let path = store.root.join(LOCK);
+        store.check(&path, false)?;
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(&path)
+            .map_err(|_| IO)?;
+        let named = store.check(&path, false)?.ok_or(INVALID)?;
+        let held = lock.metadata().map_err(|_| IO)?;
+        if named.dev() != held.dev() || named.ino() != held.ino() {
+            return Err(INVALID.into());
+        }
+        lock.try_lock().map_err(|e| match e {
+            std::fs::TryLockError::WouldBlock => "history.busy",
+            std::fs::TryLockError::Error(_) => IO,
+        })?;
+        store.directory(&store.root.join(BODIES))?;
+        let catalog = match store.catalog()? {
+            Some(catalog) => catalog,
+            None => {
+                let empty = Catalog::empty();
+                store.replace(stage(temporary(&store.root)?, &empty, MAX_CATALOG)?, None)?;
+                empty
+            }
+        };
+        if catalog.captures.len() >= MAX_CAPTURES {
+            return Err(LIMIT.into());
+        }
+        Ok(Self {
+            store,
+            catalog,
+            _lock: lock,
+        })
+    }
+
+    pub(super) fn publish(
+        mut self,
+        scan: &ScanProjection,
+        report: &Report<'_>,
+    ) -> Result<Capture, String> {
+        let sequence = self
+            .catalog
+            .captures
+            .last()
+            .map_or(0, |entry| entry.sequence)
+            .checked_add(1)
+            .ok_or(LIMIT)?;
+        let bodies = self.store.root.join(BODIES);
+        let temp = temporary(&bodies)?;
+        let id = temp
+            .path()
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix(".stage-"))
+            .filter(|id| valid_id(id))
+            .ok_or(INVALID)?
+            .to_owned();
+        let capture = Capture {
+            id,
+            sequence,
+            target: Target::LocalUnassigned {},
+            captured_at: scan.captured_at,
+            representation_version: scan.representation_version,
+            normalization_version: scan.normalization_version,
+            digest: report.digest.clone(),
+            summary: report.summary.clone(),
+        };
+        capture.validate()?;
+        let body = stage(temp, &Snapshot::new(&capture, scan, report), MAX_BODY)?;
+        self.catalog.captures.push(capture.clone());
+        body.persist_noclobber(self.store.body(&capture.id))
+            .map_err(|_| IO)?;
+        sync(&bodies)?;
+        let catalog = stage(temporary(&self.store.root)?, &self.catalog, MAX_CATALOG)?;
+        self.store.replace(catalog, Some(&capture.id))?;
+        Ok(capture)
+    }
+}

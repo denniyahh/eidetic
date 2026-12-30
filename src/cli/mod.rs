@@ -29,12 +29,15 @@ pub enum Commands {
     Taxonomy(TaxonomyCommands),
     /// Inspect declared profile intent
     Profiles(ProfilesCommands),
-    /// Inventory this machine without changing it
+    /// Inventory this machine. Print only unless --save is requested
     Scan(ScanArgs),
 }
 
 #[derive(Args, Debug)]
 pub struct ScanArgs {
+    /// Save a screened local snapshot under the user state directory (Linux)
+    #[arg(long)]
+    pub save: bool,
     /// Scan only this collector, or one scope of it. Repeat the flag to add more
     #[arg(long, value_name = "NAME[/SCOPE]", value_parser = crate::scan::parse_selector)]
     pub include: Vec<Selector>,

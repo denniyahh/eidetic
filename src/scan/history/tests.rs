@@ -96,6 +96,41 @@ fn store(fixture: &Path) -> Store {
     Store::at(history_path(fixture)).unwrap()
 }
 
+#[test]
+fn last_complete_tracks_empty_proven_scope() {
+    use crate::scan::{Budget, ScanEnv, registry};
+    use std::time::Duration;
+
+    let fixture = publication_fixture();
+    fs::create_dir(fixture.path().join("work")).unwrap();
+    let env = ScanEnv::for_tests(fixture.path());
+    let spec = registry()
+        .into_iter()
+        .find(|spec| spec.at == PROJECTS)
+        .unwrap();
+    let mut observation = (spec.collect)(&env, &Budget::start(Duration::from_secs(5)));
+    assert!(observation.take_evidence().is_some());
+    let (status, reasons, items) = observation.into_parts();
+    assert_eq!(status, CoverageStatus::Complete);
+    assert!(items.is_empty());
+    let projection = project_scan(items, BTreeMap::from([(PROJECTS, status)]), 42).unwrap();
+    let report = Report::new(&projection, &BTreeMap::from([(PROJECTS, reasons)]));
+    let entry = Writer::open_at(store(fixture.path()))
+        .unwrap()
+        .publish(&projection, &report, Target::LocalUnassigned {}, None)
+        .unwrap();
+    let reader = Reader::open_at(store(fixture.path())).unwrap();
+    let rendered = super::report::Listing::new(&reader.catalog)
+        .render(crate::cli::ScanFormat::Json)
+        .unwrap();
+    let data: Value = serde_json::from_str(&rendered).unwrap();
+    assert_eq!(
+        data["last_complete"][0]["reference"],
+        format!("id:{}", entry.id),
+        "a complete empty scope advances its own reference"
+    );
+}
+
 fn child_result(child: Process) -> Value {
     serde_json::from_slice(&child.finish()).unwrap()
 }

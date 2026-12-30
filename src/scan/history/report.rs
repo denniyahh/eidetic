@@ -1,7 +1,8 @@
 //! List contract v1. Captures are in increasing sequence order. Explicit
 //! public fields keep private evidence out of both renderings.
-use super::{ScanFormat, Summary, Target, VERSION, store::Catalog};
+use super::{CollectorScope, INVALID, ScanFormat, Summary, Target, VERSION, store::Catalog};
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 #[derive(Serialize)]
@@ -9,6 +10,7 @@ pub(super) struct Listing<'a> {
     schema_revision: u16,
     captures: Vec<Row<'a>>,
     baselines: Vec<Named<'a>>,
+    last_complete: Vec<Complete<'a>>,
 }
 
 #[derive(Serialize)]
@@ -29,8 +31,16 @@ struct Named<'a> {
     id: &'a str,
 }
 
+#[derive(Serialize)]
+struct Complete<'a> {
+    reference: String,
+    target: &'a Target,
+    #[serde(flatten)]
+    at: CollectorScope,
+}
+
 impl<'a> Listing<'a> {
-    pub(super) fn new(catalog: &'a Catalog) -> Self {
+    pub(super) fn new(catalog: &'a Catalog) -> Result<Self, &'static str> {
         let captures = catalog
             .captures
             .iter()
@@ -44,7 +54,23 @@ impl<'a> Listing<'a> {
                 summary: &c.summary,
             })
             .collect();
-        Self {
+        let targets: BTreeMap<_, _> = catalog
+            .captures
+            .iter()
+            .map(|entry| (entry.id.as_str(), &entry.target))
+            .collect();
+        let last_complete = catalog
+            .last_complete
+            .iter()
+            .map(|entry| {
+                Ok(Complete {
+                    reference: format!("id:{}", entry.id),
+                    target: *targets.get(entry.id.as_str()).ok_or(INVALID)?,
+                    at: entry.at,
+                })
+            })
+            .collect::<Result<_, &'static str>>()?;
+        Ok(Self {
             schema_revision: VERSION,
             captures,
             baselines: catalog
@@ -56,7 +82,8 @@ impl<'a> Listing<'a> {
                     id: &entry.id,
                 })
                 .collect(),
-        }
+            last_complete,
+        })
     }
 
     pub(super) fn render(&self, format: ScanFormat) -> Result<String, &'static str> {
@@ -79,6 +106,17 @@ impl<'a> Listing<'a> {
         for named in &self.baselines {
             writeln!(text, "{} id:{}", named.reference, named.id)
                 .expect("writing to String is infallible");
+        }
+        for complete in &self.last_complete {
+            writeln!(
+                text,
+                "Last complete {}/{} target={} {}",
+                complete.at.collector.name(),
+                complete.at.scope.name(),
+                complete.target,
+                complete.reference
+            )
+            .expect("writing to String is infallible");
         }
         Ok(text)
     }

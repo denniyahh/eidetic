@@ -1,7 +1,8 @@
 use super::super::CoverageReason;
 use super::store::{PublicationBoundary, Reader, Store, Writer, with_publication_probe};
 use super::{
-    Capture, INCOMPATIBLE, INVALID, LIMIT, Report, ScanProjection, Summary, Target, codec,
+    Capture, INCOMPATIBLE, INVALID, LIMIT, Report, ScanProjection, ScopeProofs, Summary, Target,
+    codec,
 };
 use crate::records::live::{
     Collector, CollectorScope, Field, IdRule, ItemClass, LiveScope, LiveState, RawId, RawItem,
@@ -14,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod last_complete_cases;
 mod publication;
 use publication::Process;
 
@@ -72,7 +74,13 @@ fn encoded(projection: &ScanProjection) -> (Capture, Value) {
     let report = Report::new(projection, &reasons);
     let mut entry = capture(report.summary.clone());
     entry.digest.clone_from(&report.digest);
-    let encoded = serde_json::to_value(codec::encode(&entry, projection, &report)).unwrap();
+    let encoded = serde_json::to_value(codec::encode(
+        &entry,
+        projection,
+        &report,
+        &ScopeProofs::new(),
+    ))
+    .unwrap();
     (entry, encoded)
 }
 
@@ -109,7 +117,7 @@ fn last_complete_tracks_empty_proven_scope() {
         .find(|spec| spec.at == PROJECTS)
         .unwrap();
     let mut observation = (spec.collect)(&env, &Budget::start(Duration::from_secs(5)));
-    assert!(observation.take_evidence().is_some());
+    let evidence = ScopeProofs::from([(PROJECTS, observation.take_evidence().unwrap())]);
     let (status, reasons, items) = observation.into_parts();
     assert_eq!(status, CoverageStatus::Complete);
     assert!(items.is_empty());
@@ -117,10 +125,18 @@ fn last_complete_tracks_empty_proven_scope() {
     let report = Report::new(&projection, &BTreeMap::from([(PROJECTS, reasons)]));
     let entry = Writer::open_at(store(fixture.path()))
         .unwrap()
-        .publish(&projection, &report, Target::LocalUnassigned {}, None)
+        .publish(
+            &projection,
+            &report,
+            &evidence,
+            Target::LocalUnassigned {},
+            None,
+        )
         .unwrap();
     let reader = Reader::open_at(store(fixture.path())).unwrap();
+    assert_eq!(reader.read_capture(&entry.id).unwrap().evidence, evidence);
     let rendered = super::report::Listing::new(&reader.catalog)
+        .unwrap()
         .render(crate::cli::ScanFormat::Json)
         .unwrap();
     let data: Value = serde_json::from_str(&rendered).unwrap();
@@ -166,6 +182,10 @@ fn publication_interrupted_writer_preserves_the_prior_view() {
     let original_body = fs::read(&old_body).unwrap();
     let original_catalog = fs::read(history_path(root).join("catalog.json")).unwrap();
     let prior_listing = fresh_list(root, "prior-reader");
+    assert_eq!(
+        prior_listing["last_complete"][0]["reference"],
+        format!("id:{prior_id}")
+    );
 
     let mut writer = Process::start(root, "before-catalog");
     let uncommitted = writer.wait_at("body").unwrap();
@@ -200,6 +220,10 @@ fn publication_interrupted_writer_preserves_the_prior_view() {
     let new_id = visible["captures"][1]["id"].as_str().unwrap();
     let new_reader = Reader::open_at(store(root)).unwrap();
     assert_eq!(visible["baselines"][0]["id"], new_id);
+    assert_eq!(
+        visible["last_complete"][0]["reference"],
+        format!("id:{new_id}")
+    );
     assert_ne!(new_id, uncommitted);
     assert!(new_reader.read_capture(new_id).is_ok());
     assert!(held_reader.read_capture(prior_id).is_ok());
@@ -383,6 +407,7 @@ fn publication_noclobber_preserves_the_conflicting_body() {
             writer.publish(
                 &projection,
                 &report,
+                &ScopeProofs::new(),
                 Target::LocalUnassigned {},
                 Some("collision"),
             )
@@ -418,6 +443,7 @@ fn publication_after_replace_reports_uncertain_and_retains_committed_id() {
             writer.publish(
                 &projection,
                 &report,
+                &ScopeProofs::new(),
                 Target::LocalUnassigned {},
                 Some("uncertain"),
             )
@@ -455,6 +481,7 @@ fn publication_sequence_uses_checked_arithmetic() {
             .publish(
                 &projection,
                 &report,
+                &ScopeProofs::new(),
                 Target::LocalUnassigned {},
                 Some("overflow")
             )
@@ -476,6 +503,7 @@ fn capture(summary: Summary) -> Capture {
         normalization_version: 2,
         digest: "0".repeat(64),
         summary,
+        complete_scopes: Vec::new(),
     }
 }
 
@@ -504,7 +532,9 @@ fn stored_round_trip_opens_only_the_committed_snapshot() {
         revision_id: "r1".to_owned(),
     };
     let writer = Writer::open_at(Store::at(root.clone()).unwrap()).unwrap();
-    let entry = writer.publish(&projection, &report, pin, None).unwrap();
+    let entry = writer
+        .publish(&projection, &report, &ScopeProofs::new(), pin, None)
+        .unwrap();
     let reader = Reader::open_at(Store::at(root.clone()).unwrap()).unwrap();
     let snapshot = reader.read_capture(&entry.id).unwrap();
     assert_eq!(snapshot.capture, entry);
@@ -654,7 +684,13 @@ proptest! {
             let report = Report::new(&projection, &reasons);
             let writer = Writer::open_at(store(root)).unwrap();
             let saved = writer
-                .publish(&projection, &report, Target::LocalUnassigned {}, Some(name))
+                .publish(
+                    &projection,
+                    &report,
+                    &ScopeProofs::new(),
+                    Target::LocalUnassigned {},
+                    Some(name),
+                )
                 .unwrap();
             ids.push(saved.id);
         }
@@ -704,8 +740,9 @@ proptest! {
         after.target = target(second);
         let reasons = BTreeMap::new();
         let report = Report::new(&projection, &reasons);
-        let bytes = serde_json::to_vec(&codec::encode(&before, &projection, &report)).unwrap();
-        let new_bytes = serde_json::to_vec(&codec::encode(&after, &projection, &report)).unwrap();
+        let evidence = ScopeProofs::new();
+        let bytes = serde_json::to_vec(&codec::encode(&before, &projection, &report, &evidence)).unwrap();
+        let new_bytes = serde_json::to_vec(&codec::encode(&after, &projection, &report, &evidence)).unwrap();
         prop_assert_eq!(codec::decode(&new_bytes, &after).unwrap().capture, after.clone());
         prop_assert_eq!(codec::decode(&bytes, &before).unwrap().capture, before.clone());
         prop_assert_eq!(codec::decode(&bytes, &after), Err(INVALID));

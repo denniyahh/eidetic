@@ -1,12 +1,14 @@
 //! The catalog rename is the sole publication point. Writers cooperate via
 //! a separate stable lock. A body without a catalog entry is never visible.
 use super::{
-    Capture, INCOMPATIBLE, INVALID, LIMIT, Report, ScanProjection, Target, VERSION,
+    Capture, INCOMPATIBLE, INVALID, LIMIT, Report, ScanProjection, ScopeEvidence, ScopeProofs,
+    Target, VERSION,
     codec::{self, StoredSnapshot},
-    valid_baseline, valid_id,
+    complete_scopes, valid_baseline, valid_id,
 };
+use crate::records::live::CollectorScope;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -75,7 +77,7 @@ pub(super) struct Catalog {
     version: u16,
     pub(super) captures: Vec<Capture>,
     pub(super) baselines: Vec<Baseline>,
-    last_complete: [(); 0],
+    pub(super) last_complete: Vec<LastComplete>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -85,13 +87,29 @@ pub(super) struct Baseline {
     pub(super) id: String,
 }
 
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LastComplete {
+    pub(super) id: String,
+    pub(super) at: CollectorScope,
+}
+
+#[derive(Eq, Ord, PartialEq, PartialOrd)]
+struct Lineage<'a> {
+    target_id: Option<&'a str>,
+    at: CollectorScope,
+    representation_version: u16,
+    normalization_version: u16,
+    evidence: &'a ScopeEvidence,
+}
+
 impl Catalog {
     fn empty() -> Self {
         Self {
             version: VERSION,
             captures: vec![],
             baselines: vec![],
-            last_complete: [],
+            last_complete: vec![],
         }
     }
 
@@ -125,7 +143,37 @@ impl Catalog {
             }
             previous = &baseline.name;
         }
+        if self.last_complete != self.latest_complete() {
+            return Err(INVALID);
+        }
         Ok(())
+    }
+
+    /// All members already belong to captures ordered by checked sequence. A
+    /// later eligible capture replaces only the reference for its own lineage.
+    fn latest_complete(&self) -> Vec<LastComplete> {
+        let mut latest = BTreeMap::new();
+        for capture in &self.captures {
+            for scope in &capture.complete_scopes {
+                latest.insert(
+                    Lineage {
+                        target_id: capture.target.stable_id(),
+                        at: scope.at,
+                        representation_version: capture.representation_version,
+                        normalization_version: capture.normalization_version,
+                        evidence: &scope.evidence,
+                    },
+                    capture.id.as_str(),
+                );
+            }
+        }
+        latest
+            .into_iter()
+            .map(|(key, id)| LastComplete {
+                id: id.to_owned(),
+                at: key.at,
+            })
+            .collect()
     }
 
     fn baseline_position(&self, name: &str) -> Result<usize, &'static str> {
@@ -498,6 +546,7 @@ impl Writer {
         mut self,
         scan: &ScanProjection,
         report: &Report<'_>,
+        evidence: &ScopeProofs,
         target: Target,
         baseline: Option<&str>,
     ) -> Result<Capture, String> {
@@ -530,10 +579,16 @@ impl Writer {
             normalization_version: scan.normalization_version,
             digest: report.digest.clone(),
             summary: report.summary.clone(),
+            complete_scopes: complete_scopes(scan, evidence),
         };
         capture.validate()?;
-        let body = stage(temp, &codec::encode(&capture, scan, report), MAX_BODY)?;
+        let body = stage(
+            temp,
+            &codec::encode(&capture, scan, report, evidence),
+            MAX_BODY,
+        )?;
         self.catalog.captures.push(capture.clone());
+        self.catalog.last_complete = self.catalog.latest_complete();
         if let Some((name, position)) = baseline.zip(position) {
             self.catalog.insert_baseline(position, name, &capture.id);
         }

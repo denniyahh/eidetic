@@ -139,7 +139,7 @@ impl Collected {
         self
     }
 
-    #[cfg(test)]
+    #[cfg(target_os = "linux")]
     pub(super) fn take_evidence(&mut self) -> Option<scope::ScopeEvidence> {
         self.evidence.take()
     }

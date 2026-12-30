@@ -135,7 +135,8 @@ fn projects_once(
 
     let labels = Labels::new(home.clone(), &roots);
     let before = evidence(&home, &roots, work, &mut reasons);
-    let items = find_manifests(&roots, work, entries_left, &mut reasons)
+    let (manifests, root_changed) = find_manifests(&roots, work, entries_left, &mut reasons);
+    let items = manifests
         .into_iter()
         .map(|(path, manifest)| RawItem {
             at: PROJECTS_AT,
@@ -148,15 +149,19 @@ fn projects_once(
         })
         .collect();
     after_walk();
-    let stability = match real_home(env, work) {
-        Ok(current_home) if current_home == home => {
-            let after = evidence(&home, &roots, work, &mut reasons);
-            ScopeEvidence::settle(before, after)
-        }
-        Ok(_) => Stability::Changed,
-        Err(reason) => {
-            reasons.insert(reason);
-            Stability::Unproven
+    let stability = if root_changed {
+        Stability::Changed
+    } else {
+        match real_home(env, work) {
+            Ok(current_home) if current_home == home => {
+                let after = evidence(&home, &roots, work, &mut reasons);
+                ScopeEvidence::settle(before, after)
+            }
+            Ok(_) => Stability::Changed,
+            Err(reason) => {
+                reasons.insert(reason);
+                Stability::Unproven
+            }
         }
     };
     let result = if reasons.is_empty() {
@@ -258,14 +263,12 @@ fn find_manifests(
     work: &mut ScopeWork<'_>,
     entries_left: &mut usize,
     reasons: &mut Reasons,
-) -> BTreeMap<PathBuf, &'static str> {
+) -> (BTreeMap<PathBuf, &'static str>, bool) {
     let mut found = BTreeMap::new();
     'roots: for root in roots {
         let mut entries = WalkDir::new(root)
             .follow_links(false)
             .follow_root_links(false)
-            // Leaves out the root itself, which is searched whatever its name is.
-            .min_depth(1)
             .max_depth(MAX_DEPTH)
             .same_file_system(true)
             .into_iter();
@@ -277,6 +280,17 @@ fn find_manifests(
             let Some(entry) = entries.next() else {
                 break;
             };
+            if let Ok(entry) = &entry
+                && entry.depth() == 0
+            {
+                if !entry.file_type().is_dir() {
+                    // The normalized root was checked as a directory before
+                    // the walk. A substituted link or file cannot prove an
+                    // empty collection, even when it is replaced again later.
+                    return (found, true);
+                }
+                continue;
+            }
             if *entries_left == 0 {
                 reasons.insert(CoverageReason::LimitReached);
                 break 'roots;
@@ -299,7 +313,7 @@ fn find_manifests(
             }
         }
     }
-    found
+    (found, false)
 }
 
 fn is_skipped(entry: &DirEntry) -> bool {

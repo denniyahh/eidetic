@@ -348,6 +348,8 @@ History lists include baselines ordered by name. JSON includes a `baselines` arr
 
 Listing an absent store returns an empty list without creating it or taking a lock. History errors use fixed diagnostic codes, such as `history.invalid` for an invalid store and `history.unsupported` on other platforms.
 
+The `last_complete` list gives the snapshot reference, target, collector, and scope of the newest complete observation for each proven source population. A complete empty scope can advance its reference. An incomplete observation preserves the earlier reference, and distinct proven populations retain separate references. Directory identity and the topology used to match a population stay in private history metadata.
+
 ---
 
 ## 3. Configuration & State Schema

@@ -1,7 +1,10 @@
 //! Wire format for an immutable snapshot and the checks at its read boundary.
 
 use super::super::{CoverageReason, presence, projects, registry};
-use super::{Capture, INCOMPATIBLE, INVALID, LIMIT, Report, ScanProjection, VERSION};
+use super::{
+    Capture, INCOMPATIBLE, INVALID, LIMIT, Report, ScanProjection, ScopeEvidence, ScopeProofs,
+    VERSION, complete_scopes, valid_scope_proof,
+};
 use crate::records::CoverageStatus;
 use crate::records::live::{
     Collector, CollectorScope, Field, IdRule, ItemClass, LiveKey, LiveScope, LiveState, LiveTarget,
@@ -34,6 +37,8 @@ struct Coverage<R> {
     withheld_identities: usize,
     withheld_values: usize,
     duplicate_identities: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    evidence: Option<ScopeEvidence>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -61,6 +66,7 @@ pub(super) fn encode<'a>(
     capture: &'a Capture,
     scan: &'a ScanProjection,
     report: &'a Report<'_>,
+    evidence: &'a ScopeProofs,
 ) -> impl Serialize + 'a {
     Snapshot {
         version: VERSION,
@@ -77,6 +83,7 @@ pub(super) fn encode<'a>(
                 withheld_identities: outcome.withheld_identities,
                 withheld_values: outcome.withheld_values,
                 duplicate_identities: outcome.duplicate_identities,
+                evidence: evidence.get(&at).cloned(),
             })
             .collect(),
         items: scan
@@ -95,6 +102,7 @@ pub(super) struct StoredSnapshot {
     pub(super) capture: Capture,
     pub(super) projection: ScanProjection,
     pub(super) reasons: BTreeMap<CollectorScope, BTreeSet<CoverageReason>>,
+    pub(super) evidence: ScopeProofs,
 }
 
 pub(super) fn decode(bytes: &[u8], entry: &Capture) -> Result<StoredSnapshot, &'static str> {
@@ -112,6 +120,7 @@ pub(super) fn decode(bytes: &[u8], entry: &Capture) -> Result<StoredSnapshot, &'
     let known: BTreeSet<_> = registry().into_iter().map(|spec| spec.at).collect();
     let mut reasons = BTreeMap::new();
     let mut coverage = BTreeMap::new();
+    let mut evidence = ScopeProofs::new();
     for row in wire.coverage {
         if !known.contains(&row.at)
             || coverage
@@ -121,6 +130,15 @@ pub(super) fn decode(bytes: &[u8], entry: &Capture) -> Result<StoredSnapshot, &'
             return Err(INVALID);
         }
         validate_coverage(&row)?;
+        if let Some(proof) = row.evidence {
+            if !observed(row.status)
+                || row.reasons.contains(&CoverageReason::UnstableObservation)
+                || !valid_scope_proof(row.at, &proof)
+            {
+                return Err(INVALID);
+            }
+            evidence.insert(row.at, proof);
+        }
         reasons.insert(row.at, row.reasons.into_iter().collect());
         coverage.insert(
             row.at,
@@ -173,11 +191,16 @@ pub(super) fn decode(bytes: &[u8], entry: &Capture) -> Result<StoredSnapshot, &'
     if recomputed.digest != entry.digest || recomputed.summary != entry.summary {
         return Err(INVALID);
     }
-    Ok(StoredSnapshot {
+    let snapshot = StoredSnapshot {
         capture: wire.capture,
         projection,
         reasons,
-    })
+        evidence,
+    };
+    if complete_scopes(&snapshot.projection, &snapshot.evidence) != entry.complete_scopes {
+        return Err(INVALID);
+    }
+    Ok(snapshot)
 }
 
 fn observed(status: CoverageStatus) -> bool {

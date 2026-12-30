@@ -554,6 +554,29 @@ fn scope_evidence_root_change_retries_once_and_shares_the_visit_limit() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn scope_evidence_walk_detects_a_substituted_root() {
+    let host = FakeHost::new();
+    manifests(&host, &["work/go.mod", "system/Cargo.toml"]);
+    let root = fs::canonicalize(host.path("work")).unwrap();
+    let budget = Budget::start(Duration::from_secs(5));
+    let mut work = crate::scan::ScopeWork::new(&budget, 10);
+    let roots = BTreeSet::from([root.clone()]);
+    let normal = super::find_manifests(&roots, &mut work, &mut 2, &mut BTreeSet::new());
+    assert!(!normal.1);
+    assert_eq!(normal.0.len(), 1);
+
+    fs::rename(&root, host.path("retired")).unwrap();
+    symlink(host.path("system"), &root).unwrap();
+    let replaced = super::find_manifests(&roots, &mut work, &mut 2, &mut BTreeSet::new());
+    assert!(
+        replaced.1,
+        "a link is a witnessed change to the verified root"
+    );
+    assert!(replaced.0.is_empty());
+}
+
 proptest::proptest! {
     #![proptest_config(proptest::test_runner::Config {
         failure_persistence: None,

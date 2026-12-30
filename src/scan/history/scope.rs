@@ -54,6 +54,11 @@ impl DirectoryIdentity {
         (self.device, self.inode) != (other.device, other.inode)
             || self.birth.zip(other.birth).is_some_and(|(a, b)| a != b)
     }
+
+    #[cfg(target_os = "linux")]
+    fn valid(self) -> bool {
+        self.birth.is_none_or(|birth| birth.nanos < 1_000_000_000)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -102,6 +107,29 @@ impl ScopeEvidence {
             policy: POLICY_VERSION,
             population: Population::Projects { home, roots },
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn is_home(&self) -> bool {
+        matches!(self.population, Population::Home { .. })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn valid(&self) -> bool {
+        self.policy == POLICY_VERSION
+            && match &self.population {
+                Population::Home { directory } => directory.valid(),
+                Population::Projects { home, roots } => {
+                    home.valid()
+                        && (1..=MAX_PROJECT_ROOTS).contains(&roots.len())
+                        && roots.iter().enumerate().all(|(index, root)| {
+                            root.identity.valid()
+                                && root.parent.is_none_or(|parent| {
+                                    parent < index && roots[parent].home_label == root.home_label
+                                })
+                        })
+                }
+            }
     }
 
     /// Losing an optional birth time does not prove that the source changed.

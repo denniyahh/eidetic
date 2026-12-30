@@ -309,6 +309,8 @@ fn run_with(
 struct CapturedScan {
     projection: ScanProjection,
     reasons: BTreeMap<CollectorScope, BTreeSet<CoverageReason>>,
+    #[cfg(target_os = "linux")]
+    evidence: BTreeMap<CollectorScope, self::coverage::scope::ScopeEvidence>,
 }
 
 fn acquire(
@@ -336,7 +338,15 @@ fn acquire(
     let mut items = Vec::new();
     let mut coverage = BTreeMap::new();
     let mut reasons = BTreeMap::new();
+    #[cfg(target_os = "linux")]
+    let mut evidence = BTreeMap::new();
     for (at, collected) in results {
+        #[cfg(target_os = "linux")]
+        let mut collected = collected;
+        #[cfg(target_os = "linux")]
+        if let Some(proof) = collected.take_evidence() {
+            evidence.insert(at, proof);
+        }
         let (status, why, found) = collected.into_parts();
         coverage.insert(at, status);
         reasons.insert(at, why);
@@ -346,5 +356,7 @@ fn acquire(
     Ok(CapturedScan {
         projection,
         reasons,
+        #[cfg(target_os = "linux")]
+        evidence,
     })
 }

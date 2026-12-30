@@ -6,9 +6,14 @@ mod store;
 #[cfg(test)]
 mod tests;
 
+use super::coverage::scope::ScopeEvidence;
 use super::report::{Report, Summary};
-use super::{ScanArgs, ScanEnv, ScanFormat, ScanProjection, acquire, registry};
+use super::{
+    Collector, CollectorScope, CoverageStatus, LiveScope, ScanArgs, ScanEnv, ScanFormat,
+    ScanProjection, acquire, registry,
+};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::io::Write;
 
 const VERSION: u16 = 1;
@@ -28,6 +33,13 @@ enum Target {
 }
 
 impl Target {
+    fn stable_id(&self) -> Option<&str> {
+        match self {
+            Self::LocalUnassigned {} => None,
+            Self::Declared { target_id, .. } => Some(target_id),
+        }
+    }
+
     fn validate(&self) -> Result<(), &'static str> {
         if let Self::Declared {
             target_id,
@@ -66,6 +78,41 @@ struct Capture {
     normalization_version: u16,
     digest: String,
     summary: Summary,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    complete_scopes: Vec<ProvenScope>,
+}
+
+type ScopeProofs = BTreeMap<CollectorScope, ScopeEvidence>;
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ProvenScope {
+    at: CollectorScope,
+    evidence: ScopeEvidence,
+}
+
+fn valid_scope_proof(at: CollectorScope, evidence: &ScopeEvidence) -> bool {
+    evidence.valid()
+        && match (at.collector, at.scope) {
+            (Collector::Config | Collector::Directories, LiveScope::User) => evidence.is_home(),
+            (Collector::Projects, LiveScope::Project) => !evidence.is_home(),
+            _ => false,
+        }
+}
+
+fn complete_scopes(scan: &ScanProjection, evidence: &ScopeProofs) -> Vec<ProvenScope> {
+    evidence
+        .iter()
+        .filter(|(at, _)| {
+            scan.coverage
+                .get(at)
+                .is_some_and(|row| row.status == CoverageStatus::Complete)
+        })
+        .map(|(&at, proof)| ProvenScope {
+            at,
+            evidence: proof.clone(),
+        })
+        .collect()
 }
 
 fn valid_id(id: &str) -> bool {
@@ -106,6 +153,15 @@ impl Capture {
             || s.withheld > 1_000_000
             || (s.items > 0 && s.complete == 0 && s.partial == 0)
             || (s.withheld > 0 && s.partial == 0)
+            || self.complete_scopes.len() > s.complete
+            || self
+                .complete_scopes
+                .windows(2)
+                .any(|pair| pair[0].at >= pair[1].at)
+            || self
+                .complete_scopes
+                .iter()
+                .any(|scope| !valid_scope_proof(scope.at, &scope.evidence))
         {
             return Err(INVALID);
         }
@@ -129,7 +185,7 @@ struct Response<'a> {
 
 pub(super) fn list(format: ScanFormat, writer: &mut dyn Write) -> Result<(), &'static str> {
     let reader = store::Reader::open()?;
-    let rendered = report::Listing::new(&reader.catalog).render(format)?;
+    let rendered = report::Listing::new(&reader.catalog)?.render(format)?;
     writer
         .write_all(rendered.as_bytes())
         .and_then(|()| writer.flush())
@@ -184,7 +240,7 @@ pub(super) fn save(args: &ScanArgs, writer: &mut dyn Write) -> Result<(), String
     let env = ScanEnv::from_host().with_roots(&args.root)?;
     let scan = acquire(args, env, &registry())?;
     let report = Report::new(&scan.projection, &scan.reasons);
-    let capture = store.publish(&scan.projection, &report, target, baseline)?;
+    let capture = store.publish(&scan.projection, &report, &scan.evidence, target, baseline)?;
     let saved = Saved {
         id: &capture.id,
         reference: format!("id:{}", capture.id),

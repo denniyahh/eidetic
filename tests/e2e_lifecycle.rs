@@ -1638,6 +1638,176 @@ fn history_list(root: &Path, format: &str) -> Output {
 }
 
 #[cfg(target_os = "linux")]
+fn history_pin_declaration(profile: &str, assignment: &str) -> serde_json::Value {
+    serde_json::json!({
+        "profiles": [
+            {"profile_id": profile, "revision_id": "r1", "entries": []},
+            {"profile_id": profile, "revision_id": "r2", "entries": []}
+        ],
+        "targets": [{
+            "target_id": "workstation",
+            "label": "private-marker-label",
+            "kind": "workstation",
+            "assignment": {"profile_id": profile, "revision_id": assignment}
+        }]
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_saves_exact_profile_pin() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let declaration = root.join("private-marker-declaration.json");
+    let plain = save_directories(root);
+    for revision in ["r1", "r2"] {
+        fs::write(
+            &declaration,
+            history_pin_declaration("base", revision).to_string(),
+        )
+        .unwrap();
+        let saved = scan_stdout(
+            root,
+            &[
+                "--include",
+                "directories",
+                "--save",
+                "--format",
+                "json",
+                "--profile-input",
+                declaration.to_str().unwrap(),
+                "--target",
+                "workstation",
+            ],
+        );
+        let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(saved["report"]["digest"], plain["report"]["digest"]);
+    }
+    fs::remove_file(&declaration).unwrap();
+    let listing = history_list(root, "json");
+    assert!(listing.status.success(), "{}", outputs(&listing));
+    let view: serde_json::Value = serde_json::from_slice(&listing.stdout).unwrap();
+    let captures = view["captures"].as_array().unwrap();
+    assert_eq!(captures.len(), 3);
+    assert_eq!(captures[0]["target"]["kind"], "local-unassigned");
+    for (capture, revision) in captures[1..].iter().zip(["r1", "r2"]) {
+        assert_eq!(
+            capture["target"],
+            serde_json::json!({
+                "kind": "declared", "target_id": "workstation", "profile_id": "base",
+                "revision_id": revision,
+            })
+        );
+        let id = capture["id"].as_str().unwrap();
+        let path = root.join(format!("state/eidetic/history/bodies/{id}.json"));
+        let raw = fs::read_to_string(path).unwrap();
+        assert!(!raw.contains("private-marker"));
+        let body: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(body["capture"]["target"], capture["target"]);
+    }
+    let listing = history_list(root, "text");
+    assert!(listing.status.success(), "{}", outputs(&listing));
+    let text = String::from_utf8(listing.stdout).unwrap();
+    assert!(text.contains("workstation:base/r1"));
+    assert!(text.contains("workstation:base/r2"));
+    assert!(!text.contains("private-marker"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_refuses_invalid_profile_pin() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let declaration = root.join("private-marker-declaration.json");
+    let declaration_path = declaration.to_str().unwrap();
+    fs::write(
+        &declaration,
+        history_pin_declaration("base", "r1").to_string(),
+    )
+    .unwrap();
+    let rejected = |save: bool, args: &[&str], error: &[u8]| {
+        let before = snapshot_tree(root);
+        let mut command = taxonomy_command(root);
+        command.args(["scan", "--include", "directories", "--format", "json"]);
+        if save {
+            command.arg("--save");
+        }
+        command.args(args);
+        let output = bounded_fixture_output(command);
+        assert!(!output.status.success(), "{}", outputs(&output));
+        assert!(output.stdout.is_empty());
+        assert_eq!(output.stderr, error);
+        assert_eq!(snapshot_tree(root), before);
+    };
+    let missing_pair = b"history.invalid-profile-options\n";
+    rejected(true, &["--profile-input", declaration_path], missing_pair);
+    rejected(true, &["--target", "workstation"], missing_pair);
+    rejected(
+        false,
+        &[
+            "--profile-input",
+            declaration_path,
+            "--target",
+            "workstation",
+        ],
+        missing_pair,
+    );
+    save_directories(root);
+    let invalid_pin = b"history.invalid-profile-pin\n";
+    rejected(
+        true,
+        &[
+            "--profile-input",
+            declaration_path,
+            "--target",
+            "private-marker-unknown",
+        ],
+        invalid_pin,
+    );
+    rejected(
+        true,
+        &[
+            "--profile-input",
+            declaration_path,
+            "--target",
+            "/private-marker",
+        ],
+        invalid_pin,
+    );
+    fs::write(
+        &declaration,
+        history_pin_declaration("base", "private-marker-dangling").to_string(),
+    )
+    .unwrap();
+    rejected(
+        true,
+        &[
+            "--profile-input",
+            declaration_path,
+            "--target",
+            "workstation",
+        ],
+        invalid_pin,
+    );
+    let marker = ["ghp", "111122223333444455556666777788889999"].join("_");
+    fs::write(
+        &declaration,
+        history_pin_declaration(&marker, "r1").to_string(),
+    )
+    .unwrap();
+    rejected(
+        true,
+        &[
+            "--profile-input",
+            declaration_path,
+            "--target",
+            "workstation",
+        ],
+        invalid_pin,
+    );
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn test_history_cli_list_reopens_committed_captures() {
     let fixture = scan_root();

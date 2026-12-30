@@ -53,19 +53,34 @@ const CALL_LIMIT: Duration = Duration::from_secs(10);
 const RPM_FORMAT: &str = r"%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\t%{ARCH}\n";
 
 fn rpm_ostree(env: &ScanEnv, budget: &Budget) -> Collected {
-    match requested_layers(env, budget) {
-        Ok(layers) => with_versions(env, budget, layers),
-        Err(CoverageReason::ProviderMissing) => {
-            Collected::unsupported(CoverageReason::ProviderMissing)
-        }
-        Err(reason) => Collected::failed(reason),
-    }
+    ProviderWork::new(budget, Some(1)).observe_tool(
+        env,
+        "rpm-ostree",
+        ProviderKind::RpmOstree,
+        |work, source| [work.directory(&env.system_root, None), source],
+        |work, program| {
+            let budget = match work.command() {
+                Ok(budget) => budget,
+                Err(reason) => return Collected::failed(reason),
+            };
+            match requested_layers(env, budget, program) {
+                Ok(layers) => with_versions(env, budget, layers),
+                Err(CoverageReason::ProviderMissing) => {
+                    Collected::unsupported(CoverageReason::ProviderMissing)
+                }
+                Err(reason) => Collected::failed(reason),
+            }
+        },
+    )
 }
 
-fn requested_layers(env: &ScanEnv, budget: &Budget) -> Result<RequestedLayers, CoverageReason> {
-    let program = resolve_tool(env, "rpm-ostree").ok_or(CoverageReason::ProviderMissing)?;
+fn requested_layers(
+    env: &ScanEnv,
+    budget: &Budget,
+    program: &Path,
+) -> Result<RequestedLayers, CoverageReason> {
     let call = ToolCall {
-        program: &program,
+        program,
         args: &["status", "--json", "--booted"].map(OsStr::new),
         limit: CALL_LIMIT,
         extra_env: &[],

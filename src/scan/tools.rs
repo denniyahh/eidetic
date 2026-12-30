@@ -7,7 +7,7 @@
 use super::coverage::scope::{DirectorySource, ProviderKind};
 use super::host::{
     EntryKind, FileIssue, Listing, MAX_ENTRIES, ProviderWork, Reasons, ToolCall, below_home,
-    read_regular, resolve_tool, run_tool, user_data_dir,
+    read_regular, run_tool, user_data_dir,
 };
 use super::parse::{self, HomebrewReceipt, Malformed};
 use super::{
@@ -64,13 +64,29 @@ pub(super) const SPECS: &[CollectorSpec] = &[
         at: PYTHON_AT,
         limit: VERSION_LIMIT,
         collect: |env, budget| {
-            system_runtime(env, budget, PYTHON_AT, "python3", parse::python_version)
+            system_runtime(
+                env,
+                budget,
+                PYTHON_AT,
+                ProviderKind::Python,
+                "python3",
+                parse::python_version,
+            )
         },
     },
     CollectorSpec {
         at: NODE_AT,
         limit: VERSION_LIMIT,
-        collect: |env, budget| system_runtime(env, budget, NODE_AT, "node", parse::node_version),
+        collect: |env, budget| {
+            system_runtime(
+                env,
+                budget,
+                NODE_AT,
+                ProviderKind::Node,
+                "node",
+                parse::node_version,
+            )
+        },
     },
 ];
 
@@ -476,17 +492,26 @@ fn system_runtime(
     env: &ScanEnv,
     budget: &Budget,
     at: CollectorScope,
+    provider: ProviderKind,
     program: &str,
     parse: ParseVersion,
 ) -> Collected {
-    let Some(program) = resolve_tool(env, program) else {
-        return Collected::unsupported(CoverageReason::ProviderMissing);
-    };
-    let mut reasons = Reasons::new();
-    let versions = known_version(version(env, budget, &program, parse), &mut reasons);
-    let name = RawId::label(at.collector.name());
-    let item = runtime(at, ItemClass::LanguageRuntimes, name, versions);
-    with_reasons(vec![item], reasons)
+    ProviderWork::new(budget, Some(1)).observe_tool(
+        env,
+        program,
+        provider,
+        |_, source| [source],
+        |work, program| {
+            let mut reasons = Reasons::new();
+            let version = work
+                .command()
+                .and_then(|budget| version(env, budget, program, parse));
+            let versions = known_version(version, &mut reasons);
+            let name = RawId::label(at.collector.name());
+            let item = runtime(at, ItemClass::LanguageRuntimes, name, versions);
+            with_reasons(vec![item], reasons)
+        },
+    )
 }
 
 type ParseVersion = fn(&[u8]) -> Result<String, Malformed>;

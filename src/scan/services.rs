@@ -1,6 +1,7 @@
 //! The systemd units of the user manager.
 
-use super::host::{Reasons, ToolCall, below_home, resolve_tool, run_tool_with_exit};
+use super::coverage::scope::ProviderKind;
+use super::host::{ProviderWork, Reasons, ToolCall, below_home, run_tool_with_exit};
 use super::units::{UnitName, UnitRow, unit_name, unit_rows};
 use super::{
     Budget, Collected, Collector, CollectorScope, CollectorSpec, CoverageReason, Field, IdRule,
@@ -17,6 +18,7 @@ const USER_SERVICES_AT: CollectorScope = CollectorScope {
 };
 
 const LIMIT: Duration = Duration::from_secs(15);
+const LOCAL_UNITS: &str = ".config/systemd/user";
 
 pub(super) const SPECS: &[CollectorSpec] = &[CollectorSpec {
     at: USER_SERVICES_AT,
@@ -25,11 +27,36 @@ pub(super) const SPECS: &[CollectorSpec] = &[CollectorSpec {
 }];
 
 fn user_services(env: &ScanEnv, budget: &Budget) -> Collected {
-    let Some(program) = resolve_tool(env, "systemctl") else {
-        return Collected::unsupported(CoverageReason::ProviderMissing);
-    };
+    let home = env.home.as_deref();
+    let local = home.map(|home| home.join(LOCAL_UNITS));
+    let runtime = env.absolute_var("XDG_RUNTIME_DIR");
+    ProviderWork::new(budget, Some(1)).observe_tool(
+        env,
+        "systemctl",
+        ProviderKind::UserServices,
+        |work, program| {
+            [
+                work.directory(&env.system_root, None),
+                home.and_then(|home| work.directory(home, None)),
+                local
+                    .as_deref()
+                    .and_then(|local| work.directory(local, home)),
+                runtime
+                    .as_deref()
+                    .and_then(|runtime| work.directory(runtime, None)),
+                program,
+            ]
+        },
+        |work, program| match work.command() {
+            Ok(budget) => user_services_once(env, budget, program),
+            Err(reason) => Collected::failed(reason),
+        },
+    )
+}
+
+fn user_services_once(env: &ScanEnv, budget: &Budget, program: &Path) -> Collected {
     let mut reasons = Reasons::new();
-    let rows = match unit_files(env, budget, &program, &mut reasons) {
+    let rows = match unit_files(env, budget, program, &mut reasons) {
         Ok(rows) => rows,
         Err(reason) => return Collected::failed(reason),
     };
@@ -65,7 +92,7 @@ fn user_services(env: &ScanEnv, budget: &Budget) -> Collected {
         reasons.insert(CoverageReason::InstanceWithheld);
     }
     let names = units.iter().map(|(name, ..)| name.as_str());
-    let local = local_files(env, names, &mut reasons);
+    let local = local_files(env, budget, names, &mut reasons);
     let items = units
         .into_iter()
         .map(|(name, state, preset)| RawItem {
@@ -130,10 +157,11 @@ fn unit_files(
 /// link can lead to a file that the user did not write.
 fn local_files<'a>(
     env: &ScanEnv,
+    budget: &Budget,
     names: impl Iterator<Item = &'a str>,
     reasons: &mut Reasons,
 ) -> BTreeSet<String> {
-    let directory = match below_home(env, ".config/systemd/user") {
+    let directory = match below_home(env, LOCAL_UNITS) {
         Ok(directory) => directory,
         Err(reason) => {
             reasons.insert(reason);
@@ -141,17 +169,23 @@ fn local_files<'a>(
         }
     };
     // An accepted name has no slash, so it cannot lead out of the directory.
-    names
-        .filter(|name| IdRule::Unit.accepts(name))
-        .filter(|name| match presence::presence(&directory.join(name)) {
-            Some(kind) => kind == PresenceKind::File,
+    let mut local = BTreeSet::new();
+    for name in names.filter(|name| IdRule::Unit.accepts(name)) {
+        if let Err(reason) = budget.allow(Duration::MAX) {
+            reasons.insert(reason);
+            break;
+        }
+        match presence::presence(&directory.join(name)) {
+            Some(PresenceKind::File) => {
+                local.insert(name.to_owned());
+            }
             None => {
                 reasons.insert(CoverageReason::ItemsUnreadable);
-                false
             }
-        })
-        .map(str::to_owned)
-        .collect()
+            Some(_) => {}
+        }
+    }
+    local
 }
 
 #[cfg(all(test, unix))]

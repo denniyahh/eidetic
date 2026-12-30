@@ -39,6 +39,14 @@ pub(super) struct ToolCall<'a> {
 /// so the usual places of a home are refused too. The default Homebrew prefix is in one of them.
 /// Version managers can keep their data outside the home.
 pub(super) fn resolve_tool(env: &ScanEnv, name: &str) -> Option<PathBuf> {
+    tool_candidates(env, name, None)?.next()
+}
+
+fn tool_candidates<'a>(
+    env: &ScanEnv,
+    name: &'a str,
+    budget: Option<&'a Budget>,
+) -> Option<impl Iterator<Item = PathBuf> + use<'a>> {
     // A relative entry depends on the working directory.
     let entries = env::split_paths(env.vars.get("PATH")?).filter(|entry| entry.is_absolute());
     let search = env::join_paths(entries).ok()?;
@@ -57,15 +65,17 @@ pub(super) fn resolve_tool(env: &ScanEnv, name: &str) -> Option<PathBuf> {
         )
         .map(|directory| fs::canonicalize(&directory).unwrap_or(directory))
         .collect();
-    which::which_in_all(name, Some(search), "/")
+    let candidates = which::which_in_all(name, Some(search), "/")
         .ok()?
+        .take_while(move |_| budget.is_none_or(|budget| budget.allow(Duration::MAX).is_ok()))
         .filter_map(|candidate| fs::canonicalize(candidate).ok())
-        .find(|program| {
+        .filter(move |program| {
             is_named_like(program, name)
                 && !skipped
                     .iter()
                     .any(|directory| program.starts_with(directory))
-        })
+        });
+    Some(candidates)
 }
 
 /// Accepts `python3.15` for `python3`.
@@ -305,7 +315,7 @@ impl<'a> ProviderWork<'a> {
         mut stamp: impl FnMut(&mut Self) -> [Option<DirectorySource>; N],
         mut collect: impl FnMut(&mut Self) -> Collected,
     ) -> Collected {
-        let mut attempt = |work: &mut Self| {
+        self.settle_attempts(|work| {
             let before = stamp(work);
             let result = collect(work);
             let after = stamp(work);
@@ -313,7 +323,77 @@ impl<'a> ProviderWork<'a> {
                 result,
                 ScopeEvidence::settle_provider(provider, before, after),
             )
+        })
+    }
+
+    /// Brackets a command with the same executable selection policy used to
+    /// choose the actual executable. Parent identity permits an in-place upgrade.
+    pub(super) fn observe_tool<const N: usize>(
+        &mut self,
+        env: &ScanEnv,
+        name: &str,
+        provider: ProviderKind,
+        mut stamp: impl FnMut(&mut Self, Option<DirectorySource>) -> [Option<DirectorySource>; N],
+        mut collect: impl FnMut(&mut Self, &Path) -> Collected,
+    ) -> Collected {
+        self.settle_attempts(|work| {
+            let (program, source) = match work.tool_choice(env, name) {
+                Ok(choice) => choice,
+                Err(CoverageReason::ProviderMissing) => {
+                    return (
+                        Collected::unsupported(CoverageReason::ProviderMissing),
+                        Stability::Unproven,
+                    );
+                }
+                Err(reason) => return (Collected::failed(reason), Stability::Unproven),
+            };
+            let before = stamp(work, source);
+            let result = collect(work, &program);
+            let source = work
+                .tool_choice(env, name)
+                .ok()
+                .and_then(|(_, source)| source);
+            let after = stamp(work, source);
+            (
+                result,
+                ScopeEvidence::settle_provider(provider, before, after),
+            )
+        })
+    }
+
+    fn tool_choice(
+        &mut self,
+        env: &ScanEnv,
+        name: &str,
+    ) -> Result<(PathBuf, Option<DirectorySource>), CoverageReason> {
+        self.check()?;
+        let mut candidates =
+            tool_candidates(env, name, Some(self.budget)).ok_or(CoverageReason::ProviderMissing)?;
+        let Some(program) = candidates.next() else {
+            self.check()?;
+            return Err(CoverageReason::ProviderMissing);
         };
+        // An unusually large PATH still has the normal first-match behavior.
+        // Proof only checks a bounded number of candidate locations.
+        let bounded = env
+            .vars
+            .get("PATH")
+            .is_some_and(|path| env::split_paths(path).take(129).count() <= 128);
+        let unique = bounded && candidates.all(|candidate| candidate == program);
+        let source = if unique {
+            program
+                .parent()
+                .and_then(|parent| self.directory(parent, None))
+        } else {
+            None
+        };
+        Ok((program, source))
+    }
+
+    fn settle_attempts(
+        &mut self,
+        mut attempt: impl FnMut(&mut Self) -> (Collected, Stability),
+    ) -> Collected {
         let (result, stability) = attempt(self);
         match stability {
             Stability::Proven(evidence) => result.with_evidence(evidence),

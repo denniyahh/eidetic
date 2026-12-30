@@ -106,6 +106,14 @@ fn valid_scope_proof(at: CollectorScope, evidence: &ScopeEvidence) -> bool {
             (Collector::Flatpak, LiveScope::User | LiveScope::System) => {
                 evidence.is_provider(ProviderKind::Flatpak)
             }
+            (Collector::RpmOstree, LiveScope::System) => {
+                evidence.is_provider(ProviderKind::RpmOstree)
+            }
+            (Collector::Python, LiveScope::System) => evidence.is_provider(ProviderKind::Python),
+            (Collector::Node, LiveScope::System) => evidence.is_provider(ProviderKind::Node),
+            (Collector::UserServices, LiveScope::User) => {
+                evidence.is_provider(ProviderKind::UserServices)
+            }
             _ => false,
         }
 }

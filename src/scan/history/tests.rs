@@ -876,6 +876,36 @@ proptest! {
     })]
 
     #[test]
+    fn provider_scope_checked_proofs_accept_only_their_fixed_role(index in 0usize..4) {
+        use crate::scan::coverage::scope::{DirectoryIdentity, DirectorySource, ProviderKind, ScopeEvidence, Stability};
+
+        let roles = [
+            (Collector::RpmOstree, LiveScope::System, ProviderKind::RpmOstree),
+            (Collector::Python, LiveScope::System, ProviderKind::Python),
+            (Collector::Node, LiveScope::System, ProviderKind::Node),
+            (Collector::UserServices, LiveScope::User, ProviderKind::UserServices),
+        ];
+        let fixture = publication_fixture();
+        let directory = DirectoryIdentity::from_metadata(&fs::metadata(fixture.path()).unwrap()).unwrap();
+        let witness = Some(DirectorySource::Present { directory });
+        let kind = roles[index].2;
+        let state = match kind {
+            ProviderKind::RpmOstree => ScopeEvidence::settle_provider(kind, [witness; 2], [witness; 2]),
+            ProviderKind::UserServices => ScopeEvidence::settle_provider(kind, [witness; 5], [witness; 5]),
+            _ => ScopeEvidence::settle_provider(kind, [witness], [witness]),
+        };
+        let Stability::Proven(proof) = state else {
+            return Err(TestCaseError::fail("the fixed role requires its complete proof"));
+        };
+        for (other_index, (collector, scope, _)) in roles.into_iter().enumerate() {
+            prop_assert_eq!(
+                super::valid_scope_proof(CollectorScope { collector, scope }, &proof),
+                index == other_index,
+            );
+        }
+    }
+
+    #[test]
     fn publication_sequence_and_baselines_survive_nonmonotonic_clocks(
         earlier in any::<u64>(),
         gap in 0..=1024u64,

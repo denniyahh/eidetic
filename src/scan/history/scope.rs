@@ -78,6 +78,10 @@ pub(crate) enum ProviderKind {
     Rustup,
     Mise,
     Flatpak,
+    RpmOstree,
+    Python,
+    Node,
+    UserServices,
 }
 
 impl ProviderKind {
@@ -89,6 +93,14 @@ impl ProviderKind {
             (Self::Flatpak, [installation, repo, apps, config, extra]) => {
                 (installation.is_present() || (!repo.is_present() && !apps.is_present()))
                     && (config.is_present() || !extra.is_present())
+            }
+            (Self::RpmOstree, [root, program]) => root.is_present() && program.is_present(),
+            (Self::Python | Self::Node, [program]) => program.is_present(),
+            (Self::UserServices, [root, home, _, runtime, program]) => {
+                root.is_present()
+                    && home.is_present()
+                    && runtime.is_present()
+                    && program.is_present()
             }
             _ => false,
         }

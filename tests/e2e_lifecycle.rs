@@ -1638,6 +1638,111 @@ fn history_list(root: &Path, format: &str) -> Output {
 }
 
 #[cfg(target_os = "linux")]
+fn history_baseline(root: &Path, name: &str, reference: &str) -> Output {
+    let mut command = taxonomy_command(root);
+    command.args(["history", "baseline", name, reference]);
+    bounded_fixture_output(command)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_names_partial_snapshots() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let outside_contract = root.join("work/private-marker\n");
+    fs::create_dir(&outside_contract).unwrap();
+    fs::write(outside_contract.join("go.mod"), "").unwrap();
+    let work = root.join("work");
+    let saved: serde_json::Value = serde_json::from_str(&scan_stdout(
+        root,
+        &[
+            "--include",
+            "projects",
+            "--root",
+            work.to_str().unwrap(),
+            "--save",
+            "--baseline",
+            "before-upgrade",
+            "--format",
+            "json",
+        ],
+    ))
+    .unwrap();
+    assert!(saved["report"]["summary"]["partial"].as_u64().unwrap() > 0);
+    let reference = saved["saved"]["reference"].as_str().unwrap();
+    let id = saved["saved"]["id"].as_str().unwrap();
+    let body = root.join(format!("state/eidetic/history/bodies/{id}.json"));
+    let committed = fs::read(&body).unwrap();
+    let added = history_baseline(root, "archive", reference);
+    assert!(added.status.success(), "{}", outputs(&added));
+    assert_eq!(fs::read(body).unwrap(), committed);
+
+    let listed = history_list(root, "json");
+    assert!(listed.status.success(), "{}", outputs(&listed));
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(listed["captures"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["captures"][0]["summary"], saved["report"]["summary"]);
+    assert_eq!(
+        listed["baselines"],
+        serde_json::json!([
+            {"name":"archive", "reference":"baseline:archive", "id":id},
+            {"name":"before-upgrade", "reference":"baseline:before-upgrade", "id":id}
+        ])
+    );
+    let text = history_list(root, "text");
+    assert!(text.status.success(), "{}", outputs(&text));
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains(&format!("baseline:before-upgrade {reference}")));
+    assert!(text.contains("partial=1"));
+    assert!(!text.contains("private-marker"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_baseline_collision_preserves_mapping() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let first = save_directories(root);
+    let second = save_directories(root);
+    let first = first["saved"]["reference"].as_str().unwrap();
+    let second = second["saved"]["reference"].as_str().unwrap();
+    let named = history_baseline(root, "before-upgrade", first);
+    assert!(named.status.success(), "{}", outputs(&named));
+    let before = snapshot_tree(root);
+    let output = history_baseline(root, "before-upgrade", second);
+    assert!(!output.status.success(), "{}", outputs(&output));
+    assert!(output.stdout.is_empty());
+    assert_eq!(output.stderr, b"history.baseline-exists\n");
+
+    let mut colliding_save = scan_command(root);
+    colliding_save.args([
+        "--save",
+        "--baseline",
+        "before-upgrade",
+        "--include",
+        "node",
+    ]);
+    let output = bounded_fixture_output(colliding_save);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert_eq!(output.stderr, b"history.baseline-exists\n");
+
+    let absent = format!("id:{}", "0".repeat(24));
+    for (name, reference, expected) in [
+        ("../private-marker", second, "history.invalid-baseline"),
+        (".", second, "history.invalid-baseline"),
+        ("safe", "id:../private-marker", "history.invalid-selector"),
+        ("safe", absent.as_str(), "history.unknown-id"),
+    ] {
+        let output = history_baseline(root, name, reference);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert_eq!(output.stderr, format!("{expected}\n").as_bytes());
+    }
+    assert_eq!(snapshot_tree(root), before);
+}
+
+#[cfg(target_os = "linux")]
 fn history_pin_declaration(profile: &str, assignment: &str) -> serde_json::Value {
     serde_json::json!({
         "profiles": [

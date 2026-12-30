@@ -101,6 +101,30 @@ fn presence_absent_is_an_observation() {
     assert_eq!(scan.coverage()["status"], "complete");
 }
 
+#[test]
+fn scope_evidence_presence_honors_the_registry_deadline() {
+    use crate::scan::{Budget, CoverageReason, CoverageStatus, registry};
+    use std::time::Duration;
+
+    let root = empty_home();
+    let env = ScanEnv::for_tests(root.path());
+    for collector in [Collector::Config, Collector::Directories] {
+        let spec = registry()
+            .into_iter()
+            .find(|spec| spec.at.collector == collector)
+            .unwrap();
+        let (status, reasons, items) =
+            (spec.collect)(&env, &Budget::start(Duration::ZERO)).into_parts();
+        assert_ne!(
+            status,
+            CoverageStatus::Complete,
+            "expired work cannot prove absence"
+        );
+        assert!(reasons.contains(&CoverageReason::TimedOut));
+        assert!(items.is_empty());
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn presence_unreadable_home_fails() {

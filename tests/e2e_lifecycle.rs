@@ -1562,6 +1562,90 @@ fn system_viewer<'a>(report: &'a serde_json::Value, batch: &str) -> &'a serde_js
         .unwrap_or_else(|| panic!("missing system viewer in {batch}"))
 }
 
+#[cfg(target_os = "linux")]
+fn save_directories(root: &Path) -> serde_json::Value {
+    let json = scan_stdout(
+        root,
+        &["--include", "directories", "--save", "--format", "json"],
+    );
+    serde_json::from_str(&json).unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_save_publishes_screened_capture() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = scan_root();
+    let root = fixture.path();
+    let before = snapshot_tree(root);
+    let plain: serde_json::Value = serde_json::from_str(&scan_stdout(
+        root,
+        &["--include", "directories", "--format", "json"],
+    ))
+    .unwrap();
+    assert!(plain.get("saved").is_none());
+    assert_eq!(snapshot_tree(root), before);
+    let response = save_directories(root);
+    let saved = &response["saved"];
+    let id = saved["id"].as_str().unwrap();
+    assert_eq!(id.len(), 24);
+    assert!(id.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+    assert_eq!(saved["reference"], format!("id:{id}"));
+    assert_eq!(response["report"]["items"], plain["items"]);
+    assert_eq!(response["report"]["coverage"], plain["coverage"]);
+    let dir = root.join("state/eidetic/history");
+    let catalog = dir.join("catalog.json");
+    let body = dir.join("bodies").join(format!("{id}.json"));
+    for path in [
+        &dir,
+        &dir.join("bodies"),
+        &catalog,
+        &body,
+        &dir.join("writer.lock"),
+    ] {
+        let metadata = fs::symlink_metadata(path).unwrap();
+        assert_eq!(
+            metadata.permissions().mode() & 0o777,
+            if metadata.is_dir() { 0o700 } else { 0o600 }
+        );
+    }
+    for path in [&catalog, &body] {
+        let data = fs::read_to_string(path).unwrap();
+        assert!(!data.contains("private-marker-home"));
+        assert!(!data.contains(root.to_str().unwrap()));
+        assert!(!data.contains("--exclude"));
+    }
+    let catalog: serde_json::Value = serde_json::from_slice(&fs::read(catalog).unwrap()).unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&fs::read(body).unwrap()).unwrap();
+    assert_eq!(catalog["captures"][0], body["capture"]);
+    assert_eq!(body["capture"]["id"], id);
+    assert_eq!(body["capture"]["sequence"], 1);
+    assert_eq!(body["capture"]["target"]["kind"], "local-unassigned");
+    assert_eq!(body["capture"]["digest"], plain["digest"]);
+    assert_eq!(body["items"].as_array().unwrap().len(), 9);
+    assert_eq!(
+        body["coverage"].as_array().unwrap().len(),
+        plain["coverage"].as_array().unwrap().len()
+    );
+    assert_eq!(body["coverage"][0]["withheld_values"], 0);
+}
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn test_history_cli_unsupported_save() {
+    let fixture = tempdir().unwrap();
+    let mut command = taxonomy_command(fixture.path());
+    command.args(["scan", "--include", "directories", "--save"]);
+    let output = command.output().unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap().trim(),
+        "history.unsupported"
+    );
+    assert!(!fixture.path().join("state").exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn test_scan_cli_directories_round_trip() {

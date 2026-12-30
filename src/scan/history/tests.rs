@@ -1,5 +1,5 @@
 use super::super::CoverageReason;
-use super::store::{Reader, Store, Writer};
+use super::store::{PublicationBoundary, Reader, Store, Writer, with_publication_probe};
 use super::{
     Capture, INCOMPATIBLE, INVALID, LIMIT, Report, ScanProjection, Summary, Target, codec,
 };
@@ -12,6 +12,10 @@ use proptest::prelude::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::path::{Path, PathBuf};
+
+mod publication;
+use publication::Process;
 
 const PROJECTS: CollectorScope = CollectorScope {
     collector: Collector::Projects,
@@ -70,6 +74,339 @@ fn encoded(projection: &ScanProjection) -> (Capture, Value) {
     entry.digest.clone_from(&report.digest);
     let encoded = serde_json::to_value(codec::encode(&entry, projection, &report)).unwrap();
     (entry, encoded)
+}
+
+#[test]
+#[ignore = "spawned with an isolated fixture by the publication tests"]
+fn publication_child() {
+    publication::run_child();
+}
+
+fn publication_fixture() -> tempfile::TempDir {
+    let fixture = tempfile::tempdir().unwrap();
+    fs::create_dir(fixture.path().join("home")).unwrap();
+    fixture
+}
+
+fn history_path(fixture: &Path) -> PathBuf {
+    fixture.join("state/eidetic/history")
+}
+
+fn store(fixture: &Path) -> Store {
+    Store::at(history_path(fixture)).unwrap()
+}
+
+fn child_result(child: Process) -> Value {
+    serde_json::from_slice(&child.finish()).unwrap()
+}
+
+fn fresh_list(fixture: &Path, role: &str) -> Value {
+    child_result(Process::start(fixture, role))
+}
+
+#[test]
+fn publication_existing_reader_opens_the_replacement_generation() {
+    let fixture = publication_fixture();
+    let root = fixture.path();
+    let first = child_result(Process::start(root, "prior"));
+    let mut reader = Process::start(root, "existing-reader");
+    reader.wait_at("open");
+    let second = child_result(Process::start(root, "replacement"));
+    reader.resume("open");
+    let listed = child_result(reader);
+    assert_eq!(listed["captures"].as_array().unwrap().len(), 2);
+    assert_eq!(listed["captures"][0]["id"], first["saved"]["id"]);
+    assert_eq!(listed["captures"][1]["id"], second["saved"]["id"]);
+    assert_eq!(listed["baselines"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn publication_interrupted_writer_preserves_the_prior_view() {
+    let fixture = publication_fixture();
+    let root = fixture.path();
+    let prior = child_result(Process::start(root, "prior"));
+    let prior_id = prior["saved"]["id"].as_str().unwrap();
+    let held_reader = Reader::open_at(store(root)).unwrap();
+    let old_body = history_path(root).join(format!("bodies/{prior_id}.json"));
+    let original_body = fs::read(&old_body).unwrap();
+    let original_catalog = fs::read(history_path(root).join("catalog.json")).unwrap();
+    let prior_listing = fresh_list(root, "prior-reader");
+
+    let mut writer = Process::start(root, "before-catalog");
+    let uncommitted = writer.wait_at("body").unwrap();
+    assert!(
+        history_path(root)
+            .join(format!("bodies/{uncommitted}.json"))
+            .is_file()
+    );
+    assert_eq!(fresh_list(root, "paused-reader"), prior_listing);
+    assert_eq!(
+        Writer::open_at(store(root)).err().as_deref(),
+        Some("history.busy")
+    );
+    writer.kill();
+    assert_eq!(fresh_list(root, "interrupted-reader"), prior_listing);
+    assert_eq!(fs::read(&old_body).unwrap(), original_body);
+    assert_eq!(
+        fs::read(history_path(root).join("catalog.json")).unwrap(),
+        original_catalog
+    );
+    assert!(
+        Reader::open_at(store(root))
+            .unwrap()
+            .read_capture(prior_id)
+            .is_ok()
+    );
+
+    let mut writer = Process::start(root, "after-catalog");
+    writer.wait_at("visible");
+    let visible = fresh_list(root, "visible-reader");
+    assert_eq!(visible["captures"].as_array().unwrap().len(), 2);
+    let new_id = visible["captures"][1]["id"].as_str().unwrap();
+    let new_reader = Reader::open_at(store(root)).unwrap();
+    assert_eq!(visible["baselines"][0]["id"], new_id);
+    assert_ne!(new_id, uncommitted);
+    assert!(new_reader.read_capture(new_id).is_ok());
+    assert!(held_reader.read_capture(prior_id).is_ok());
+    assert!(matches!(
+        held_reader.read_capture(new_id),
+        Err("history.unknown-id")
+    ));
+    writer.resume("visible");
+    assert_eq!(child_result(writer)["saved"]["id"], new_id);
+}
+
+#[test]
+fn publication_bootstrap_reopens_empty_and_retries() {
+    let fixture = publication_fixture();
+    let root = fixture.path();
+    let mut writer = Process::start(root, "first-writer");
+    writer.wait_at("bootstrap");
+    writer.resume("bootstrap");
+    let orphan = writer.wait_at("body").unwrap();
+    writer.kill();
+
+    let listing = fresh_list(root, "empty-reader");
+    assert_eq!(listing["captures"], json!([]));
+    assert_eq!(listing["baselines"], json!([]));
+    let reader = Reader::open_at(store(root)).unwrap();
+    assert!(matches!(
+        reader.read_capture(&orphan),
+        Err("history.unknown-id")
+    ));
+    assert!(
+        history_path(root)
+            .join(format!("bodies/{orphan}.json"))
+            .is_file()
+    );
+    let saved = child_result(Process::start(root, "retry"));
+    let saved = &saved["saved"]["id"];
+    assert_ne!(saved, &orphan);
+    let listing = fresh_list(root, "retry-reader");
+    assert_eq!(listing["captures"].as_array().unwrap().len(), 1);
+    assert_eq!(&listing["captures"][0]["id"], saved);
+    assert_eq!(&listing["baselines"][0]["id"], saved);
+}
+
+#[test]
+fn publication_interrupted_empty_bootstrap_has_no_visible_body() {
+    let fixture = publication_fixture();
+    let root = fixture.path();
+    let mut writer = Process::start(root, "first-writer");
+    writer.wait_at("bootstrap");
+    writer.kill();
+    assert!(!history_path(root).join("catalog.json").exists());
+    assert_eq!(
+        fs::read_dir(history_path(root).join("bodies"))
+            .unwrap()
+            .count(),
+        0
+    );
+    assert_eq!(fresh_list(root, "empty-reader")["captures"], json!([]));
+    assert_eq!(
+        child_result(Process::start(root, "retry"))["saved"]["sequence"],
+        1
+    );
+}
+
+#[test]
+fn first_save_reader_rechecks_catalog() {
+    for completes_before_reopen in [false, true] {
+        let fixture = publication_fixture();
+        let root = fixture.path();
+        let mut writer = Process::start(root, "first-writer");
+        writer.wait_at("bootstrap");
+        let mut reader = Process::start(root, "missing-reader");
+        reader.wait_at("missing");
+        writer.resume("bootstrap");
+        let candidate = writer.wait_at("body").unwrap();
+        let listing = if completes_before_reopen {
+            writer.resume("body");
+            assert_eq!(child_result(writer)["saved"]["id"], candidate);
+            reader.resume("missing");
+            let listing = child_result(reader);
+            assert_eq!(listing["captures"][0]["id"], candidate);
+            listing
+        } else {
+            reader.resume("missing");
+            let empty = child_result(reader);
+            assert_eq!(empty["captures"], json!([]));
+            assert_eq!(empty["baselines"], json!([]));
+            writer.resume("body");
+            assert_eq!(child_result(writer)["saved"]["id"], candidate);
+            fresh_list(root, "committed-reader")
+        };
+        assert_eq!(listing["captures"].as_array().unwrap().len(), 1);
+        assert_eq!(listing["baselines"][0]["id"], candidate);
+    }
+}
+
+#[test]
+fn publication_catalog_recheck_refuses_missing_or_malformed_generation() {
+    let fixture = publication_fixture();
+    let root = fixture.path();
+    child_result(Process::start(root, "prior"));
+    let catalog = history_path(root).join("catalog.json");
+    fs::remove_file(&catalog).unwrap();
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = calls.clone();
+    let result = with_publication_probe(
+        move |event| {
+            if matches!(event, PublicationBoundary::MissingCatalog) {
+                seen.set(seen.get() + 1);
+            }
+            Ok(())
+        },
+        || Reader::open_at(store(root)),
+    );
+    assert!(matches!(result, Err(INVALID)));
+    assert_eq!(calls.get(), 1);
+
+    let result = with_publication_probe(
+        move |event| {
+            if matches!(event, PublicationBoundary::MissingCatalog) {
+                create_private(&catalog, b"{malformed}");
+            }
+            Ok(())
+        },
+        || Reader::open_at(store(root)),
+    );
+    assert!(matches!(result, Err(INVALID)));
+}
+
+fn create_private(path: &Path, bytes: &[u8]) {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .unwrap()
+        .write_all(bytes)
+        .unwrap();
+}
+
+#[test]
+fn publication_noclobber_preserves_the_conflicting_body() {
+    let fixture = publication_fixture();
+    let root = fixture.path();
+    let writer = Writer::open_at(store(root)).unwrap();
+    let original_catalog = fs::read(history_path(root).join("catalog.json")).unwrap();
+    let projection = projection();
+    let report = Report::new(&projection, &BTreeMap::new());
+    let result = with_publication_probe(
+        |event| {
+            if let PublicationBoundary::BeforeBodyInstall(path) = event {
+                create_private(path, b"existing fixture");
+            }
+            Ok(())
+        },
+        || {
+            writer.publish(
+                &projection,
+                &report,
+                Target::LocalUnassigned {},
+                Some("collision"),
+            )
+        },
+    );
+    assert_eq!(result.err().as_deref(), Some("history.unavailable"));
+    assert_eq!(
+        fs::read(history_path(root).join("catalog.json")).unwrap(),
+        original_catalog
+    );
+    let bodies = fs::read_dir(history_path(root).join("bodies"))
+        .unwrap()
+        .map(|entry| fs::read(entry.unwrap().path()).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(bodies, [b"existing fixture".to_vec()]);
+}
+
+#[test]
+fn publication_after_replace_reports_uncertain_and_retains_committed_id() {
+    let fixture = publication_fixture();
+    let root = fixture.path();
+    let writer = Writer::open_at(store(root)).unwrap();
+    let projection = projection();
+    let report = Report::new(&projection, &BTreeMap::new());
+    let error = with_publication_probe(
+        |event| {
+            if matches!(event, PublicationBoundary::AfterReplace) {
+                return Err("synthetic directory sync failure");
+            }
+            Ok(())
+        },
+        || {
+            writer.publish(
+                &projection,
+                &report,
+                Target::LocalUnassigned {},
+                Some("uncertain"),
+            )
+        },
+    )
+    .unwrap_err();
+    let id = error.strip_prefix("history.uncertain-commit id:").unwrap();
+    let reader = Reader::open_at(store(root)).unwrap();
+    assert_eq!(reader.catalog.captures.len(), 1);
+    assert_eq!(reader.catalog.baselines[0].id, id);
+    assert!(reader.read_capture(id).is_ok());
+}
+
+#[test]
+fn publication_sequence_uses_checked_arithmetic() {
+    let fixture = publication_fixture();
+    let root = fixture.path();
+    child_result(Process::start(root, "prior"));
+    let path = history_path(root);
+    let catalog_path = path.join("catalog.json");
+    let mut catalog: Value = serde_json::from_slice(&fs::read(&catalog_path).unwrap()).unwrap();
+    let id = catalog["captures"][0]["id"].as_str().unwrap();
+    let body = path.join(format!("bodies/{id}.json"));
+    let mut snapshot: Value = serde_json::from_slice(&fs::read(&body).unwrap()).unwrap();
+    catalog["captures"][0]["sequence"] = json!(u64::MAX);
+    snapshot["capture"]["sequence"] = json!(u64::MAX);
+    let catalog_bytes = serde_json::to_vec(&catalog).unwrap();
+    fs::write(&catalog_path, &catalog_bytes).unwrap();
+    fs::write(body, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    let writer = Writer::open_at(store(root)).unwrap();
+    let projection = projection();
+    let report = Report::new(&projection, &BTreeMap::new());
+    assert_eq!(
+        writer
+            .publish(
+                &projection,
+                &report,
+                Target::LocalUnassigned {},
+                Some("overflow")
+            )
+            .err()
+            .as_deref(),
+        Some(LIMIT)
+    );
+    assert_eq!(fs::read(catalog_path).unwrap(), catalog_bytes);
+    assert_eq!(fs::read_dir(path.join("bodies")).unwrap().count(), 1);
 }
 
 fn capture(summary: Summary) -> Capture {

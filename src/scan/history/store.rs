@@ -21,6 +21,52 @@ const CATALOG: &str = "catalog.json";
 const LOCK: &str = "writer.lock";
 const BODIES: &str = "bodies";
 
+// Faults and synchronization belong to the test executable and are thread-local.
+#[cfg(test)]
+pub(super) enum PublicationBoundary<'a> {
+    BeforeBootstrap,
+    BeforeCatalogOpen,
+    MissingCatalog,
+    BeforeBodyInstall(&'a Path),
+    BodySynced(&'a str),
+    AfterReplace,
+}
+
+#[cfg(test)]
+type PublicationProbe = Box<dyn for<'a> FnMut(PublicationBoundary<'a>) -> Result<(), &'static str>>;
+
+#[cfg(test)]
+thread_local! {
+    static PUBLICATION_PROBE: std::cell::RefCell<Option<PublicationProbe>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn with_publication_probe<T>(
+    probe: impl for<'a> FnMut(PublicationBoundary<'a>) -> Result<(), &'static str> + 'static,
+    run: impl FnOnce() -> T,
+) -> T {
+    struct RemoveProbe;
+    impl Drop for RemoveProbe {
+        fn drop(&mut self) {
+            PUBLICATION_PROBE.with_borrow_mut(|probe| *probe = None);
+        }
+    }
+
+    PUBLICATION_PROBE.with_borrow_mut(|slot| {
+        assert!(slot.is_none());
+        *slot = Some(Box::new(probe));
+    });
+    let _guard = RemoveProbe;
+    run()
+}
+
+#[cfg(test)]
+fn probe(boundary: PublicationBoundary<'_>) -> Result<(), &'static str> {
+    PUBLICATION_PROBE
+        .with_borrow_mut(|probe| probe.as_mut().map_or(Ok(()), |probe| probe(boundary)))
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Catalog {
@@ -172,6 +218,10 @@ impl Store {
         if meta.len() > limit {
             return Err(LIMIT);
         }
+        #[cfg(test)]
+        if path.file_name().is_some_and(|name| name == CATALOG) {
+            probe(PublicationBoundary::BeforeCatalogOpen)?;
+        }
         let file = File::open(path).map_err(|_| IO)?;
         let opened = file.metadata().map_err(|_| IO)?;
         if !opened.is_file()
@@ -199,7 +249,12 @@ impl Store {
         let bodies = self.root.join(BODIES);
         let has_bodies = self.check(&bodies, true)?.is_some();
         let path = self.root.join(CATALOG);
-        let bytes = match self.read(&path, MAX_CATALOG)? {
+        let initial = self.read(&path, MAX_CATALOG)?;
+        #[cfg(test)]
+        if initial.is_none() {
+            probe(PublicationBoundary::MissingCatalog)?;
+        }
+        let bytes = match initial {
             Some(bytes) => bytes,
             // A first writer can initialize the catalog and install a body
             // between a reader's failed open and its directory check.
@@ -217,10 +272,15 @@ impl Store {
         let path = self.root.join(CATALOG);
         self.check(&path, false)?;
         staged.persist(path).map_err(|_| IO)?;
-        sync(&self.root).map_err(|_| match id {
+        let uncertain = || match id {
             Some(id) => format!("history.uncertain-commit id:{id}"),
             None => IO.into(),
-        })
+        };
+        #[cfg(test)]
+        if id.is_some() {
+            probe(PublicationBoundary::AfterReplace).map_err(|_| uncertain())?;
+        }
+        sync(&self.root).map_err(|_| uncertain())
     }
 
     fn lock(&self, create: bool) -> Result<File, &'static str> {
@@ -389,6 +449,8 @@ impl Writer {
         let catalog = match store.catalog()? {
             Some(catalog) => catalog,
             None => {
+                #[cfg(test)]
+                probe(PublicationBoundary::BeforeBootstrap)?;
                 let empty = Catalog::empty();
                 store.replace(stage(temporary(&store.root)?, &empty, MAX_CATALOG)?, None)?;
                 empty
@@ -459,9 +521,13 @@ impl Writer {
         if let Some((name, position)) = baseline.zip(position) {
             self.catalog.insert_baseline(position, name, &capture.id);
         }
-        body.persist_noclobber(self.store.body(&capture.id))
-            .map_err(|_| IO)?;
+        let body_path = self.store.body(&capture.id);
+        #[cfg(test)]
+        probe(PublicationBoundary::BeforeBodyInstall(&body_path))?;
+        body.persist_noclobber(body_path).map_err(|_| IO)?;
         sync(&bodies)?;
+        #[cfg(test)]
+        probe(PublicationBoundary::BodySynced(&capture.id))?;
         let catalog = stage(temporary(&self.store.root)?, &self.catalog, MAX_CATALOG)?;
         self.store.replace(catalog, Some(&capture.id))?;
         Ok(capture)

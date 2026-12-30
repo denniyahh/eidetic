@@ -6,10 +6,10 @@ current_phase: 09
 current_phase_name: Snapshots and history
 status: planned
 stopped_at: Phase 9 context gathered
-last_updated: "2026-12-30T15:49:05.746Z"
+last_updated: "2026-12-30T18:53:47.026Z"
 last_activity: 2026-12-25
 last_activity_desc: Phase 08 complete, transitioned to Phase 9
-state_head: c56664e7b78dd41b9602cbdb2f843ed9f940e581
+state_head: 8cbc9a5b1d797e4ce2af24210b363e18362d2796
 progress:
   total_phases: 9
   completed_phases: 4
@@ -127,6 +127,7 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 09]: [auto] Use disposable stores and deterministic fault controls — Repeatable fixtures exercise recovery without retaining operator inventory or relying on timing luck.
 - [Phase 09]: [auto] Track issue #20 independently and retain legacy-name reads — The sync override publication path is outside snapshot history, and removing legacy reads changes an existing compatibility contract.
 - [Phase 09]: [auto] Correct the Phase 9 nextest module selectors — Projects, tools and packages declare tests under their production modules, so the original independently required filters could match no tests.
+- [Phase 09]: [auto] Require a first-save reader interleaving test and independent history CLI CI selection in the existing waves — A read spanning bootstrap can falsely report corruption, and the scan-only CI filter misses history acceptance tests.
 
 ### Quick Tasks Completed
 

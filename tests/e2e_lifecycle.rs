@@ -1630,6 +1630,104 @@ fn test_history_cli_save_publishes_screened_capture() {
     assert_eq!(body["coverage"][0]["withheld_values"], 0);
 }
 
+#[cfg(target_os = "linux")]
+fn history_list(root: &Path, format: &str) -> Output {
+    let mut command = taxonomy_command(root);
+    command.args(["history", "list", "--format", format]);
+    bounded_fixture_output(command)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_list_reopens_committed_captures() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let list = || {
+        let output = history_list(root, "json");
+        assert!(output.status.success(), "{}", outputs(&output));
+        assert!(output.stderr.is_empty());
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let before = snapshot_tree(root);
+    assert_eq!(list()["captures"], serde_json::json!([]));
+    assert_eq!(snapshot_tree(root), before);
+    let first = save_directories(root);
+    let second = save_directories(root);
+    let dir = root.join("state/eidetic/history");
+    let catalog = dir.join("catalog.json");
+    let lock = fs::File::open(dir.join("writer.lock")).unwrap();
+    lock.try_lock().unwrap();
+    let before = snapshot_tree(root);
+    let view = list();
+    assert_eq!(view, list());
+    assert_eq!(view["schema_revision"], 1);
+    let rows = view["captures"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0]["id"], rows[1]["id"]);
+    assert_eq!(rows[0]["digest"], rows[1]["digest"]);
+    let text = history_list(root, "text");
+    assert!(text.status.success());
+    let text = String::from_utf8(text.stdout).unwrap();
+    for (i, response) in [first, second].iter().enumerate() {
+        let row = &rows[i];
+        assert_eq!(row["sequence"], i + 1);
+        assert_eq!(row["id"], response["saved"]["id"]);
+        assert_eq!(row["reference"], response["saved"]["reference"]);
+        assert_eq!(row["target"]["kind"], "local-unassigned");
+        for field in ["digest", "summary", "captured_at"] {
+            assert_eq!(row[field], response["report"][field]);
+        }
+        assert!(text.contains(row["reference"].as_str().unwrap()));
+        assert!(text.contains(row["digest"].as_str().unwrap()));
+    }
+    assert_eq!(snapshot_tree(root), before);
+    drop(lock);
+    let valid = fs::read(&catalog).unwrap();
+    fs::write(&catalog, b"private-marker-home").unwrap();
+    let failed = history_list(root, "json");
+    assert!(!failed.status.success());
+    assert!(failed.stdout.is_empty());
+    assert_eq!(failed.stderr, b"history.invalid\n");
+    let plain = scan_stdout(root, &["--include", "directories", "--format", "json"]);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&plain).unwrap()["digest"],
+        rows[0]["digest"]
+    );
+    fs::write(&catalog, valid).unwrap();
+    assert_eq!(list(), view);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_list_refuses_unsafe_or_missing_entries() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let fixture = scan_root();
+    let root = fixture.path();
+    let response = save_directories(root);
+    let dir = root.join("state/eidetic/history");
+    let catalog = dir.join("catalog.json");
+    let id = response["saved"]["id"].as_str().unwrap();
+    let body = dir.join("bodies").join(format!("{id}.json"));
+    let refused = || {
+        let bad = history_list(root, "json");
+        assert!(!bad.status.success());
+        assert!(bad.stdout.is_empty());
+        assert_eq!(bad.stderr, b"history.invalid\n");
+    };
+    fs::set_permissions(&body, fs::Permissions::from_mode(0o644)).unwrap();
+    refused();
+    fs::set_permissions(&body, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(history_list(root, "json").status.success());
+    let moved = dir.join("private-marker-home");
+    fs::rename(&catalog, &moved).unwrap();
+    refused();
+    symlink(&moved, &catalog).unwrap();
+    refused();
+    fs::remove_file(&catalog).unwrap();
+    fs::rename(moved, catalog).unwrap();
+    assert!(history_list(root, "json").status.success());
+}
+
 #[cfg(not(target_os = "linux"))]
 #[test]
 fn test_history_cli_unsupported_save() {

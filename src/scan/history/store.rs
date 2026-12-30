@@ -17,6 +17,7 @@ const MAX_CATALOG: u64 = 8 * 1024 * 1024;
 const MAX_BODY: u64 = 64 * 1024 * 1024;
 const MAX_CAPTURES: usize = 10_000;
 const MAX_BASELINES: usize = 10_000;
+const CATALOG_OPEN_ATTEMPTS: usize = 3;
 const CATALOG: &str = "catalog.json";
 const LOCK: &str = "writer.lock";
 const BODIES: &str = "bodies";
@@ -27,6 +28,7 @@ pub(super) enum PublicationBoundary<'a> {
     BeforeBootstrap,
     BeforeCatalogOpen,
     MissingCatalog,
+    BeforeCatalogRecheck,
     BeforeBodyInstall(&'a Path),
     BodySynced(&'a str),
     AfterReplace,
@@ -212,37 +214,49 @@ impl Store {
     }
 
     fn read(&self, path: &Path, limit: u64) -> Result<Option<Vec<u8>>, &'static str> {
-        let Some(meta) = self.check(path, false)? else {
-            return Ok(None);
+        let is_catalog = path.file_name().is_some_and(|name| name == CATALOG);
+        let same_file = |left: &Metadata, right: &Metadata| {
+            left.ino() == right.ino() && left.dev() == right.dev()
         };
-        if meta.len() > limit {
-            return Err(LIMIT);
+        for _ in 0..CATALOG_OPEN_ATTEMPTS {
+            let Some(before) = self.check(path, false)? else {
+                return Ok(None);
+            };
+            if before.len() > limit {
+                return Err(LIMIT);
+            }
+            #[cfg(test)]
+            if is_catalog {
+                probe(PublicationBoundary::BeforeCatalogOpen)?;
+            }
+            let file = File::open(path).map_err(|_| IO)?;
+            let opened = file.metadata().map_err(|_| IO)?;
+            if !opened.is_file() || opened.mode() & 0o7777 != 0o600 || opened.uid() != self.owner {
+                return Err(INVALID);
+            }
+            if opened.len() > limit {
+                return Err(LIMIT);
+            }
+            let after = self.check(path, false)?.ok_or(INVALID)?;
+            if is_catalog {
+                // The atomic replacement may have happened between path checks and open.
+                // Accept a checked generation and read all its bytes from that descriptor.
+                if !same_file(&opened, &before) && !same_file(&opened, &after) {
+                    continue;
+                }
+            } else if !same_file(&opened, &before) || !same_file(&opened, &after) {
+                return Err(INVALID);
+            }
+            let mut bytes = Vec::new();
+            file.take(limit + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| IO)?;
+            if bytes.len() as u64 > limit {
+                return Err(LIMIT);
+            }
+            return Ok(Some(bytes));
         }
-        #[cfg(test)]
-        if path.file_name().is_some_and(|name| name == CATALOG) {
-            probe(PublicationBoundary::BeforeCatalogOpen)?;
-        }
-        let file = File::open(path).map_err(|_| IO)?;
-        let opened = file.metadata().map_err(|_| IO)?;
-        if !opened.is_file()
-            || opened.mode() & 0o7777 != 0o600
-            || opened.uid() != self.owner
-            || opened.ino() != meta.ino()
-            || opened.dev() != meta.dev()
-        {
-            return Err(INVALID);
-        }
-        if opened.len() > limit {
-            return Err(LIMIT);
-        }
-        let mut bytes = Vec::new();
-        file.take(limit + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| IO)?;
-        if bytes.len() as u64 > limit {
-            return Err(LIMIT);
-        }
-        Ok(Some(bytes))
+        Err("history.busy")
     }
 
     fn catalog(&self) -> Result<Option<Catalog>, &'static str> {
@@ -259,6 +273,8 @@ impl Store {
             // A first writer can initialize the catalog and install a body
             // between a reader's failed open and its directory check.
             None if has_bodies && fs::read_dir(bodies).map_err(|_| IO)?.next().is_some() => {
+                #[cfg(test)]
+                probe(PublicationBoundary::BeforeCatalogRecheck)?;
                 self.read(&path, MAX_CATALOG)?.ok_or(INVALID)?
             }
             None => return Ok(None),

@@ -272,7 +272,7 @@ fn publication_catalog_recheck_refuses_missing_or_malformed_generation() {
     let seen = calls.clone();
     let result = with_publication_probe(
         move |event| {
-            if matches!(event, PublicationBoundary::MissingCatalog) {
+            if matches!(event, PublicationBoundary::BeforeCatalogRecheck) {
                 seen.set(seen.get() + 1);
             }
             Ok(())
@@ -286,6 +286,28 @@ fn publication_catalog_recheck_refuses_missing_or_malformed_generation() {
         move |event| {
             if matches!(event, PublicationBoundary::MissingCatalog) {
                 create_private(&catalog, b"{malformed}");
+            }
+            Ok(())
+        },
+        || Reader::open_at(store(root)),
+    );
+    assert!(matches!(result, Err(INVALID)));
+}
+
+#[test]
+fn publication_reader_refuses_symlink_substituted_during_open() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = publication_fixture();
+    let root = fixture.path();
+    child_result(Process::start(root, "prior"));
+    let catalog = history_path(root).join("catalog.json");
+    let renamed = history_path(root).join("moved-catalog.json");
+    let result = with_publication_probe(
+        move |event| {
+            if matches!(event, PublicationBoundary::BeforeCatalogOpen) {
+                fs::rename(&catalog, &renamed).unwrap();
+                symlink(&renamed, &catalog).unwrap();
             }
             Ok(())
         },
@@ -579,6 +601,39 @@ proptest! {
         failure_persistence: None,
         ..ProptestConfig::default()
     })]
+
+    #[test]
+    fn publication_sequence_and_baselines_survive_nonmonotonic_clocks(
+        earlier in any::<u64>(),
+        gap in 0..=1024u64,
+    ) {
+        let fixture = publication_fixture();
+        let root = fixture.path();
+        let later = earlier.saturating_add(gap);
+        let mut projection = projection();
+        let reasons = BTreeMap::new();
+        let mut ids = Vec::new();
+        let times = [later, later, earlier];
+        for (time, name) in times.into_iter().zip(["z-first", "m-second", "a-third"]) {
+            projection.captured_at = time;
+            let report = Report::new(&projection, &reasons);
+            let writer = Writer::open_at(store(root)).unwrap();
+            let saved = writer
+                .publish(&projection, &report, Target::LocalUnassigned {}, Some(name))
+                .unwrap();
+            ids.push(saved.id);
+        }
+        let reader = Reader::open_at(store(root)).unwrap();
+        let captures = &reader.catalog.captures;
+        prop_assert_eq!(captures.iter().map(|entry| entry.sequence).collect::<Vec<_>>(), [1, 2, 3]);
+        prop_assert_eq!(captures.iter().map(|entry| entry.captured_at).collect::<Vec<_>>(), times);
+        for (entry, id) in captures.iter().zip(&ids) {
+            prop_assert_eq!(&entry.id, id);
+            prop_assert!(reader.read_capture(id).is_ok());
+        }
+        let named = reader.catalog.baselines.iter().map(|entry| (entry.name.as_str(), &entry.id));
+        prop_assert_eq!(named.collect::<Vec<_>>(), [("a-third", &ids[2]), ("m-second", &ids[1]), ("z-first", &ids[0])]);
+    }
 
     #[test]
     fn stored_prop_unobserved_catalog_entries_have_no_items_or_withholding(

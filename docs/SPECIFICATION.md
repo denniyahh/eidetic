@@ -275,6 +275,7 @@ A row that is not `complete` has at least one reason:
 | `extra-installations` | More system Flatpak installations are configured. They are not scanned. |
 | `root-too-broad` | A project root is the home directory or contains it. It is not searched. |
 | `home-unknown` | The home directory is not known or does not exist |
+| `unstable-observation` | The observation source changed during collection, so this scope cannot establish absence |
 | `collector-error` | The collector itself failed |
 | `excluded-by-request` | `--exclude` names it |
 | `not-selected` | `--include` does not name it |

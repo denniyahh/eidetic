@@ -105,6 +105,214 @@ fn store(fixture: &Path) -> Store {
 }
 
 #[test]
+fn provider_scope_fixed_sources_keep_their_proof_across_selections() {
+    use crate::scan::tests::{scan_args, support::FakeHost};
+    use crate::scan::{acquire, registry};
+
+    let mut host = FakeHost::new();
+    fs::create_dir(host.path("work/runtime")).unwrap();
+    host.set("XDG_RUNTIME_DIR", host.path("work/runtime"));
+    host.script(
+        "bin/rpm-ostree",
+        "printf '%s\\n' '{\"deployments\":[{\"booted\":true,\"requested-packages\":[],\"requested-local-packages\":[],\"requested-base-removals\":[]}]}'",
+    );
+    host.script("bin/python3", "printf 'Python 3.12.0\\n'");
+    host.script("bin/node", "printf 'v22.1.0\\n'");
+    host.script("bin/systemctl", "printf '[]\\n'");
+    let flags = [
+        "--include",
+        "rpm-ostree",
+        "--include",
+        "python",
+        "--include",
+        "node",
+        "--include",
+        "user-services",
+    ];
+    let captured = acquire(&scan_args(&flags), host.env(), &registry()).unwrap();
+    assert_eq!(
+        captured.evidence.len(),
+        4,
+        "every stable fixed provider proves its scope"
+    );
+
+    let mut including_directories = flags.to_vec();
+    including_directories.extend(["--include", "directories"]);
+    let expanded = acquire(&scan_args(&including_directories), host.env(), &registry()).unwrap();
+    let report = Report::new(&captured.projection, &captured.reasons);
+    let root = host.path("");
+    let saved = Writer::open_at(store(&root))
+        .unwrap()
+        .publish(
+            &captured.projection,
+            &report,
+            &captured.evidence,
+            Target::LocalUnassigned {},
+            None,
+        )
+        .unwrap();
+    let reader = Reader::open_at(store(&root)).unwrap();
+    let stored = reader.read_capture(&saved.id).unwrap();
+    assert_eq!(stored.evidence, captured.evidence);
+    for (at, proof) in &captured.evidence {
+        assert_eq!(expanded.evidence.get(at), Some(proof));
+    }
+    let rendered = super::report::Listing::new(&reader.catalog)
+        .unwrap()
+        .render(crate::cli::ScanFormat::Json)
+        .unwrap();
+    assert!(!rendered.contains("work/runtime"));
+    let json: Value = serde_json::from_str(&rendered).unwrap();
+    assert_eq!(json["last_complete"].as_array().unwrap().len(), 4);
+}
+
+#[test]
+fn provider_scope_runtime_relocation_and_ambiguous_choices() {
+    use crate::scan::tests::{scan_args, support::FakeHost};
+    use crate::scan::{acquire, registry};
+
+    let mut host = FakeHost::new();
+    host.script("bin/node", "printf 'v22.1.0\\n'");
+    host.script("work/alternate/node", "printf 'v22.1.0\\n'");
+    let at = CollectorScope {
+        collector: Collector::Node,
+        scope: LiveScope::System,
+    };
+    let collect = |host: &FakeHost| {
+        acquire(&scan_args(&["--include", "node"]), host.env(), &registry()).unwrap()
+    };
+    let original = collect(&host);
+    let before = &original.evidence[&at];
+    assert!(!super::valid_scope_proof(
+        CollectorScope {
+            collector: Collector::Python,
+            scope: LiveScope::System,
+        },
+        before,
+    ));
+    host.set(
+        "PATH",
+        std::env::join_paths([host.path("bin"), host.path("work/alternate")]).unwrap(),
+    );
+    let ambiguous = collect(&host);
+    assert!(ambiguous.evidence.is_empty());
+    assert_eq!(ambiguous.projection, original.projection);
+    host.set("PATH", host.path("work/alternate"));
+    let moved = collect(&host);
+    assert_ne!(&moved.evidence[&at], before);
+    assert_eq!(moved.projection, original.projection);
+    host.script("work/alternate/new-node", "printf 'v22.2.0\\n'");
+    fs::rename(
+        host.path("work/alternate/new-node"),
+        host.path("work/alternate/node"),
+    )
+    .unwrap();
+    let upgraded = collect(&host);
+    assert_eq!(upgraded.evidence, moved.evidence);
+    assert_ne!(upgraded.projection, moved.projection);
+}
+
+#[test]
+fn provider_scope_user_units_require_the_runtime_and_local_population() {
+    use crate::scan::tests::{scan_args, support::FakeHost};
+    use crate::scan::{acquire, registry};
+
+    let mut host = FakeHost::new();
+    host.script("bin/systemctl", "printf '[]\\n'");
+    fs::create_dir(host.path("work/runtime")).unwrap();
+    host.set("XDG_RUNTIME_DIR", host.path("work/runtime"));
+    let units = host.path("home/.config/systemd/user");
+    fs::create_dir_all(&units).unwrap();
+    let collect = |host: &FakeHost| {
+        acquire(
+            &scan_args(&["--include", "user-services"]),
+            host.env(),
+            &registry(),
+        )
+        .unwrap()
+    };
+    let original = collect(&host);
+    assert_eq!(original.evidence.len(), 1);
+    fs::rename(&units, host.path("work/previous-units")).unwrap();
+    fs::create_dir(&units).unwrap();
+    let moved = collect(&host);
+    assert_ne!(moved.evidence, original.evidence);
+    assert_eq!(moved.projection, original.projection);
+    host.set("XDG_RUNTIME_DIR", host.path("work/unknown-runtime"));
+    let unproven = collect(&host);
+    assert!(unproven.evidence.is_empty());
+    assert_eq!(unproven.projection, original.projection);
+}
+
+#[test]
+fn provider_scope_runtime_replaced_during_collection_preserves_last_complete() {
+    use crate::scan::tests::{scan_args, support::FakeHost};
+    use crate::scan::{acquire, registry};
+
+    let host = FakeHost::new();
+    host.script("bin/node", "printf 'v22.1.0\\n'");
+    host.script("work/replacement/node", "printf 'v22.1.0\\n'");
+    let args = scan_args(&["--include", "node"]);
+    let specs = registry();
+    let capture = || acquire(&args, host.env(), &specs).unwrap();
+    let save = |capture: &crate::scan::CapturedScan| {
+        let report = Report::new(&capture.projection, &capture.reasons);
+        Writer::open_at(store(&host.path("")))
+            .unwrap()
+            .publish(
+                &capture.projection,
+                &report,
+                &capture.evidence,
+                Target::LocalUnassigned {},
+                None,
+            )
+            .unwrap()
+    };
+    let original = save(&capture());
+    let actual = host.path("bin");
+    let previous = host.path("work/previous");
+    let replacement = host.path("work/replacement");
+    let calls = host.path("calls/node");
+    host.script(
+        "bin/node",
+        &format!(
+            "printf 'called\\n' >> '{}'
+             /bin/mv '{}' '{}' && /bin/mv '{}' '{}' || exit 1
+             printf 'v22.1.0\\n'",
+            calls.display(),
+            actual.display(),
+            previous.display(),
+            replacement.display(),
+            actual.display(),
+        ),
+    );
+    let changed = capture();
+    let at = CollectorScope {
+        collector: Collector::Node,
+        scope: LiveScope::System,
+    };
+    assert_eq!(
+        changed.projection.coverage[&at].status,
+        CoverageStatus::Partial
+    );
+    assert!(changed.reasons[&at].contains(&CoverageReason::UnstableObservation));
+    assert!(changed.evidence.is_empty());
+    assert_eq!(host.calls("node").as_deref(), Some("called\n"));
+    let incomplete = save(&changed);
+    assert_ne!(original.id, incomplete.id);
+    let reader = Reader::open_at(store(&host.path(""))).unwrap();
+    let rendered = super::report::Listing::new(&reader.catalog)
+        .unwrap()
+        .render(crate::cli::ScanFormat::Json)
+        .unwrap();
+    let json: Value = serde_json::from_str(&rendered).unwrap();
+    assert_eq!(
+        json["last_complete"][0]["reference"],
+        format!("id:{}", original.id)
+    );
+}
+
+#[test]
 fn last_complete_tracks_empty_proven_scope() {
     use crate::scan::{Budget, ScanEnv, registry};
     use std::time::Duration;

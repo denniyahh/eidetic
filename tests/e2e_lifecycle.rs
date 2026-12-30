@@ -11342,7 +11342,7 @@ fn test_typesafe_skips_project_only_agent_rules() {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    /// Answers TypeSafe requests with HTTP 200 and counts every contact except GET probes.
+    /// Answers TypeSafe requests with HTTP 200 and counts POSTs to any path.
     fn serve(
         listener: TcpListener,
         body: String,
@@ -11378,7 +11378,7 @@ fn test_typesafe_skips_project_only_agent_rules() {
                 let mut request = BufReader::new(stream);
                 let mut line = String::new();
                 let is_typesafe = is_typesafe_request(&mut request, &mut line);
-                if !line.starts_with("GET ") {
+                if line.starts_with("POST ") {
                     connections += 1;
                 }
                 if !is_typesafe {
@@ -11414,18 +11414,26 @@ fn test_typesafe_skips_project_only_agent_rules() {
         UnreadableState,
     }
     let body = typesafe_choice_reply("policy_shift", 0.95, [0.025, 0.025, 0.95]).to_string();
-    // The zero-contact assertion must ignore a GET probe but still see a POST
-    // sent to an unexpected path.
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    queue_unrelated_loopback_request(&listener);
-    let mut unexpected = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    unexpected
-        .write_all(b"POST /alternate HTTP/1.1\r\nHost: localhost\r\n\r\n")
-        .unwrap();
-    let (done, server) = serve(listener, body.clone());
-    done.send(()).unwrap();
-    assert_eq!(server.join().unwrap(), 1, "unexpected POST was not counted");
+    // Exercise each connection separately so one miscount cannot hide another.
+    for (request, expected_count) in [
+        ("", 0),
+        ("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", 0),
+        ("HEAD / HTTP/1.1\r\nHost: localhost\r\n\r\n", 0),
+        ("POST /alternate HTTP/1.1\r\nHost: localhost\r\n\r\n", 1),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut peer = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        peer.write_all(request.as_bytes()).unwrap();
+        drop(peer);
+        let (done, server) = serve(listener, body.clone());
+        done.send(()).unwrap();
+        assert_eq!(
+            server.join().unwrap(),
+            expected_count,
+            "request {request:?}"
+        );
+    }
 
     let scanner_fixture = cli_token();
     for row in [

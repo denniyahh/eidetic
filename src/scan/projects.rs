@@ -3,10 +3,13 @@
 //! Only names are read. A project is written by someone else, so no file is opened and no link
 //! is followed.
 
+use super::coverage::scope::{
+    DirectoryIdentity, MAX_PROJECT_ROOTS, ProjectRoot, ScopeEvidence, Stability,
+};
 use super::host::{FileIssue, Reasons};
 use super::{
     Budget, Collected, Collector, CollectorScope, CollectorSpec, CoverageReason, IdRule, ItemClass,
-    LiveScope, LiveState, RawId, RawItem, ScanEnv, presence,
+    LiveScope, LiveState, RawId, RawItem, ScanEnv, ScopeWork, collect_scope, presence,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -49,6 +52,7 @@ const MAX_DEPTH: usize = 4;
 
 /// How many entries below all roots together are examined.
 const MAX_WALK_ENTRIES: usize = 20_000;
+const MAX_ROOT_PROBES: usize = 8 * MAX_PROJECT_ROOTS + 16;
 
 pub(super) const SPECS: &[CollectorSpec] = &[CollectorSpec {
     at: PROJECTS_AT,
@@ -69,21 +73,53 @@ pub(super) fn validate_roots(roots: &[PathBuf]) -> Result<Vec<PathBuf>, &'static
 }
 
 fn projects(env: &ScanEnv, budget: &Budget, max_entries: usize) -> Collected {
+    projects_with(env, budget, max_entries, || {})
+}
+
+fn projects_with(
+    env: &ScanEnv,
+    budget: &Budget,
+    max_entries: usize,
+    mut after_walk: impl FnMut(),
+) -> Collected {
+    let mut entries_left = max_entries;
+    let mut work = ScopeWork::new(budget, max_entries.saturating_add(MAX_ROOT_PROBES));
+    collect_scope(&mut work, |work| {
+        projects_once(env, work, &mut entries_left, &mut after_walk)
+    })
+}
+
+fn projects_once(
+    env: &ScanEnv,
+    work: &mut ScopeWork<'_>,
+    entries_left: &mut usize,
+    after_walk: &mut impl FnMut(),
+) -> (Collected, Stability) {
     let chosen = match &env.roots {
         Ok(chosen) => chosen,
-        Err(reason) => return Collected::failed(*reason),
+        Err(reason) => return (Collected::failed(*reason), Stability::Unproven),
     };
-    let home = match real_home(env) {
+    let home = match real_home(env, work) {
         Ok(home) => home,
-        Err(reason) => return Collected::failed(reason),
+        Err(reason @ (CoverageReason::LimitReached | CoverageReason::TimedOut)) => {
+            return (
+                Collected::partial(Vec::new(), [reason]),
+                Stability::Unproven,
+            );
+        }
+        Err(reason) => return (Collected::failed(reason), Stability::Unproven),
     };
 
     let mut reasons = Reasons::new();
     let mut roots = BTreeSet::new();
     for root in chosen {
-        match usable_root(root, &home) {
+        match usable_root(root, &home, work) {
             Ok(root) => {
                 roots.insert(root);
+            }
+            Err(reason @ (CoverageReason::LimitReached | CoverageReason::TimedOut)) => {
+                reasons.insert(reason);
+                break;
             }
             Err(reason) => {
                 reasons.insert(reason);
@@ -94,11 +130,12 @@ fn projects(env: &ScanEnv, budget: &Budget, max_entries: usize) -> Collected {
         && roots.is_empty()
         && !reasons.contains(&CoverageReason::RootTooBroad)
     {
-        return Collected::failed(reason);
+        return (Collected::failed(reason), Stability::Unproven);
     }
 
-    let labels = Labels::new(home, &roots);
-    let items = find_manifests(&roots, budget, max_entries, &mut reasons)
+    let labels = Labels::new(home.clone(), &roots);
+    let before = evidence(&home, &roots, work, &mut reasons);
+    let items = find_manifests(&roots, work, entries_left, &mut reasons)
         .into_iter()
         .map(|(path, manifest)| RawItem {
             at: PROJECTS_AT,
@@ -110,11 +147,73 @@ fn projects(env: &ScanEnv, budget: &Budget, max_entries: usize) -> Collected {
             },
         })
         .collect();
-    if reasons.is_empty() {
+    after_walk();
+    let stability = match real_home(env, work) {
+        Ok(current_home) if current_home == home => {
+            let after = evidence(&home, &roots, work, &mut reasons);
+            ScopeEvidence::settle(before, after)
+        }
+        Ok(_) => Stability::Changed,
+        Err(reason) => {
+            reasons.insert(reason);
+            Stability::Unproven
+        }
+    };
+    let result = if reasons.is_empty() {
         Collected::complete(items)
     } else {
         Collected::partial(items, reasons)
+    };
+    (result, stability)
+}
+
+fn evidence(
+    home: &Path,
+    roots: &BTreeSet<PathBuf>,
+    work: &mut ScopeWork<'_>,
+    reasons: &mut Reasons,
+) -> Option<ScopeEvidence> {
+    if !cfg!(target_os = "linux") || roots.is_empty() || roots.len() > MAX_PROJECT_ROOTS {
+        return None;
     }
+    match read_evidence(home, roots, work) {
+        Ok(proof) => Some(proof),
+        Err(reason) => {
+            reasons.insert(reason);
+            None
+        }
+    }
+}
+
+fn read_evidence(
+    home: &Path,
+    roots: &BTreeSet<PathBuf>,
+    work: &mut ScopeWork<'_>,
+) -> Result<ScopeEvidence, CoverageReason> {
+    let mut identity = |path: &Path| {
+        work.take()?;
+        let meta = fs::symlink_metadata(path)
+            .map_err(|error| FileIssue::from(error).directory_reason())?;
+        DirectoryIdentity::from_metadata(&meta).ok_or(CoverageReason::ItemsUnreadable)
+    };
+    let home_identity = identity(home)?;
+    let indexes: BTreeMap<_, _> = roots
+        .iter()
+        .enumerate()
+        .map(|(index, root)| (root.as_path(), index))
+        .collect();
+    let mut evidence = Vec::with_capacity(roots.len());
+    for root in roots {
+        evidence.push(ProjectRoot {
+            identity: identity(root)?,
+            parent: root
+                .ancestors()
+                .skip(1)
+                .find_map(|ancestor| indexes.get(ancestor).copied()),
+            home_label: root.starts_with(home),
+        });
+    }
+    Ok(ScopeEvidence::projects(home_identity, evidence))
 }
 
 /// The home without links. Fedora Atomic reaches `/var/home` through one.
@@ -122,9 +221,11 @@ fn projects(env: &ScanEnv, budget: &Budget, max_entries: usize) -> Collected {
 /// Without it, it is unknown whether a root is the home or contains it. This runs in the
 /// collector and not when the scan starts, because a stalled home must cost only the collectors
 /// that use it.
-fn real_home(env: &ScanEnv) -> Result<PathBuf, CoverageReason> {
+fn real_home(env: &ScanEnv, work: &mut ScopeWork<'_>) -> Result<PathBuf, CoverageReason> {
     let home = env.home.as_ref().ok_or(CoverageReason::HomeUnknown)?;
+    work.take()?;
     let home = fs::canonicalize(home).map_err(|error| presence::home_reason(&error))?;
+    work.take()?;
     if home.is_dir() {
         Ok(home)
     } else {
@@ -134,12 +235,18 @@ fn real_home(env: &ScanEnv) -> Result<PathBuf, CoverageReason> {
 
 /// The real path of a root. The home directory and everything above it is refused, because a
 /// walk from there would collect private paths.
-fn usable_root(root: &Path, home: &Path) -> Result<PathBuf, CoverageReason> {
+fn usable_root(
+    root: &Path,
+    home: &Path,
+    work: &mut ScopeWork<'_>,
+) -> Result<PathBuf, CoverageReason> {
     let unreadable = |error: io::Error| FileIssue::from(error).directory_reason();
+    work.take()?;
     let root = fs::canonicalize(root).map_err(unreadable)?;
     if home.starts_with(&root) {
         return Err(CoverageReason::RootTooBroad);
     }
+    work.take()?;
     fs::read_dir(&root).map_err(unreadable)?;
     Ok(root)
 }
@@ -148,39 +255,47 @@ fn usable_root(root: &Path, home: &Path) -> Result<PathBuf, CoverageReason> {
 /// root is walked, because an inner root reaches deeper than the root around it.
 fn find_manifests(
     roots: &BTreeSet<PathBuf>,
-    budget: &Budget,
-    max_entries: usize,
+    work: &mut ScopeWork<'_>,
+    entries_left: &mut usize,
     reasons: &mut Reasons,
 ) -> BTreeMap<PathBuf, &'static str> {
     let mut found = BTreeMap::new();
-    let entries = roots.iter().flat_map(|root| {
-        WalkDir::new(root)
+    'roots: for root in roots {
+        let mut entries = WalkDir::new(root)
             .follow_links(false)
+            .follow_root_links(false)
             // Leaves out the root itself, which is searched whatever its name is.
             .min_depth(1)
             .max_depth(MAX_DEPTH)
             .same_file_system(true)
-            .sort_by_file_name()
-            .into_iter()
-            .filter_entry(|entry| !is_skipped(entry))
-    });
-    for (index, entry) in entries.enumerate() {
-        if index == max_entries {
-            reasons.insert(CoverageReason::LimitReached);
-            break;
-        }
-        if let Err(reason) = budget.allow(Duration::MAX) {
-            reasons.insert(reason);
-            break;
-        }
-        match entry {
-            Ok(entry) => {
-                if let Some(manifest) = manifest(&entry) {
-                    found.insert(entry.into_path(), manifest);
-                }
+            .into_iter();
+        loop {
+            if let Err(reason) = work.take() {
+                reasons.insert(reason);
+                break 'roots;
             }
-            Err(_) => {
-                reasons.insert(CoverageReason::ItemsUnreadable);
+            let Some(entry) = entries.next() else {
+                break;
+            };
+            if *entries_left == 0 {
+                reasons.insert(CoverageReason::LimitReached);
+                break 'roots;
+            }
+            *entries_left -= 1;
+            match entry {
+                Ok(entry) if is_skipped(&entry) => {
+                    if entry.depth() < MAX_DEPTH {
+                        entries.skip_current_dir();
+                    }
+                }
+                Ok(entry) => {
+                    if let Some(manifest) = manifest(&entry) {
+                        found.insert(entry.into_path(), manifest);
+                    }
+                }
+                Err(_) => {
+                    reasons.insert(CoverageReason::ItemsUnreadable);
+                }
             }
         }
     }

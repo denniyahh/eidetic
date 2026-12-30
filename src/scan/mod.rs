@@ -17,6 +17,7 @@ mod tests;
 mod tools;
 mod units;
 
+use self::coverage::scope::Stability;
 use self::coverage::{Collected, CoverageReason};
 use self::engine::{Budget, SETTLE_GRACE};
 use self::plan::Selection;
@@ -172,9 +173,52 @@ pub(super) struct CollectorSpec {
     collect: fn(&ScanEnv, &Budget) -> Collected,
 }
 
-/// For collectors that only look at paths. They ignore the budget, and the engine stops
-/// waiting for them.
+/// The deadline for the fixed paths below home, including an instability retry.
 const PATH_LIMIT: Duration = Duration::from_secs(5);
+
+/// Filesystem work and the original collector deadline carry over to a retry.
+struct ScopeWork<'a> {
+    budget: &'a Budget,
+    remaining: usize,
+}
+
+impl<'a> ScopeWork<'a> {
+    fn new(budget: &'a Budget, remaining: usize) -> Self {
+        Self { budget, remaining }
+    }
+
+    fn check(&self) -> Result<(), CoverageReason> {
+        self.budget.allow(Duration::MAX)?;
+        if self.remaining == 0 {
+            return Err(CoverageReason::LimitReached);
+        }
+        Ok(())
+    }
+
+    fn take(&mut self) -> Result<(), CoverageReason> {
+        self.check()?;
+        self.remaining -= 1;
+        Ok(())
+    }
+}
+
+fn collect_scope(
+    work: &mut ScopeWork<'_>,
+    mut attempt: impl FnMut(&mut ScopeWork<'_>) -> (Collected, Stability),
+) -> Collected {
+    let (result, stability) = attempt(work);
+    match stability {
+        Stability::Proven(evidence) => result.with_evidence(evidence),
+        Stability::Unproven => result,
+        Stability::Changed if work.check().is_ok() => {
+            let (result, stability) = attempt(work);
+            // Only a stable retry supplies items. The witnessed change still
+            // prevents this capture from replacing its last complete result.
+            result.unstable(matches!(stability, Stability::Proven(_)))
+        }
+        Stability::Changed => result.unstable(false),
+    }
+}
 
 /// Every known collector and scope pair.
 fn registry() -> Vec<CollectorSpec> {
@@ -182,12 +226,12 @@ fn registry() -> Vec<CollectorSpec> {
         CollectorSpec {
             at: presence::CONFIG_AT,
             limit: PATH_LIMIT,
-            collect: |env, _| presence::config(env),
+            collect: presence::config,
         },
         CollectorSpec {
             at: presence::DIRECTORIES_AT,
             limit: PATH_LIMIT,
-            collect: |env, _| presence::directories(env),
+            collect: presence::directories,
         },
     ];
     [

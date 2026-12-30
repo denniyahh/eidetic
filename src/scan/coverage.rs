@@ -7,6 +7,9 @@ use super::{CoverageStatus, RawItem};
 use serde::{Serialize, Serializer};
 use std::collections::BTreeSet;
 
+#[path = "history/scope.rs"]
+pub(super) mod scope;
+
 /// Why a scope is not complete. A reason is one fixed word, so it cannot carry a path or a
 /// system message. The declaration order is the order in a report.
 #[derive(Clone, Copy, Debug, serde::Deserialize, Eq, Ord, PartialEq, PartialOrd)]
@@ -85,6 +88,7 @@ pub(super) struct Collected {
     status: CoverageStatus,
     reasons: BTreeSet<CoverageReason>,
     items: Vec<RawItem>,
+    evidence: Option<scope::ScopeEvidence>,
 }
 
 impl Collected {
@@ -93,6 +97,7 @@ impl Collected {
             status: CoverageStatus::Complete,
             reasons: BTreeSet::new(),
             items,
+            evidence: None,
         }
     }
 
@@ -104,6 +109,7 @@ impl Collected {
             status: CoverageStatus::Partial,
             reasons: reasons.into_iter().collect(),
             items,
+            evidence: None,
         }
     }
 
@@ -124,7 +130,28 @@ impl Collected {
             status,
             reasons: BTreeSet::from([reason]),
             items: Vec::new(),
+            evidence: None,
         }
+    }
+
+    pub(super) fn with_evidence(mut self, evidence: scope::ScopeEvidence) -> Self {
+        self.evidence = Some(evidence);
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn take_evidence(&mut self) -> Option<scope::ScopeEvidence> {
+        self.evidence.take()
+    }
+
+    pub(super) fn unstable(mut self, keep_items: bool) -> Self {
+        if !keep_items {
+            self.items.clear();
+        }
+        self.status = CoverageStatus::Partial;
+        self.reasons.insert(CoverageReason::UnstableObservation);
+        self.evidence = None;
+        self
     }
 
     pub(super) fn into_parts(self) -> (CoverageStatus, BTreeSet<CoverageReason>, Vec<RawItem>) {

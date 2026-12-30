@@ -2,6 +2,8 @@
 //! until projection has screened it.
 mod report;
 mod store;
+#[cfg(test)]
+mod tests;
 
 use super::report::{Report, Summary};
 use super::{

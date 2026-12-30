@@ -641,11 +641,91 @@ mod tests {
         }
     }
 
+    fn serve_curl_fixture(
+        listener: std::net::TcpListener,
+        timeout: std::time::Duration,
+    ) -> std::io::Result<String> {
+        use std::io::{Error, ErrorKind, Read, Write};
+        use std::time::{Duration, Instant};
+
+        listener.set_nonblocking(true)?;
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            let (mut stream, _) = match listener.accept() {
+                Ok(connection) => connection,
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            stream.set_nonblocking(false)?;
+            stream.set_write_timeout(Some(Duration::from_secs(1)))?;
+            let connection_deadline = deadline.min(Instant::now() + Duration::from_secs(1));
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 4096];
+            while Instant::now() < connection_deadline && request.len() < 16 * 1024 {
+                let remaining = connection_deadline.saturating_duration_since(Instant::now());
+                stream.set_read_timeout(Some(remaining.max(Duration::from_millis(1))))?;
+                let size = match stream.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(size) => size,
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            ErrorKind::WouldBlock
+                                | ErrorKind::TimedOut
+                                | ErrorKind::ConnectionReset
+                        ) =>
+                    {
+                        break;
+                    }
+                    Err(error) => return Err(error),
+                };
+                request.extend_from_slice(&chunk[..size]);
+                if request.contains(&b'\n') && !request.starts_with(b"POST / ") {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    break;
+                }
+                if let Ok(text) = std::str::from_utf8(&request)
+                    && let Some(split) = text.find("\r\n\r\n")
+                {
+                    let length = text[..split]
+                        .lines()
+                        .find_map(|line| line.strip_prefix("Content-Length: "))
+                        .and_then(|length| length.trim().parse::<usize>().ok());
+                    if length.is_some_and(|length| request.len() - split - 4 >= length) {
+                        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")?;
+                        return String::from_utf8(request)
+                            .map_err(|error| Error::new(ErrorKind::InvalidData, error));
+                    }
+                }
+            }
+        }
+        Err(Error::new(ErrorKind::TimedOut, "missing curl fixture POST"))
+    }
+
+    #[test]
+    fn test_curl_fixture_times_out_without_expected_post() {
+        use std::io::{ErrorKind, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut probe = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        probe
+            .write_all(b"POST /alternate HTTP/1.1\r\n\r\n")
+            .unwrap();
+        let error = serve_curl_fixture(listener, std::time::Duration::from_millis(100))
+            .expect_err("an unrelated POST cannot satisfy the fixture");
+        assert_eq!(error.kind(), ErrorKind::TimedOut);
+    }
+
     /// Real curl parses the config: the received header and body equal the inputs,
     /// including quotes, backslashes and newlines.
     #[test]
     fn test_curl_config_round_trips_through_curl() {
-        use std::io::{BufRead, BufReader, Read, Write};
+        use std::io::Write;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let mut probe = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -655,47 +735,16 @@ mod tests {
         drop(probe);
         let body = r#"{"state":{"code":"say \"hi\"\\n","path":"C:\\x"},"raw":"tab\there"}"#;
         let server = std::thread::spawn(move || {
-            let (mut stream, mut request) = loop {
-                let (stream, _) = listener.accept().unwrap();
-                let timeout = Some(std::time::Duration::from_secs(5));
-                stream.set_read_timeout(timeout).unwrap();
-                stream.set_write_timeout(timeout).unwrap();
-                let mut stream = BufReader::new(stream);
-                let mut line = Vec::new();
-                if stream.read_until(b'\n', &mut line).is_ok() && line.starts_with(b"POST / ") {
-                    break (stream, line);
-                }
-                let _ = stream.get_mut().write_all(
-                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                );
-            };
-            let mut buf = [0u8; 4096];
-            loop {
-                let n = stream.read(&mut buf).unwrap_or(0);
-                if n == 0 {
-                    break;
-                }
-                request.extend_from_slice(&buf[..n]);
-                let text = String::from_utf8_lossy(&request);
-                if let Some(split) = text.find("\r\n\r\n") {
-                    let length = text[..split]
-                        .lines()
-                        .find_map(|l| l.strip_prefix("Content-Length: "))
-                        .and_then(|v| v.trim().parse::<usize>().ok())
-                        .unwrap_or(0);
-                    if request.len() >= split + 4 + length {
-                        break;
-                    }
-                }
-            }
-            let _ = stream
-                .get_mut()
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
-            String::from_utf8(request).unwrap()
+            serve_curl_fixture(listener, std::time::Duration::from_secs(5))
         });
         let mut child = Command::new("curl")
             .args([
-                "-s",
+                "-q",
+                "--silent",
+                "--show-error",
+                "--fail",
+                "--noproxy",
+                "*",
                 "--max-time",
                 "15",
                 "-X",
@@ -714,8 +763,9 @@ mod tests {
             .unwrap()
             .write_all(curl_config("k3y\"x", body).as_bytes())
             .unwrap();
-        assert!(child.wait().unwrap().success());
-        let request = server.join().unwrap();
+        let status = child.wait().unwrap();
+        let request = server.join().unwrap().expect("receive curl fixture POST");
+        assert!(status.success());
         let (head, received) = request.split_once("\r\n\r\n").unwrap();
         assert!(head.contains("Authorization: Bearer k3y\"x"), "{head}");
         assert_eq!(received, body);

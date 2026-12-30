@@ -50,9 +50,9 @@
     }
   ],
   "next": {
-    "command": "/gsd-progress --next",
-    "label": "Advance to the next step (plan phase 9)",
-    "reason": "Phase 5 of 9 — needs a plan"
+    "command": "$gsd-progress --next",
+    "label": "Advance to the next step",
+    "reason": "Phase 5 of 9 · 44% · planned"
   },
-  "updated_at": "2026-12-25T13:07:35.542Z"
+  "updated_at": "2026-12-30T15:47:43.472Z"
 }

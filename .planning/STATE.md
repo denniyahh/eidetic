@@ -6,10 +6,10 @@ current_phase: 09
 current_phase_name: Snapshots and history
 status: planned
 stopped_at: Phase 9 context gathered
-last_updated: "2026-12-30T15:47:43.435Z"
+last_updated: "2026-12-30T15:49:05.746Z"
 last_activity: 2026-12-25
 last_activity_desc: Phase 08 complete, transitioned to Phase 9
-state_head: 95266c95adcf8be5655b5e651fe6f0b2620f9ec9
+state_head: c56664e7b78dd41b9602cbdb2f843ed9f940e581
 progress:
   total_phases: 9
   completed_phases: 4
@@ -126,6 +126,7 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 09]: [auto] Compare retained evidence and captured provenance — A4 and A5 require durable evidence and a stable comparison after later scans and edits.
 - [Phase 09]: [auto] Use disposable stores and deterministic fault controls — Repeatable fixtures exercise recovery without retaining operator inventory or relying on timing luck.
 - [Phase 09]: [auto] Track issue #20 independently and retain legacy-name reads — The sync override publication path is outside snapshot history, and removing legacy reads changes an existing compatibility contract.
+- [Phase 09]: [auto] Correct the Phase 9 nextest module selectors — Projects, tools and packages declare tests under their production modules, so the original independently required filters could match no tests.
 
 ### Quick Tasks Completed
 

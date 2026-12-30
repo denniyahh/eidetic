@@ -1,7 +1,8 @@
 //! The catalog rename is the sole publication point. Writers cooperate via
 //! a separate stable lock. A body without a catalog entry is never visible.
 use super::{
-    Capture, INCOMPATIBLE, INVALID, LIMIT, Report, ScanProjection, Snapshot, Target, VERSION,
+    Capture, INCOMPATIBLE, INVALID, LIMIT, Report, ScanProjection, Target, VERSION,
+    codec::{self, StoredSnapshot},
     valid_id,
 };
 use serde::{Deserialize, Serialize};
@@ -62,7 +63,7 @@ impl Catalog {
     }
 }
 
-struct Store {
+pub(super) struct Store {
     root: PathBuf,
     owner: u32,
 }
@@ -71,8 +72,12 @@ impl Store {
     fn resolve() -> Result<Self, &'static str> {
         let dirs = directories::BaseDirs::new().ok_or(IO)?;
         let state = dirs.state_dir().filter(|p| p.is_absolute()).ok_or(IO)?;
+        Self::at(state.join("eidetic/history"))
+    }
+
+    pub(super) fn at(root: PathBuf) -> Result<Self, &'static str> {
         Ok(Self {
-            root: state.join("eidetic/history"),
+            root,
             owner: fs::metadata("/proc/self").map_err(|_| IO)?.uid(),
         })
     }
@@ -119,8 +124,16 @@ impl Store {
         }
         let file = File::open(path).map_err(|_| IO)?;
         let opened = file.metadata().map_err(|_| IO)?;
-        if opened.ino() != meta.ino() || opened.dev() != meta.dev() {
+        if !opened.is_file()
+            || opened.mode() & 0o7777 != 0o600
+            || opened.uid() != self.owner
+            || opened.ino() != meta.ino()
+            || opened.dev() != meta.dev()
+        {
             return Err(INVALID);
+        }
+        if opened.len() > limit {
+            return Err(LIMIT);
         }
         let mut bytes = Vec::new();
         file.take(limit + 1)
@@ -162,15 +175,49 @@ impl Store {
 }
 
 /// Readers never initialize the store or acquire a writer lock.
-pub(super) fn load() -> Result<Catalog, &'static str> {
-    let store = Store::resolve()?;
-    for dir in [store.root.parent().ok_or(IO)?, &store.root] {
-        if store.check(dir, true)?.is_none() {
-            return Ok(Catalog::empty());
-        }
+pub(super) struct Reader {
+    store: Store,
+    pub(super) catalog: Catalog,
+}
+
+impl Reader {
+    pub(super) fn open() -> Result<Self, &'static str> {
+        Self::open_at(Store::resolve()?)
     }
-    store.check(&store.root.join(LOCK), false)?;
-    Ok(store.catalog()?.unwrap_or_else(Catalog::empty))
+
+    pub(super) fn open_at(store: Store) -> Result<Self, &'static str> {
+        let parent = store.root.parent().ok_or(IO)?;
+        if store.check(parent, true)?.is_none() || store.check(&store.root, true)?.is_none() {
+            return Ok(Self {
+                store,
+                catalog: Catalog::empty(),
+            });
+        }
+        store.check(&store.root.join(LOCK), false)?;
+        let catalog = store.catalog()?.unwrap_or_else(Catalog::empty);
+        Ok(Self { store, catalog })
+    }
+
+    #[allow(
+        dead_code,
+        reason = "The following plan connects stored evidence to selectors"
+    )]
+    pub(super) fn read_capture(&self, id: &str) -> Result<StoredSnapshot, &'static str> {
+        let entry = self
+            .catalog
+            .captures
+            .iter()
+            .find(|entry| entry.id == id)
+            .ok_or("history.unknown-id")?;
+        self.store
+            .check(&self.store.root.join(BODIES), true)?
+            .ok_or(INVALID)?;
+        let bytes = self
+            .store
+            .read(&self.store.body(&entry.id), MAX_BODY)?
+            .ok_or(INVALID)?;
+        codec::decode(&bytes, entry)
+    }
 }
 
 fn sync(dir: &Path) -> Result<(), &'static str> {
@@ -240,7 +287,10 @@ pub(super) struct Writer {
 
 impl Writer {
     pub(super) fn open() -> Result<Self, String> {
-        let store = Store::resolve()?;
+        Self::open_at(Store::resolve()?)
+    }
+
+    pub(super) fn open_at(store: Store) -> Result<Self, String> {
         let app = store.root.parent().ok_or(IO)?;
         let state = app.parent().ok_or(IO)?;
         // Sync each newly created ancestor as well as the managed directories.
@@ -328,7 +378,7 @@ impl Writer {
             summary: report.summary.clone(),
         };
         capture.validate()?;
-        let body = stage(temp, &Snapshot::new(&capture, scan, report), MAX_BODY)?;
+        let body = stage(temp, &codec::encode(&capture, scan, report), MAX_BODY)?;
         self.catalog.captures.push(capture.clone());
         body.persist_noclobber(self.store.body(&capture.id))
             .map_err(|_| IO)?;

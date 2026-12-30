@@ -1,18 +1,14 @@
 //! Local, opt-in observation history. No collector output crosses this boundary
 //! until projection has screened it.
+mod codec;
 mod report;
 mod store;
 #[cfg(test)]
 mod tests;
 
 use super::report::{Report, Summary};
-use super::{
-    CollectorScope, CoverageReason, CoverageStatus, LiveState, ScanArgs, ScanEnv, ScanFormat,
-    ScanProjection, acquire, registry,
-};
-use crate::records::live::LiveKey;
+use super::{ScanArgs, ScanEnv, ScanFormat, ScanProjection, acquire, registry};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 use std::io::Write;
 
 const VERSION: u16 = 1;
@@ -94,67 +90,12 @@ impl Capture {
             || !matches!(scopes, Some(1..=128))
             || s.items > 1_000_000
             || s.withheld > 1_000_000
+            || (s.items > 0 && s.complete == 0 && s.partial == 0)
+            || (s.withheld > 0 && s.partial == 0)
         {
             return Err(INVALID);
         }
         self.target.validate()
-    }
-}
-
-#[derive(Serialize)]
-struct Snapshot<'a> {
-    version: u16,
-    capture: &'a Capture,
-    coverage: Vec<Coverage<'a>>,
-    items: Vec<Item<'a>>,
-}
-
-#[derive(Serialize)]
-struct Coverage<'a> {
-    at: CollectorScope,
-    status: CoverageStatus,
-    reasons: &'a BTreeSet<CoverageReason>,
-    withheld_identities: usize,
-    withheld_values: usize,
-    duplicate_identities: usize,
-}
-
-#[derive(Serialize)]
-struct Item<'a> {
-    key: &'a LiveKey,
-    state: &'a LiveState,
-}
-
-impl<'a> Snapshot<'a> {
-    fn new(capture: &'a Capture, scan: &'a ScanProjection, report: &'a Report<'_>) -> Self {
-        // Report rows follow projection order and include post-screening reason codes.
-        let coverage = scan
-            .coverage
-            .iter()
-            .zip(&report.coverage)
-            .map(|((&at, outcome), row)| Coverage {
-                at,
-                status: outcome.status,
-                reasons: &row.reasons,
-                withheld_identities: outcome.withheld_identities,
-                withheld_values: outcome.withheld_values,
-                duplicate_identities: outcome.duplicate_identities,
-            })
-            .collect();
-        let items = scan
-            .items
-            .iter()
-            .map(|item| Item {
-                key: &item.key,
-                state: &item.state,
-            })
-            .collect();
-        Self {
-            version: VERSION,
-            capture,
-            coverage,
-            items,
-        }
     }
 }
 
@@ -173,8 +114,8 @@ struct Response<'a> {
 }
 
 pub(super) fn list(format: ScanFormat, writer: &mut dyn Write) -> Result<(), &'static str> {
-    let catalog = store::load()?;
-    let rendered = report::Listing::new(&catalog).render(format)?;
+    let reader = store::Reader::open()?;
+    let rendered = report::Listing::new(&reader.catalog).render(format)?;
     writer
         .write_all(rendered.as_bytes())
         .and_then(|()| writer.flush())

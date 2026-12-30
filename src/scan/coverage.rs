@@ -9,7 +9,8 @@ use std::collections::BTreeSet;
 
 /// Why a scope is not complete. A reason is one fixed word, so it cannot carry a path or a
 /// system message. The declaration order is the order in a report.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "kebab-case")]
 pub(super) enum CoverageReason {
     ProviderMissing,
     AccessDenied,

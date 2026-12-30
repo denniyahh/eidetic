@@ -72,6 +72,20 @@ fn valid_id(id: &str) -> bool {
     id.len() == 24 && id.bytes().all(|c| c.is_ascii_alphanumeric())
 }
 
+fn valid_baseline(name: &str) -> bool {
+    name.len() <= 64
+        && name
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+        && crate::sanitizer::Sanitizer::new()
+            .scan_bytes(name.as_bytes(), std::path::Path::new("history/baseline"))
+            .is_none()
+}
+
 impl Capture {
     fn validate(&self) -> Result<(), &'static str> {
         if self.representation_version != 2 || self.normalization_version != 2 {
@@ -122,7 +136,29 @@ pub(super) fn list(format: ScanFormat, writer: &mut dyn Write) -> Result<(), &'s
         .map_err(|_| "history.output-error")
 }
 
+pub(super) fn name_baseline(
+    name: &str,
+    reference: &str,
+    output: &mut dyn Write,
+) -> Result<(), String> {
+    if !valid_baseline(name) {
+        return Err("history.invalid-baseline".into());
+    }
+    let id = reference
+        .strip_prefix("id:")
+        .filter(|id| valid_id(id))
+        .ok_or("history.invalid-selector")?;
+    store::Writer::open_existing()?.name_baseline(name, id)?;
+    writeln!(output, "Named baseline:{name} id:{id}")
+        .and_then(|()| output.flush())
+        .map_err(|_| format!("history.saved-output-error id:{id}"))
+}
+
 pub(super) fn save(args: &ScanArgs, writer: &mut dyn Write) -> Result<(), String> {
+    let baseline = args.baseline.as_deref();
+    if baseline.is_some_and(|name| !valid_baseline(name)) {
+        return Err("history.invalid-baseline".into());
+    }
     let target = match args.profile_input.as_deref().zip(args.target.as_deref()) {
         Some((input, target)) => {
             let crate::profiles::HistoryPin {
@@ -142,10 +178,13 @@ pub(super) fn save(args: &ScanArgs, writer: &mut dyn Write) -> Result<(), String
     // Serialize collection as well as publication. The sequence records
     // observation order even if the wall clock moves backwards.
     let store = store::Writer::open()?;
+    if let Some(name) = baseline {
+        store.check_baseline_available(name)?;
+    }
     let env = ScanEnv::from_host().with_roots(&args.root)?;
     let scan = acquire(args, env, &registry())?;
     let report = Report::new(&scan.projection, &scan.reasons);
-    let capture = store.publish(&scan.projection, &report, target)?;
+    let capture = store.publish(&scan.projection, &report, target, baseline)?;
     let saved = Saved {
         id: &capture.id,
         reference: format!("id:{}", capture.id),

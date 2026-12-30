@@ -341,6 +341,10 @@ With `--format json`, a successful save returns a versioned object with `schema_
 
 `eidetic history list --format text|json` lists committed captures in increasing sequence order. JSON contains `schema_revision` and a `captures` array. Each row contains `id`, `reference`, `sequence`, `captured_at`, `target`, `digest`, and coverage totals in `summary`. An unassigned capture has the target kind `local-unassigned`. Captures can have the same digest and still have different references.
 
+`eidetic scan --save --baseline NAME` publishes a capture and its baseline name together. Use `eidetic history baseline NAME id:SNAPSHOT_ID` to name an existing capture. A name starts with an ASCII letter or digit and can contain up to 64 ASCII letters, digits, periods, underscores, or dashes. Names must pass the history sanitizer. An existing name keeps its original capture and a collision returns `history.baseline-exists`.
+
+History lists include baselines ordered by name. JSON includes a `baselines` array with `name`, `reference` in the form `baseline:NAME`, and the capture `id`. The referenced capture retains its original coverage totals, including any partial scopes.
+
 Listing an absent store returns an empty list without creating it or taking a lock. History errors use fixed diagnostic codes, such as `history.invalid` for an invalid store and `history.unsupported` on other platforms.
 
 ---

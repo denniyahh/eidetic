@@ -1702,6 +1702,17 @@ fn test_history_cli_names_partial_snapshots() {
 fn test_history_cli_baseline_collision_preserves_mapping() {
     let fixture = scan_root();
     let root = fixture.path();
+    scan_fake(root, "stub_bin", "node", "printf 'v22.1.0\\n'");
+    let absent = format!("id:{}", "0".repeat(24));
+    let pristine = snapshot_tree(root);
+    let missing = history_baseline(root, "safe", &absent);
+    assert_eq!(missing.stderr, b"history.unknown-id\n");
+    let mut unnamed_scan = scan_command(root);
+    unnamed_scan.args(["--baseline", "safe", "--include", "node"]);
+    let unnamed_scan = bounded_fixture_output(unnamed_scan);
+    assert_eq!(unnamed_scan.stderr, b"history.invalid-baseline-options\n");
+    assert_eq!(snapshot_tree(root), pristine);
+
     let first = save_directories(root);
     let second = save_directories(root);
     let first = first["saved"]["reference"].as_str().unwrap();
@@ -1727,7 +1738,6 @@ fn test_history_cli_baseline_collision_preserves_mapping() {
     assert!(output.stdout.is_empty());
     assert_eq!(output.stderr, b"history.baseline-exists\n");
 
-    let absent = format!("id:{}", "0".repeat(24));
     for (name, reference, expected) in [
         ("../private-marker", second, "history.invalid-baseline"),
         (".", second, "history.invalid-baseline"),
@@ -1740,6 +1750,12 @@ fn test_history_cli_baseline_collision_preserves_mapping() {
         assert_eq!(output.stderr, format!("{expected}\n").as_bytes());
     }
     assert_eq!(snapshot_tree(root), before);
+    scan_stdout(root, &["--include", "node"]);
+    assert!(
+        scan_calls(root)
+            .iter()
+            .any(|call| call.starts_with("node "))
+    );
 }
 
 #[cfg(target_os = "linux")]

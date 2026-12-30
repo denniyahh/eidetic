@@ -110,7 +110,7 @@ fn stored_round_trip_opens_only_the_committed_snapshot() {
         revision_id: "r1".to_owned(),
     };
     let writer = Writer::open_at(Store::at(root.clone()).unwrap()).unwrap();
-    let entry = writer.publish(&projection, &report, pin).unwrap();
+    let entry = writer.publish(&projection, &report, pin, None).unwrap();
     let reader = Reader::open_at(Store::at(root.clone()).unwrap()).unwrap();
     let snapshot = reader.read_capture(&entry.id).unwrap();
     assert_eq!(snapshot.capture, entry);

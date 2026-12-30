@@ -48,6 +48,13 @@ pub enum HistoryAction {
         #[arg(long, value_enum, default_value = "text")]
         format: ScanFormat,
     },
+    /// Give a committed capture an immutable baseline name
+    Baseline {
+        #[arg(value_name = "NAME")]
+        name: String,
+        #[arg(value_name = "id:SNAPSHOT_ID")]
+        reference: String,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -55,6 +62,9 @@ pub struct ScanArgs {
     /// Save a screened local snapshot under the user state directory (Linux)
     #[arg(long)]
     pub save: bool,
+    /// Give the saved capture an immutable baseline name
+    #[arg(long, value_name = "NAME")]
+    pub baseline: Option<String>,
     /// Read the target assignment from this profile declaration when saving
     #[arg(long, value_name = "FILE")]
     pub profile_input: Option<PathBuf>,

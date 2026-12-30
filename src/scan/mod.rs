@@ -206,16 +206,19 @@ pub(crate) fn parse_selector(raw: &str) -> Result<Selector, String> {
     plan::parse(raw, &known)
 }
 
-pub(crate) fn run_history(action: crate::cli::HistoryAction) -> Result<(), &'static str> {
+pub(crate) fn run_history(action: crate::cli::HistoryAction) -> Result<(), String> {
     #[cfg(not(target_os = "linux"))]
     {
         let _ = action;
-        Err("history.unsupported")
+        Err("history.unsupported".into())
     }
     #[cfg(target_os = "linux")]
     match action {
         crate::cli::HistoryAction::List { format } => {
-            history::list(format, &mut io::stdout().lock())
+            Ok(history::list(format, &mut io::stdout().lock())?)
+        }
+        crate::cli::HistoryAction::Baseline { name, reference } => {
+            history::name_baseline(&name, &reference, &mut io::stdout().lock())
         }
     }
 }
@@ -225,6 +228,9 @@ pub(crate) fn run(args: &ScanArgs) -> Result<(), String> {
         || (!args.save && args.target.is_some())
     {
         return Err("history.invalid-profile-options".into());
+    }
+    if args.baseline.is_some() && !args.save {
+        return Err("history.invalid-baseline-options".into());
     }
     if args.save {
         #[cfg(not(target_os = "linux"))]

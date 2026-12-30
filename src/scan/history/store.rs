@@ -3,7 +3,7 @@
 use super::{
     Capture, INCOMPATIBLE, INVALID, LIMIT, Report, ScanProjection, Target, VERSION,
     codec::{self, StoredSnapshot},
-    valid_id,
+    valid_baseline, valid_id,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -16,6 +16,7 @@ const IO: &str = "history.unavailable";
 const MAX_CATALOG: u64 = 8 * 1024 * 1024;
 const MAX_BODY: u64 = 64 * 1024 * 1024;
 const MAX_CAPTURES: usize = 10_000;
+const MAX_BASELINES: usize = 10_000;
 const CATALOG: &str = "catalog.json";
 const LOCK: &str = "writer.lock";
 const BODIES: &str = "bodies";
@@ -25,8 +26,15 @@ const BODIES: &str = "bodies";
 pub(super) struct Catalog {
     version: u16,
     pub(super) captures: Vec<Capture>,
-    baselines: [(); 0],
+    pub(super) baselines: Vec<Baseline>,
     last_complete: [(); 0],
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Baseline {
+    pub(super) name: String,
+    pub(super) id: String,
 }
 
 impl Catalog {
@@ -34,7 +42,7 @@ impl Catalog {
         Self {
             version: VERSION,
             captures: vec![],
-            baselines: [],
+            baselines: vec![],
             last_complete: [],
         }
     }
@@ -43,14 +51,14 @@ impl Catalog {
         if self.version != VERSION {
             return Err(INCOMPATIBLE);
         }
-        if self.captures.len() > MAX_CAPTURES {
+        if self.captures.len() > MAX_CAPTURES || self.baselines.len() > MAX_BASELINES {
             return Err(LIMIT);
         }
         let mut ids = BTreeSet::new();
         let mut previous = 0;
         for entry in &self.captures {
             entry.validate()?;
-            if entry.sequence <= previous || !ids.insert(&entry.id) {
+            if entry.sequence <= previous || !ids.insert(entry.id.as_str()) {
                 return Err(INVALID);
             }
             previous = entry.sequence;
@@ -59,7 +67,38 @@ impl Catalog {
                 return Err(INVALID);
             }
         }
+        let mut previous = "";
+        for baseline in &self.baselines {
+            if !valid_baseline(&baseline.name)
+                || baseline.name.as_str() <= previous
+                || !ids.contains(baseline.id.as_str())
+            {
+                return Err(INVALID);
+            }
+            previous = &baseline.name;
+        }
         Ok(())
+    }
+
+    fn baseline_position(&self, name: &str) -> Result<usize, &'static str> {
+        match self
+            .baselines
+            .binary_search_by(|entry| entry.name.as_str().cmp(name))
+        {
+            Ok(_) => Err("history.baseline-exists"),
+            Err(_) if self.baselines.len() >= MAX_BASELINES => Err(LIMIT),
+            Err(index) => Ok(index),
+        }
+    }
+
+    fn insert_baseline(&mut self, position: usize, name: &str, id: &str) {
+        self.baselines.insert(
+            position,
+            Baseline {
+                name: name.to_owned(),
+                id: id.to_owned(),
+            },
+        );
     }
 }
 
@@ -84,6 +123,17 @@ impl Store {
 
     fn body(&self, id: &str) -> PathBuf {
         self.root.join(BODIES).join(format!("{id}.json"))
+    }
+
+    fn read_capture(&self, catalog: &Catalog, id: &str) -> Result<StoredSnapshot, &'static str> {
+        let entry = catalog
+            .captures
+            .iter()
+            .find(|entry| entry.id == id)
+            .ok_or("history.unknown-id")?;
+        self.check(&self.root.join(BODIES), true)?.ok_or(INVALID)?;
+        let bytes = self.read(&self.body(&entry.id), MAX_BODY)?.ok_or(INVALID)?;
+        codec::decode(&bytes, entry)
     }
 
     fn check(&self, path: &Path, directory: bool) -> Result<Option<Metadata>, &'static str> {
@@ -172,6 +222,31 @@ impl Store {
             None => IO.into(),
         })
     }
+
+    fn lock(&self, create: bool) -> Result<File, &'static str> {
+        let path = self.root.join(LOCK);
+        if self.check(&path, false)?.is_none() && !create {
+            return Err("history.unknown-id");
+        }
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(create)
+            .truncate(false)
+            .mode(0o600)
+            .open(&path)
+            .map_err(|_| IO)?;
+        let named = self.check(&path, false)?.ok_or(INVALID)?;
+        let held = lock.metadata().map_err(|_| IO)?;
+        if named.dev() != held.dev() || named.ino() != held.ino() {
+            return Err(INVALID);
+        }
+        lock.try_lock().map_err(|e| match e {
+            std::fs::TryLockError::WouldBlock => "history.busy",
+            std::fs::TryLockError::Error(_) => IO,
+        })?;
+        Ok(lock)
+    }
 }
 
 /// Readers never initialize the store or acquire a writer lock.
@@ -203,20 +278,7 @@ impl Reader {
         reason = "The following plan connects stored evidence to selectors"
     )]
     pub(super) fn read_capture(&self, id: &str) -> Result<StoredSnapshot, &'static str> {
-        let entry = self
-            .catalog
-            .captures
-            .iter()
-            .find(|entry| entry.id == id)
-            .ok_or("history.unknown-id")?;
-        self.store
-            .check(&self.store.root.join(BODIES), true)?
-            .ok_or(INVALID)?;
-        let bytes = self
-            .store
-            .read(&self.store.body(&entry.id), MAX_BODY)?
-            .ok_or(INVALID)?;
-        codec::decode(&bytes, entry)
+        self.store.read_capture(&self.catalog, id)
     }
 }
 
@@ -290,6 +352,22 @@ impl Writer {
         Self::open_at(Store::resolve()?)
     }
 
+    pub(super) fn open_existing() -> Result<Self, String> {
+        let store = Store::resolve()?;
+        let app = store.root.parent().ok_or(IO)?;
+        store.check(app, true)?.ok_or("history.unknown-id")?;
+        store
+            .check(&store.root, true)?
+            .ok_or("history.unknown-id")?;
+        let lock = store.lock(false)?;
+        let catalog = store.catalog()?.ok_or("history.unknown-id")?;
+        Ok(Self {
+            store,
+            catalog,
+            _lock: lock,
+        })
+    }
+
     pub(super) fn open_at(store: Store) -> Result<Self, String> {
         let app = store.root.parent().ok_or(IO)?;
         let state = app.parent().ok_or(IO)?;
@@ -306,25 +384,7 @@ impl Writer {
         }
         store.directory(app)?;
         store.directory(&store.root)?;
-        let path = store.root.join(LOCK);
-        store.check(&path, false)?;
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(&path)
-            .map_err(|_| IO)?;
-        let named = store.check(&path, false)?.ok_or(INVALID)?;
-        let held = lock.metadata().map_err(|_| IO)?;
-        if named.dev() != held.dev() || named.ino() != held.ino() {
-            return Err(INVALID.into());
-        }
-        lock.try_lock().map_err(|e| match e {
-            std::fs::TryLockError::WouldBlock => "history.busy",
-            std::fs::TryLockError::Error(_) => IO,
-        })?;
+        let lock = store.lock(true)?;
         store.directory(&store.root.join(BODIES))?;
         let catalog = match store.catalog()? {
             Some(catalog) => catalog,
@@ -344,12 +404,28 @@ impl Writer {
         })
     }
 
+    pub(super) fn check_baseline_available(&self, name: &str) -> Result<(), &'static str> {
+        self.catalog.baseline_position(name).map(|_| ())
+    }
+
+    pub(super) fn name_baseline(mut self, name: &str, id: &str) -> Result<(), String> {
+        let position = self.catalog.baseline_position(name)?;
+        self.store.read_capture(&self.catalog, id)?;
+        self.catalog.insert_baseline(position, name, id);
+        let catalog = stage(temporary(&self.store.root)?, &self.catalog, MAX_CATALOG)?;
+        self.store.replace(catalog, Some(id))
+    }
+
     pub(super) fn publish(
         mut self,
         scan: &ScanProjection,
         report: &Report<'_>,
         target: Target,
+        baseline: Option<&str>,
     ) -> Result<Capture, String> {
+        let position = baseline
+            .map(|name| self.catalog.baseline_position(name))
+            .transpose()?;
         let sequence = self
             .catalog
             .captures
@@ -380,6 +456,9 @@ impl Writer {
         capture.validate()?;
         let body = stage(temp, &codec::encode(&capture, scan, report), MAX_BODY)?;
         self.catalog.captures.push(capture.clone());
+        if let Some((name, position)) = baseline.zip(position) {
+            self.catalog.insert_baseline(position, name, &capture.id);
+        }
         body.persist_noclobber(self.store.body(&capture.id))
             .map_err(|_| IO)?;
         sync(&bodies)?;

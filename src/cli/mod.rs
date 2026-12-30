@@ -31,6 +31,23 @@ pub enum Commands {
     Profiles(ProfilesCommands),
     /// Inventory this machine. Print only unless --save is requested
     Scan(ScanArgs),
+    /// Inspect saved local observations
+    History(HistoryCommands),
+}
+
+#[derive(Args, Debug)]
+pub struct HistoryCommands {
+    #[command(subcommand)]
+    pub action: HistoryAction,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum HistoryAction {
+    /// List committed captures in observation order
+    List {
+        #[arg(long, value_enum, default_value = "text")]
+        format: ScanFormat,
+    },
 }
 
 #[derive(Args, Debug)]

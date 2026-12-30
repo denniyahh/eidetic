@@ -206,6 +206,20 @@ pub(crate) fn parse_selector(raw: &str) -> Result<Selector, String> {
     plan::parse(raw, &known)
 }
 
+pub(crate) fn run_history(action: crate::cli::HistoryAction) -> Result<(), &'static str> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = action;
+        Err("history.unsupported")
+    }
+    #[cfg(target_os = "linux")]
+    match action {
+        crate::cli::HistoryAction::List { format } => {
+            history::list(format, &mut io::stdout().lock())
+        }
+    }
+}
+
 pub(crate) fn run(args: &ScanArgs) -> Result<(), String> {
     if args.save {
         #[cfg(not(target_os = "linux"))]

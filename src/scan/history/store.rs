@@ -135,11 +135,15 @@ impl Store {
     fn catalog(&self) -> Result<Option<Catalog>, &'static str> {
         let bodies = self.root.join(BODIES);
         let has_bodies = self.check(&bodies, true)?.is_some();
-        let Some(bytes) = self.read(&self.root.join(CATALOG), MAX_CATALOG)? else {
-            if has_bodies && fs::read_dir(bodies).map_err(|_| IO)?.next().is_some() {
-                return Err(INVALID);
+        let path = self.root.join(CATALOG);
+        let bytes = match self.read(&path, MAX_CATALOG)? {
+            Some(bytes) => bytes,
+            // A first writer can initialize the catalog and install a body
+            // between a reader's failed open and its directory check.
+            None if has_bodies && fs::read_dir(bodies).map_err(|_| IO)?.next().is_some() => {
+                self.read(&path, MAX_CATALOG)?.ok_or(INVALID)?
             }
-            return Ok(None);
+            None => return Ok(None),
         };
         let catalog: Catalog = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
         catalog.validate(self)?;
@@ -155,6 +159,18 @@ impl Store {
             None => IO.into(),
         })
     }
+}
+
+/// Readers never initialize the store or acquire a writer lock.
+pub(super) fn load() -> Result<Catalog, &'static str> {
+    let store = Store::resolve()?;
+    for dir in [store.root.parent().ok_or(IO)?, &store.root] {
+        if store.check(dir, true)?.is_none() {
+            return Ok(Catalog::empty());
+        }
+    }
+    store.check(&store.root.join(LOCK), false)?;
+    Ok(store.catalog()?.unwrap_or_else(Catalog::empty))
 }
 
 fn sync(dir: &Path) -> Result<(), &'static str> {

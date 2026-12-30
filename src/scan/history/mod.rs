@@ -1,5 +1,6 @@
 //! Local, opt-in observation history. No collector output crosses this boundary
 //! until projection has screened it.
+mod report;
 mod store;
 
 use super::report::{Report, Summary};
@@ -134,6 +135,15 @@ struct Response<'a> {
     schema_revision: u16,
     saved: Saved<'a>,
     report: Report<'a>,
+}
+
+pub(super) fn list(format: ScanFormat, writer: &mut dyn Write) -> Result<(), &'static str> {
+    let catalog = store::load()?;
+    let rendered = report::Listing::new(&catalog).render(format)?;
+    writer
+        .write_all(rendered.as_bytes())
+        .and_then(|()| writer.flush())
+        .map_err(|_| "history.output-error")
 }
 
 pub(super) fn save(args: &ScanArgs, writer: &mut dyn Write) -> Result<(), String> {

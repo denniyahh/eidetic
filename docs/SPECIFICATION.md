@@ -305,7 +305,7 @@ The JSON report is one line with these keys:
 - `coverage`: one object per row with `collector`, `scope`, `source`, `status`, `reasons`, `items`, `withheld` and `exclude`, the flag that leaves it out.
 - `items`: one object per item with `collector`, `scope`, `source`, `class`, `name`, `slot` and `state`. The slot tells apart items with the same name, for example by architecture and branch. An unclassified item also has `exclude`.
 
-The format is provisional and can change until scans are saved. An item counts as requested by the user only when its provider says so.
+The scan report format is provisional. An item counts as requested by the user only when its provider says so.
 
 #### Exit Code Contract
 - `0`: A report was produced, even if some or all of its coverage failed.
@@ -330,6 +330,18 @@ Automation should use `--format json` and read `incomplete` and `coverage`. The 
 - **Unit instances:** if `systemctl` lists a unit file for an instance, `user-services` is `partial` with both `identifier-withheld` and `instance-withheld`. A running instance without a unit file of its own is not listed.
 - **Project search:** directories on another file system and everything below level 4 are skipped without a coverage reason. Links are not followed.
 - **Root labels:** they depend on the roots passed, so compare only scans with the same roots. A root inside the home directory also takes a number, although its paths start with `~/`. The first visible label can therefore be `<root-2>`.
+
+---
+
+### 2.5. Local Snapshot History
+
+On Linux, `eidetic scan --save` explicitly saves a screened capture in the per-user state directory under `eidetic/history`. The state directory is an absolute `XDG_STATE_HOME` or the default `~/.local/state`. An ordinary scan prints its report without opening or initializing history.
+
+With `--format json`, a successful save returns a versioned object with `schema_revision`, `saved`, and `report`. The `saved` object contains `id`, `reference` (in the form `id:SNAPSHOT_ID`), and `sequence`. The `report` is the ordinary scan report. Text output prints the saved reference and sequence above the report.
+
+`eidetic history list --format text|json` lists committed captures in increasing sequence order. JSON contains `schema_revision` and a `captures` array. Each row contains `id`, `reference`, `sequence`, `captured_at`, `target`, `digest`, and coverage totals in `summary`. An unassigned capture has the target kind `local-unassigned`. Captures can have the same digest and still have different references.
+
+Listing an absent store returns an empty list without creating it or taking a lock. History errors use fixed diagnostic codes, such as `history.invalid` for an invalid store and `history.unsupported` on other platforms.
 
 ---
 

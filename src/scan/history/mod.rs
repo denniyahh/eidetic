@@ -92,10 +92,20 @@ struct ProvenScope {
 }
 
 fn valid_scope_proof(at: CollectorScope, evidence: &ScopeEvidence) -> bool {
+    use super::coverage::scope::ProviderKind;
+
     evidence.valid()
         && match (at.collector, at.scope) {
             (Collector::Config | Collector::Directories, LiveScope::User) => evidence.is_home(),
-            (Collector::Projects, LiveScope::Project) => !evidence.is_home(),
+            (Collector::Projects, LiveScope::Project) => evidence.is_projects(),
+            (Collector::Homebrew, LiveScope::System) => {
+                evidence.is_provider(ProviderKind::Homebrew)
+            }
+            (Collector::Rustup, LiveScope::User) => evidence.is_provider(ProviderKind::Rustup),
+            (Collector::Mise, LiveScope::User) => evidence.is_provider(ProviderKind::Mise),
+            (Collector::Flatpak, LiveScope::User | LiveScope::System) => {
+                evidence.is_provider(ProviderKind::Flatpak)
+            }
             _ => false,
         }
 }

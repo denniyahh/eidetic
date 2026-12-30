@@ -123,6 +123,50 @@ proptest::proptest! {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn scope_homebrew_retries_once_with_only_the_remaining_entry_allowance() {
+    use super::{ProviderKind, ProviderWork, homebrew_once, homebrew_scope};
+    for (limit, expected) in [(2, 1), (3, 2)] {
+        let host = FakeHost::new();
+        formula(&host, "original", "1.2", &requested());
+        for name in ["first", "second"] {
+            host.file(
+                &format!("work/replacement/Cellar/{name}/1.2/{RECEIPT}"),
+                &requested().to_string(),
+            );
+        }
+        let prefix = host.path(PREFIX);
+        let budget = super::Budget::start(Duration::from_secs(5));
+        let mut attempts = 0;
+        let mut result = ProviderWork::new(&budget, None)
+            .with_entry_limit(limit)
+            .observe(
+                ProviderKind::Homebrew,
+                |work| homebrew_scope(work, &prefix),
+                |work| {
+                    let result = homebrew_once(work, &prefix);
+                    attempts += 1;
+                    if attempts == 1 {
+                        fs::rename(&prefix, host.path("work/previous")).unwrap();
+                        fs::rename(host.path("work/replacement"), &prefix).unwrap();
+                    }
+                    result
+                },
+            );
+        assert_eq!(attempts, 2);
+        assert!(result.take_evidence().is_none());
+        let (status, reasons, items) = result.into_parts();
+        assert_eq!(status, crate::scan::CoverageStatus::Partial);
+        assert!(reasons.contains(&super::CoverageReason::UnstableObservation));
+        assert_eq!(
+            reasons.contains(&super::CoverageReason::LimitReached),
+            expected == 1
+        );
+        assert_eq!(items.len(), expected);
+    }
+}
+
 fn names(scan: &Scan) -> Vec<&str> {
     scan.rows("items")
         .iter()

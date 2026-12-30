@@ -133,6 +133,7 @@ pub(super) fn decode(bytes: &[u8], entry: &Capture) -> Result<StoredSnapshot, &'
         if let Some(proof) = row.evidence {
             if !observed(row.status)
                 || row.reasons.contains(&CoverageReason::UnstableObservation)
+                || row.reasons.contains(&CoverageReason::ExtraInstallations)
                 || !valid_scope_proof(row.at, &proof)
             {
                 return Err(INVALID);

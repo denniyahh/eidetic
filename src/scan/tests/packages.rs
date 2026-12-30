@@ -915,6 +915,16 @@ fn scope_flatpak_binds_the_effective_installation_and_configuration() {
     fs::create_dir_all(host.path("work/alternate-config")).unwrap();
     host.set("FLATPAK_CONFIG_DIR", host.path("work/alternate-config"));
     assert_ne!(relocated, proof(&host));
+
+    host.file(
+        "work/alternate-config/installations.d/another.conf",
+        "[Installation \"another\"]\nPath=/not-observed\n",
+    );
+    let mut ambiguous = super::flatpak(&host.env(), &budget, super::FLATPAK_SYSTEM_AT);
+    assert!(ambiguous.take_evidence().is_none());
+    let (status, reasons, _) = ambiguous.into_parts();
+    assert_eq!(status, CoverageStatus::Partial);
+    assert!(reasons.contains(&CoverageReason::ExtraInstallations));
 }
 
 #[cfg(target_os = "linux")]

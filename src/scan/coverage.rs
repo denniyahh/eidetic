@@ -135,7 +135,14 @@ impl Collected {
     }
 
     pub(super) fn with_evidence(mut self, evidence: scope::ScopeEvidence) -> Self {
-        self.evidence = Some(evidence);
+        if matches!(
+            self.status,
+            CoverageStatus::Complete | CoverageStatus::Partial
+        ) && !self.reasons.contains(&CoverageReason::UnstableObservation)
+            && !self.reasons.contains(&CoverageReason::ExtraInstallations)
+        {
+            self.evidence = Some(evidence);
+        }
         self
     }
 

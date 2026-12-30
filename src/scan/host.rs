@@ -1,9 +1,12 @@
 //! How collectors reach the host, apart from the presence of fixed paths. Every child process
 //! and every read here has a limit.
 
-use super::{Budget, CoverageReason, ScanEnv, presence};
+use super::coverage::scope::{
+    DirectoryIdentity, DirectorySource, ProviderKind, ScopeEvidence, Stability,
+};
+use super::{Budget, Collected, CoverageReason, ScanEnv, presence};
 use crate::process::{CappedError, OutputCaps, run_capped};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirEntry, File, FileType};
@@ -157,6 +160,7 @@ pub(super) enum FileIssue {
     NotRegular,
     TooLarge,
     Unreadable,
+    Budget(CoverageReason),
 }
 
 impl FileIssue {
@@ -164,6 +168,7 @@ impl FileIssue {
     pub(super) fn directory_reason(self) -> CoverageReason {
         match self {
             Self::Denied => CoverageReason::AccessDenied,
+            Self::Budget(reason) => reason,
             Self::Missing | Self::NotRegular | Self::TooLarge | Self::Unreadable => {
                 CoverageReason::ItemsUnreadable
             }
@@ -256,8 +261,158 @@ impl Listing {
 /// How many entries of one directory a collector reads.
 pub(super) const MAX_ENTRIES: usize = 20_000;
 
-/// Lists at most `max_entries` entries of a directory. `path` itself may be a link.
-pub(super) fn list_dir(path: &Path, max_entries: usize) -> Result<Listing, FileIssue> {
+/// Retrying a provider shares its original deadline, per-directory allowance,
+/// and command allowance. Proof probes have a separate small, fixed limit.
+pub(super) struct ProviderWork<'a> {
+    budget: &'a Budget,
+    listed: BTreeMap<PathBuf, usize>,
+    entry_limit: usize,
+    probes: usize,
+    calls: Option<usize>,
+}
+
+impl<'a> ProviderWork<'a> {
+    pub(super) fn new(budget: &'a Budget, calls: Option<usize>) -> Self {
+        Self {
+            budget,
+            listed: BTreeMap::new(),
+            entry_limit: MAX_ENTRIES,
+            probes: 128,
+            calls,
+        }
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn with_entry_limit(mut self, limit: usize) -> Self {
+        self.entry_limit = limit;
+        self
+    }
+
+    pub(super) fn check(&self) -> Result<(), CoverageReason> {
+        self.budget.allow(Duration::MAX).map(|_| ())
+    }
+
+    pub(super) fn command(&mut self) -> Result<&'a Budget, CoverageReason> {
+        self.check()?;
+        let calls = self.calls.as_mut().ok_or(CoverageReason::LimitReached)?;
+        *calls = calls.checked_sub(1).ok_or(CoverageReason::LimitReached)?;
+        Ok(self.budget)
+    }
+
+    pub(super) fn observe<const N: usize>(
+        &mut self,
+        provider: ProviderKind,
+        mut stamp: impl FnMut(&mut Self) -> [Option<DirectorySource>; N],
+        mut collect: impl FnMut(&mut Self) -> Collected,
+    ) -> Collected {
+        let mut attempt = |work: &mut Self| {
+            let before = stamp(work);
+            let result = collect(work);
+            let after = stamp(work);
+            (
+                result,
+                ScopeEvidence::settle_provider(provider, before, after),
+            )
+        };
+        let (result, stability) = attempt(self);
+        match stability {
+            Stability::Proven(evidence) => result.with_evidence(evidence),
+            Stability::Unproven => result,
+            Stability::Changed
+                if self.calls != Some(0) && self.probes > 0 && self.check().is_ok() =>
+            {
+                let (retry, stability) = attempt(self);
+                retry.unstable(matches!(stability, Stability::Proven(_)))
+            }
+            Stability::Changed => result.unstable(false),
+        }
+    }
+
+    pub(super) fn list(&mut self, path: &Path) -> Result<Listing, FileIssue> {
+        self.check().map_err(FileIssue::Budget)?;
+        let consumed = self.listed.entry(path.to_owned()).or_default();
+        let allowance = self.entry_limit.saturating_sub(*consumed);
+        if allowance == 0 {
+            return Err(FileIssue::Budget(CoverageReason::LimitReached));
+        }
+        let mut entries = read_entries(path)?;
+        let mut expired = false;
+        let bounded = std::iter::from_fn(|| {
+            if self.budget.allow(Duration::MAX).is_err() {
+                expired = true;
+                None
+            } else {
+                entries.next()
+            }
+        });
+        let listing = collect_entries(bounded, allowance);
+        *consumed += listing.rows.len() + listing.unreadable;
+        if expired || self.check().is_err() {
+            return Err(FileIssue::Budget(CoverageReason::TimedOut));
+        }
+        Ok(listing)
+    }
+
+    fn probe(&mut self, path: &Path, follow: bool) -> Option<io::Result<fs::Metadata>> {
+        self.check().ok()?;
+        self.probes = self.probes.checked_sub(1)?;
+        let metadata = if follow {
+            fs::metadata(path)
+        } else {
+            fs::symlink_metadata(path)
+        };
+        self.check().ok()?;
+        Some(metadata)
+    }
+
+    /// A missing path is provable only below an explicit fixed anchor. An
+    /// unresolved link or a missing caller-supplied root leaves no proof.
+    pub(super) fn directory(
+        &mut self,
+        path: &Path,
+        fixed_anchor: Option<&Path>,
+    ) -> Option<DirectorySource> {
+        match self.probe(path, true)? {
+            Ok(metadata) => {
+                return DirectoryIdentity::from_metadata(&metadata)
+                    .map(|directory| DirectorySource::Present { directory });
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(_) => return None,
+        }
+        let anchor = fixed_anchor?;
+        let steps = path.strip_prefix(anchor).ok()?.components().count();
+        for (levels, ancestor) in path.ancestors().take(steps.min(8) + 1).enumerate() {
+            match self.probe(ancestor, false)? {
+                Ok(metadata) => {
+                    let metadata = if metadata.is_symlink() {
+                        self.probe(ancestor, true)?.ok()?
+                    } else {
+                        metadata
+                    };
+                    let ancestor = DirectoryIdentity::from_metadata(&metadata)?;
+                    return Some(if levels == 0 {
+                        DirectorySource::Present {
+                            directory: ancestor,
+                        }
+                    } else {
+                        DirectorySource::Absent {
+                            ancestor,
+                            levels: u8::try_from(levels).ok()?,
+                        }
+                    });
+                }
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(_) => return None,
+            }
+        }
+        None
+    }
+}
+
+fn read_entries(
+    path: &Path,
+) -> Result<impl Iterator<Item = io::Result<(OsString, FileType)>>, FileIssue> {
     let entries = fs::read_dir(path).map_err(|error| {
         if error.kind() == ErrorKind::NotFound && presence::is_behind_broken_link(path) {
             FileIssue::Unreadable
@@ -266,12 +421,10 @@ pub(super) fn list_dir(path: &Path, max_entries: usize) -> Result<Listing, FileI
         }
     })?;
     let typed = |entry: DirEntry| Ok((entry.file_name(), entry.file_type()?));
-    let entries = entries.map(|entry| entry.and_then(typed));
-    Ok(collect_entries(entries, max_entries))
+    Ok(entries.map(move |entry| entry.and_then(typed)))
 }
 
-/// The part of [`list_dir`] that does not reach the disk, because a test cannot make the system
-/// fail for one entry.
+/// Collects already-typed entries. Tests can inject entry errors here.
 pub(super) fn collect_entries(
     entries: impl Iterator<Item = io::Result<(OsString, FileType)>>,
     max_entries: usize,

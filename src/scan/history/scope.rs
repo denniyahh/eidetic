@@ -69,6 +69,75 @@ pub(crate) struct ProjectRoot {
     pub(crate) home_label: bool,
 }
 
+/// The fixed source roles for one kind of provider. Directory observations are
+/// recorded in role order, without any of the lookup paths or override values.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum ProviderKind {
+    Homebrew,
+    Rustup,
+    Mise,
+    Flatpak,
+}
+
+impl ProviderKind {
+    fn directory_roles(self, directories: &[DirectorySource]) -> bool {
+        match (self, directories) {
+            (Self::Homebrew, [prefix, _, _]) | (Self::Rustup | Self::Mise, [prefix, _]) => {
+                prefix.is_present()
+            }
+            (Self::Flatpak, [installation, repo, apps, config, extra]) => {
+                (installation.is_present() || (!repo.is_present() && !apps.is_present()))
+                    && (config.is_present() || !extra.is_present())
+            }
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
+pub(crate) enum DirectorySource {
+    Present {
+        directory: DirectoryIdentity,
+    },
+    Absent {
+        ancestor: DirectoryIdentity,
+        levels: u8,
+    },
+}
+
+impl DirectorySource {
+    pub(crate) fn is_present(self) -> bool {
+        matches!(self, Self::Present { .. })
+    }
+
+    fn differs(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Present { directory: a }, Self::Present { directory: b }) => a.differs(b),
+            (
+                Self::Absent {
+                    ancestor: a,
+                    levels: x,
+                },
+                Self::Absent {
+                    ancestor: b,
+                    levels: y,
+                },
+            ) => x != y || a.differs(b),
+            _ => true,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn valid(self) -> bool {
+        match self {
+            Self::Present { directory } => directory.valid(),
+            Self::Absent { ancestor, levels } => ancestor.valid() && (1..=8).contains(&levels),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 enum Population {
@@ -78,6 +147,10 @@ enum Population {
     Projects {
         home: DirectoryIdentity,
         roots: Vec<ProjectRoot>,
+    },
+    Provider {
+        provider: ProviderKind,
+        directories: Vec<DirectorySource>,
     },
 }
 
@@ -115,6 +188,16 @@ impl ScopeEvidence {
     }
 
     #[cfg(target_os = "linux")]
+    pub(crate) fn is_projects(&self) -> bool {
+        matches!(self.population, Population::Projects { .. })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn is_provider(&self, kind: ProviderKind) -> bool {
+        matches!(self.population, Population::Provider { provider, .. } if provider == kind)
+    }
+
+    #[cfg(target_os = "linux")]
     pub(crate) fn valid(&self) -> bool {
         self.policy == POLICY_VERSION
             && match &self.population {
@@ -129,7 +212,43 @@ impl ScopeEvidence {
                                 })
                         })
                 }
+                Population::Provider {
+                    provider,
+                    directories,
+                } => {
+                    provider.directory_roles(directories)
+                        && directories.iter().all(|directory| directory.valid())
+                }
             }
+    }
+
+    pub(crate) fn settle_provider<const N: usize>(
+        provider: ProviderKind,
+        before: [Option<DirectorySource>; N],
+        after: [Option<DirectorySource>; N],
+    ) -> Stability {
+        // A known changed role is evidence even if some other role could not
+        // be qualified. Every role is needed to prove unchanged scope.
+        if before
+            .into_iter()
+            .zip(after)
+            .any(|(a, b)| a.zip(b).is_some_and(|(a, b)| a.differs(b)))
+        {
+            return Stability::Changed;
+        }
+        if before == after
+            && let Some(directories) = before.into_iter().collect::<Option<Vec<_>>>()
+            && provider.directory_roles(&directories)
+        {
+            return Stability::Proven(Self {
+                policy: POLICY_VERSION,
+                population: Population::Provider {
+                    provider,
+                    directories,
+                },
+            });
+        }
+        Stability::Unproven
     }
 
     /// Losing an optional birth time does not prove that the source changed.
@@ -158,6 +277,20 @@ impl ScopeEvidence {
                             || a.home_label != b.home_label
                             || a.identity.differs(b.identity)
                     })
+            }
+            (
+                Population::Provider {
+                    provider: a,
+                    directories,
+                },
+                Population::Provider {
+                    provider: b,
+                    directories: other,
+                },
+            ) => {
+                a != b
+                    || directories.len() != other.len()
+                    || directories.iter().zip(other).any(|(a, b)| a.differs(*b))
             }
             _ => true,
         }

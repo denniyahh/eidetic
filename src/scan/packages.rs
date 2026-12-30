@@ -1,7 +1,8 @@
 //! System packages that the user asked rpm-ostree to layer, replace or remove, and Flatpak applications.
 
+use super::coverage::scope::ProviderKind;
 use super::host::{
-    EntryKind, FileIssue, MAX_ENTRIES, Reasons, ToolCall, list_dir, resolve_tool, run_tool,
+    EntryKind, FileIssue, ProviderWork, Reasons, ToolCall, resolve_tool, run_tool,
     run_tool_with_exit, user_data_dir,
 };
 use super::parse::{self, FlatpakRow, Malformed, RequestedLayers, RpmAnswer};
@@ -247,15 +248,71 @@ fn installed_versions(
 /// Lists the applications of one installation. The tool prints nothing and exits 0 when it
 /// cannot read the installation, so its answer is compared with the directories.
 fn flatpak(env: &ScanEnv, budget: &Budget, at: CollectorScope) -> Collected {
+    if let Err(reason) = budget.allow(Duration::MAX) {
+        return Collected::failed(reason);
+    }
     let Some(program) = resolve_tool(env, "flatpak") else {
         return Collected::unsupported(CoverageReason::ProviderMissing);
     };
+    let installation = match flatpak_installation(env, at.scope) {
+        Ok(installation) => installation,
+        Err(reason) => return Collected::failed(reason),
+    };
+    let installation_anchor = match at.scope {
+        LiveScope::System if env.absolute_var("FLATPAK_SYSTEM_DIR").is_none() => {
+            Some(env.system_root.clone())
+        }
+        LiveScope::User if env.absolute_var("FLATPAK_USER_DIR").is_none() => env
+            .absolute_var("XDG_DATA_HOME")
+            .or_else(|| env.home.clone()),
+        _ => None,
+    };
+    let config_override = env.absolute_var("FLATPAK_CONFIG_DIR");
+    let config_anchor = config_override
+        .is_none()
+        .then_some(env.system_root.as_path());
+    let config = config_override.unwrap_or_else(|| env.system_path("etc/flatpak"));
+    ProviderWork::new(budget, Some(1)).observe(
+        ProviderKind::Flatpak,
+        |work| {
+            let installed = work.directory(&installation, installation_anchor.as_deref());
+            let configured = work.directory(&config, config_anchor);
+            let installation_child_anchor = if installed.is_some_and(|source| source.is_present()) {
+                Some(installation.as_path())
+            } else {
+                installation_anchor.as_deref()
+            };
+            let config_child_anchor = if configured.is_some_and(|source| source.is_present()) {
+                Some(config.as_path())
+            } else {
+                config_anchor
+            };
+            [
+                installed,
+                work.directory(&installation.join("repo"), installation_child_anchor),
+                work.directory(&installation.join("app"), installation_child_anchor),
+                configured,
+                work.directory(&config.join("installations.d"), config_child_anchor),
+            ]
+        },
+        |work| flatpak_once(env, work, at, &program, &installation, &config),
+    )
+}
+
+fn flatpak_once(
+    env: &ScanEnv,
+    work: &mut ProviderWork<'_>,
+    at: CollectorScope,
+    program: &Path,
+    installation: &Path,
+    config: &Path,
+) -> Collected {
     let mut reasons = Reasons::new();
-    let rows = flatpak_installation(env, at.scope).and_then(|installation| {
-        let on_disk = deployed_applications(&installation, &mut reasons)?;
+    let rows = (|| {
+        let on_disk = deployed_applications(work, installation, &mut reasons)?;
         let mut rows = Vec::new();
-        if has_repository(&installation)? {
-            rows = flatpak_list(env, budget, &program, at.scope)?;
+        if has_repository(work, installation)? {
+            rows = flatpak_list(env, work.command()?, program, at.scope)?;
         }
         let mut listed: Vec<_> = rows.iter().map(deployment).collect();
         listed.sort_unstable();
@@ -263,13 +320,13 @@ fn flatpak(env: &ScanEnv, budget: &Budget, at: CollectorScope) -> Collected {
             reasons.insert(CoverageReason::CountMismatch);
         }
         Ok(rows)
-    });
+    })();
     let rows = match rows {
         Ok(rows) => rows,
         Err(reason) => return Collected::failed(reason),
     };
     if at.scope == LiveScope::System {
-        reasons.extend(extra_installations(env));
+        reasons.extend(extra_installations(work, config));
     }
     let items = rows.into_iter().map(|row| application(at, row)).collect();
     if reasons.is_empty() {
@@ -289,8 +346,11 @@ fn flatpak_installation(env: &ScanEnv, scope: LiveScope) -> Result<PathBuf, Cove
 }
 
 /// Whether to run the tool. Without a repository it could create one.
-fn has_repository(installation: &Path) -> Result<bool, CoverageReason> {
-    match list_dir(&installation.join("repo"), MAX_ENTRIES) {
+fn has_repository(
+    work: &mut ProviderWork<'_>,
+    installation: &Path,
+) -> Result<bool, CoverageReason> {
+    match work.list(&installation.join("repo")) {
         Ok(_) => Ok(true),
         Err(FileIssue::Missing) => Ok(false),
         Err(issue) => Err(issue.directory_reason()),
@@ -307,21 +367,24 @@ fn deployment(row: &FlatpakRow) -> Deployment {
 /// The deployed applications in `app/ID/ARCH/BRANCH`, sorted. Links such as `current` point to
 /// one of them.
 fn deployed_applications(
+    work: &mut ProviderWork<'_>,
     installation: &Path,
     reasons: &mut Reasons,
 ) -> Result<Vec<Deployment>, CoverageReason> {
     let apps = installation.join("app");
-    let ids = match list_dir(&apps, MAX_ENTRIES) {
+    let ids = match work.list(&apps) {
         Ok(listing) => listing.names(EntryKind::Directory, reasons).0,
         // An installation without the directory never had an application.
         Err(FileIssue::Missing) => Vec::new(),
         Err(issue) => return Err(issue.directory_reason()),
     };
-    let mut below = |directory: &Path| {
-        if let Ok(listing) = list_dir(directory, MAX_ENTRIES) {
-            listing.names(EntryKind::Directory, reasons).0
-        } else {
-            reasons.insert(CoverageReason::ItemsUnreadable);
+    let mut below = |directory: &Path| match work.list(directory) {
+        Ok(listing) => listing.names(EntryKind::Directory, reasons).0,
+        Err(issue) => {
+            reasons.insert(match issue {
+                FileIssue::Budget(reason) => reason,
+                _ => CoverageReason::ItemsUnreadable,
+            });
             Vec::new()
         }
     };
@@ -335,6 +398,10 @@ fn deployed_applications(
         }
     }
     branches.retain(|[id, arch, branch]| {
+        if let Err(reason) = work.check() {
+            reasons.insert(reason);
+            return false;
+        }
         let active = apps.join(id).join(arch).join(branch).join("active");
         match presence::presence(&active) {
             Some(PresenceKind::Absent) => false,
@@ -389,11 +456,8 @@ fn flatpak_list(
 }
 
 /// Why other system installations may be missing from the report. They are not scanned.
-fn extra_installations(env: &ScanEnv) -> Option<CoverageReason> {
-    let config = env
-        .absolute_var("FLATPAK_CONFIG_DIR")
-        .unwrap_or_else(|| env.system_path("etc/flatpak"));
-    match list_dir(&config.join("installations.d"), MAX_ENTRIES) {
+fn extra_installations(work: &mut ProviderWork<'_>, config: &Path) -> Option<CoverageReason> {
+    match work.list(&config.join("installations.d")) {
         Ok(listing) if listing.is_empty() => None,
         Ok(_) => Some(CoverageReason::ExtraInstallations),
         Err(FileIssue::Missing) => None,

@@ -298,6 +298,7 @@ impl Writer {
         mut self,
         scan: &ScanProjection,
         report: &Report<'_>,
+        target: Target,
     ) -> Result<Capture, String> {
         let sequence = self
             .catalog
@@ -319,7 +320,7 @@ impl Writer {
         let capture = Capture {
             id,
             sequence,
-            target: Target::LocalUnassigned {},
+            target,
             captured_at: scan.captured_at,
             representation_version: scan.representation_version,
             normalization_version: scan.normalization_version,

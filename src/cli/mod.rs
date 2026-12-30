@@ -55,6 +55,12 @@ pub struct ScanArgs {
     /// Save a screened local snapshot under the user state directory (Linux)
     #[arg(long)]
     pub save: bool,
+    /// Read the target assignment from this profile declaration when saving
+    #[arg(long, value_name = "FILE")]
+    pub profile_input: Option<PathBuf>,
+    /// Pin the current profile revision declared for this target when saving
+    #[arg(long, value_name = "ID")]
+    pub target: Option<String>,
     /// Scan only this collector, or one scope of it. Repeat the flag to add more
     #[arg(long, value_name = "NAME[/SCOPE]", value_parser = crate::scan::parse_selector)]
     pub include: Vec<Selector>,

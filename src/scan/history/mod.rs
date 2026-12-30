@@ -22,6 +22,39 @@ const INCOMPATIBLE: &str = "history.incompatible";
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 enum Target {
     LocalUnassigned {},
+    Declared {
+        target_id: String,
+        profile_id: String,
+        revision_id: String,
+    },
+}
+
+impl Target {
+    fn validate(&self) -> Result<(), &'static str> {
+        if let Self::Declared {
+            target_id,
+            profile_id,
+            revision_id,
+        } = self
+        {
+            crate::profiles::check_history_pin_tokens(target_id, profile_id, revision_id)
+                .map_err(|_| INVALID)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Display for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::LocalUnassigned {} => f.write_str("local-unassigned"),
+            Self::Declared {
+                target_id,
+                profile_id,
+                revision_id,
+            } => write!(f, "{target_id}:{profile_id}/{revision_id}"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -62,7 +95,7 @@ impl Capture {
         {
             return Err(INVALID);
         }
-        Ok(())
+        self.target.validate()
     }
 }
 
@@ -147,13 +180,29 @@ pub(super) fn list(format: ScanFormat, writer: &mut dyn Write) -> Result<(), &'s
 }
 
 pub(super) fn save(args: &ScanArgs, writer: &mut dyn Write) -> Result<(), String> {
+    let target = match args.profile_input.as_deref().zip(args.target.as_deref()) {
+        Some((input, target)) => {
+            let crate::profiles::HistoryPin {
+                target_id,
+                profile_id,
+                revision_id,
+            } = crate::profiles::history_pin(input, target)
+                .map_err(|_| "history.invalid-profile-pin")?;
+            Target::Declared {
+                target_id,
+                profile_id,
+                revision_id,
+            }
+        }
+        None => Target::LocalUnassigned {},
+    };
     // Serialize collection as well as publication. The sequence records
     // observation order even if the wall clock moves backwards.
     let store = store::Writer::open()?;
     let env = ScanEnv::from_host().with_roots(&args.root)?;
     let scan = acquire(args, env, &registry())?;
     let report = Report::new(&scan.projection, &scan.reasons);
-    let capture = store.publish(&scan.projection, &report)?;
+    let capture = store.publish(&scan.projection, &report, target)?;
     let saved = Saved {
         id: &capture.id,
         reference: format!("id:{}", capture.id),

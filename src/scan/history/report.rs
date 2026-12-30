@@ -48,14 +48,11 @@ impl<'a> Listing<'a> {
         }
         let mut text = format!("Saved captures: {}\n", self.captures.len());
         for row in &self.captures {
-            let target = match row.target {
-                Target::LocalUnassigned {} => "local-unassigned",
-            };
             let s = row.summary;
             writeln!(
                 text,
                 "#{} {} captured_at={} target={} digest={}",
-                row.sequence, row.reference, row.captured_at, target, row.digest
+                row.sequence, row.reference, row.captured_at, row.target, row.digest
             )
             .expect("writing to String is infallible");
             writeln!(text, "  items={} withheld={} complete={} partial={} failed={} unsupported={} excluded={}",

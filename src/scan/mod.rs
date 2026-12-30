@@ -221,6 +221,11 @@ pub(crate) fn run_history(action: crate::cli::HistoryAction) -> Result<(), &'sta
 }
 
 pub(crate) fn run(args: &ScanArgs) -> Result<(), String> {
+    if args.profile_input.is_some() != args.target.is_some()
+        || (!args.save && args.target.is_some())
+    {
+        return Err("history.invalid-profile-options".into());
+    }
     if args.save {
         #[cfg(not(target_os = "linux"))]
         return Err("history.unsupported".into());

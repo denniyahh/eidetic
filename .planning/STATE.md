@@ -5,11 +5,11 @@ milestone_name: Discovery and Version Control
 current_phase: 9
 current_phase_name: Snapshots and history
 status: planning
-stopped_at: "PR #21 merged and synced. Ready to discuss Phase 9, Snapshots and history."
-last_updated: "2026-12-30T03:26:08Z"
+stopped_at: Phase 9 context gathered
+last_updated: "2026-12-30T15:06:14.888Z"
 last_activity: 2026-12-25
 last_activity_desc: Phase 08 complete, transitioned to Phase 9
-state_head: a18bb00fb2bbee0f41513d99c793c731574e6257
+state_head: 17b3f832cd1b5f1e1f89b8daa97b7d00a0aceb5b
 progress:
   total_phases: 9
   completed_phases: 4
@@ -117,6 +117,15 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 09]: [auto] Preserve the rename build cache in the loopback worktree — The merged rename worktree can be removed cleanly and the next Rust checks can reuse its artifacts.
 - [Phase 09]: [auto] Update links to the archived adversarial review — Existing references in the remediation plan and codebase map should still resolve after the verbatim move.
 - [Phase 09]: [auto] Run the workspace suite with private loopback — The workspace still has the original TypeSafe fixtures, which can count unrelated host requests.
+- [Phase 09]: [auto] Explicit local save — This preserves the no-setup scan and keeps collected data outside sync publication.
+- [Phase 09]: [auto] Immutable capture ID with a profile pin — Equal item digests can carry different evidence, and later profile edits must leave the historical comparison reproducible.
+- [Phase 09]: [auto] Explicitly name a saved snapshot — Stable names preserve the operator’s selected point of comparison.
+- [Phase 09]: [auto] Publish a consistent committed view — A half-published update could overwrite the last good reference or make history unreadable.
+- [Phase 09]: [auto] Advance only complete comparable scopes — A recovered collector can compare against its earlier complete result without treating an interruption as a removal.
+- [Phase 09]: [auto] Retry just the affected observation within its budget — Other collectors can finish and the failure stays visible without unbounded scan time.
+- [Phase 09]: [auto] Compare retained evidence and captured provenance — A4 and A5 require durable evidence and a stable comparison after later scans and edits.
+- [Phase 09]: [auto] Use disposable stores and deterministic fault controls — Repeatable fixtures exercise recovery without retaining operator inventory or relying on timing luck.
+- [Phase 09]: [auto] Track issue #20 independently and retain legacy-name reads — The sync override publication path is outside snapshot history, and removing legacy reads changes an existing compatibility contract.
 
 ### Quick Tasks Completed
 
@@ -126,9 +135,9 @@ Progress: [████████████████████] 9/9 pla
 
 ## Session Continuity
 
-Last session: 2026-12-30T03:26:08Z
-Stopped at: PR #21 merged and synced. Ready to discuss Phase 9, Snapshots and history.
-Resume file: .planning/.continue-here.md
+Last session: 2026-12-30T15:06:13.514Z
+Stopped at: Phase 9 context gathered
+Resume file: .planning/phases/09-snapshots-and-history/09-CONTEXT.md
 
 [auto] Treat PR #21 as pre-phase work. Phase 08 is complete, and Phase 09 has no plans or implementation to close.
 

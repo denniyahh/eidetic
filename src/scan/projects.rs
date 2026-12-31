@@ -53,7 +53,11 @@ const MAX_DEPTH: usize = 4;
 
 /// How many entries below all roots together are examined.
 const MAX_WALK_ENTRIES: usize = 20_000;
-const MAX_ROOT_PROBES: usize = 8 * MAX_PROJECT_ROOTS + 16;
+// Two attempts, each with four home-resolution operations, two operations
+// per root, and two evidence reads. Each read checks HOME, every root, and
+// at most MAX_LABEL_ANCESTORS containing directories per root.
+const MAX_ROOT_PROBES: usize =
+    2 * (4 + 2 * MAX_PROJECT_ROOTS + 2 * (1 + MAX_PROJECT_ROOTS * (1 + MAX_LABEL_ANCESTORS)));
 
 pub(super) const SPECS: &[CollectorSpec] = &[CollectorSpec {
     at: PROJECTS_AT,
@@ -84,7 +88,7 @@ fn projects_with(
     mut after_walk: impl FnMut(),
 ) -> Collected {
     let mut entries_left = max_entries;
-    let mut work = ScopeWork::new(budget, max_entries.saturating_add(MAX_ROOT_PROBES));
+    let mut work = ScopeWork::new(budget, MAX_ROOT_PROBES);
     collect_scope(&mut work, |work| {
         projects_once(env, work, &mut entries_left, &mut after_walk)
     })
@@ -136,7 +140,7 @@ fn projects_once(
 
     let labels = Labels::new(home.clone(), &roots);
     let before = evidence(&labels, &roots, work, &mut reasons);
-    let (manifests, root_changed) = find_manifests(&roots, work, entries_left, &mut reasons);
+    let (manifests, root_changed) = find_manifests(&roots, work.budget, entries_left, &mut reasons);
     let items = manifests
         .into_iter()
         .map(|(path, manifest)| RawItem {
@@ -317,7 +321,7 @@ fn usable_root(
 /// root is walked, because an inner root reaches deeper than the root around it.
 fn find_manifests(
     roots: &BTreeSet<PathBuf>,
-    work: &mut ScopeWork<'_>,
+    budget: &Budget,
     entries_left: &mut usize,
     reasons: &mut Reasons,
 ) -> (BTreeMap<PathBuf, &'static str>, bool) {
@@ -330,7 +334,7 @@ fn find_manifests(
             .same_file_system(true)
             .into_iter();
         loop {
-            if let Err(reason) = work.take() {
+            if let Err(reason) = budget.allow(Duration::MAX) {
                 reasons.insert(reason);
                 break 'roots;
             }

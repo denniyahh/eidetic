@@ -561,15 +561,14 @@ fn scope_evidence_walk_detects_a_substituted_root() {
     manifests(&host, &["work/go.mod", "system/Cargo.toml"]);
     let root = fs::canonicalize(host.path("work")).unwrap();
     let budget = Budget::start(Duration::from_secs(5));
-    let mut work = crate::scan::ScopeWork::new(&budget, 10);
     let roots = BTreeSet::from([root.clone()]);
-    let normal = super::find_manifests(&roots, &mut work, &mut 2, &mut BTreeSet::new());
+    let normal = super::find_manifests(&roots, &budget, &mut 2, &mut BTreeSet::new());
     assert!(!normal.1);
     assert_eq!(normal.0.len(), 1);
 
     fs::rename(&root, host.path("retired")).unwrap();
     symlink(host.path("system"), &root).unwrap();
-    let replaced = super::find_manifests(&roots, &mut work, &mut 2, &mut BTreeSet::new());
+    let replaced = super::find_manifests(&roots, &budget, &mut 2, &mut BTreeSet::new());
     assert!(
         replaced.1,
         "a link is a witnessed change to the verified root"
@@ -603,5 +602,42 @@ proptest::proptest! {
         prop_assert_eq!(attempts, if allowance >= 2 { 2 } else { 1 });
         prop_assert_eq!(status, CoverageStatus::Partial);
         prop_assert!(reasons.contains(&CoverageReason::UnstableObservation));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn projects_deep_root_evidence_preserves_the_walk_allowance() {
+    for (depth, shared) in [(1, false), (12, false), (12, true)] {
+        let host = FakeHost::new();
+        let ancestors = "nested/".repeat(depth - 1);
+        let roots: Vec<_> = (0..64)
+            .map(|index| {
+                let root = if shared {
+                    format!("home/{ancestors}project-{index}")
+                } else {
+                    format!("home/project-{index}/{ancestors}root")
+                };
+                host.file(&format!("{root}/Cargo.toml"), "");
+                root
+            })
+            .collect();
+        let root_refs: Vec<_> = roots.iter().map(String::as_str).collect();
+        let env = env_with_roots(&host, &root_refs);
+        let mut result = super::projects(&env, &Budget::start(Duration::from_secs(10)), 64);
+        assert!(
+            result.take_evidence().is_some(),
+            "depth {depth}, shared {shared}"
+        );
+        let (status, reasons, items) = result.into_parts();
+        assert_eq!(status, CoverageStatus::Complete);
+        assert!(reasons.is_empty());
+        assert_eq!(items.len(), 64);
+
+        let overflow = super::projects(&env, &Budget::start(Duration::from_secs(10)), 63);
+        let (status, reasons, items) = overflow.into_parts();
+        assert_eq!(status, CoverageStatus::Partial);
+        assert!(reasons.contains(&CoverageReason::LimitReached));
+        assert_eq!(items.len(), 63);
     }
 }

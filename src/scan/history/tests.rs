@@ -764,6 +764,65 @@ fn publication_after_replace_reports_uncertain_and_retains_committed_id() {
     assert!(reader.read_capture(id).is_ok());
 }
 
+proptest! {
+#![proptest_config(ProptestConfig {
+    failure_persistence: None,
+    ..ProptestConfig::default()
+})]
+
+#[test]
+fn publication_catalog_limit_rejection_does_not_install_orphans(
+    reduction in 0_u64..=256,
+    retries in 1_usize..=3,
+) {
+    let fixture = publication_fixture();
+    let root = fixture.path();
+    let projection = projection();
+    let report = Report::new(&projection, &BTreeMap::new());
+    let save = || {
+        Writer::open_at(store(root)).unwrap().publish(
+            &projection,
+            &report,
+            &ScopeProofs::new(),
+            Target::LocalUnassigned {},
+            None,
+        )
+    };
+    let prior = save().unwrap();
+    let history = history_path(root);
+    let catalog = fs::read(history.join("catalog.json")).unwrap();
+    let body_names = || {
+        fs::read_dir(history.join("bodies"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<BTreeSet<_>>()
+    };
+    let initial_bodies = body_names();
+    assert_eq!(initial_bodies.len(), 1);
+    let prior_body = history.join("bodies").join(format!("{}.json", prior.id));
+    let expected_body = fs::read(&prior_body).unwrap();
+    let cap = (catalog.len() as u64).saturating_sub(reduction);
+    with_publication_probe(
+        move |event| {
+            if let PublicationBoundary::BeforeCatalogStage(limit) = event {
+                *limit = cap;
+            }
+            Ok(())
+        },
+        || {
+            for _ in 0..retries {
+                assert_eq!(save().unwrap_err(), LIMIT);
+                assert_eq!(fs::read(history.join("catalog.json")).unwrap(), catalog);
+                assert_eq!(body_names(), initial_bodies);
+            }
+        },
+    );
+    prop_assert_eq!(fs::read(prior_body).unwrap(), expected_body);
+    let reader = Reader::open_at(store(root)).unwrap();
+    prop_assert_eq!(&reader.catalog.captures, &[prior]);
+}
+}
+
 #[test]
 fn publication_sequence_uses_checked_arithmetic() {
     let fixture = publication_fixture();

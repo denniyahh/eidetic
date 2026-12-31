@@ -31,6 +31,7 @@ pub(super) enum PublicationBoundary<'a> {
     BeforeCatalogOpen,
     MissingCatalog,
     BeforeCatalogRecheck,
+    BeforeCatalogStage(&'a mut u64),
     BeforeBodyInstall(&'a Path),
     BodySynced(&'a str),
     AfterReplace,
@@ -588,6 +589,17 @@ impl Writer {
         if let Some((name, position)) = baseline.zip(position) {
             self.catalog.insert_baseline(position, name, &capture.id);
         }
+        // A rejected catalog must not leave a new body. Stage both files
+        // before installation, then make the synced body visible by rename
+        // of the catalog.
+        let catalog_limit = MAX_CATALOG;
+        #[cfg(test)]
+        let catalog_limit = {
+            let mut limit = catalog_limit;
+            probe(PublicationBoundary::BeforeCatalogStage(&mut limit))?;
+            limit
+        };
+        let catalog = stage(temporary(&self.store.root)?, &self.catalog, catalog_limit)?;
         let body_path = self.store.body(&capture.id);
         #[cfg(test)]
         probe(PublicationBoundary::BeforeBodyInstall(&body_path))?;
@@ -595,7 +607,6 @@ impl Writer {
         sync(&bodies)?;
         #[cfg(test)]
         probe(PublicationBoundary::BodySynced(&capture.id))?;
-        let catalog = stage(temporary(&self.store.root)?, &self.catalog, MAX_CATALOG)?;
         self.store.replace(catalog, Some(&capture.id))?;
         Ok(capture)
     }

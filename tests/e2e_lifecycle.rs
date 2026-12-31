@@ -1640,7 +1640,9 @@ fn history_list(root: &Path, format: &str) -> Output {
 #[cfg(target_os = "linux")]
 fn history_compare(root: &Path, before: &str, after: &str, format: &str) -> Output {
     let mut command = taxonomy_command(root);
-    command.args(["history", "compare", before, after, "--format", format]);
+    command
+        .env("PATH", root.join("stub_bin"))
+        .args(["history", "compare", before, after, "--format", format]);
     bounded_fixture_output(command)
 }
 
@@ -1695,6 +1697,247 @@ fn history_baseline(root: &Path, name: &str, reference: &str) -> Output {
     let mut command = taxonomy_command(root);
     command.args(["history", "baseline", name, reference]);
     bounded_fixture_output(command)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_compare_survives_later_edits() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let declaration = root.join("private-marker-profiles.json");
+    let save = |profile: &str, revision: &str, version: &str| -> serde_json::Value {
+        fs::write(
+            &declaration,
+            history_pin_declaration(profile, revision).to_string(),
+        )
+        .unwrap();
+        scan_fake(root, "stub_bin", "node", &format!("printf 'v{version}\\n'"));
+        serde_json::from_str(&scan_stdout(
+            root,
+            &[
+                "--include",
+                "node",
+                "--save",
+                "--format",
+                "json",
+                "--profile-input",
+                declaration.to_str().unwrap(),
+                "--target",
+                "workstation",
+            ],
+        ))
+        .unwrap()
+    };
+    let before = save("base", "r1", "22.1.0");
+    let after = save("base", "r2", "22.2.0");
+    let before_id = before["saved"]["reference"].as_str().unwrap();
+    let after_id = after["saved"]["reference"].as_str().unwrap();
+    for (baseline, reference) in [("before-upgrade", before_id), ("after-upgrade", after_id)] {
+        let named = history_baseline(root, baseline, reference);
+        assert!(named.status.success(), "{}", outputs(&named));
+    }
+    let expect_comparison = |first: &str, second: &str, format| {
+        let result = history_compare(root, first, second, format);
+        assert!(
+            result.status.success(),
+            "the retained selectors resolve offline\n{}",
+            outputs(&result)
+        );
+        assert!(result.stderr.is_empty(), "{}", outputs(&result));
+        result.stdout
+    };
+    let json = expect_comparison(before_id, after_id, "json");
+    let plain = expect_comparison(before_id, after_id, "text");
+    let report: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(report["schema_revision"], 1);
+    assert_eq!(report["before"]["target"]["revision_id"], "r1");
+    assert_eq!(report["after"]["target"]["revision_id"], "r2");
+    assert_eq!(report["before"]["id"], before["saved"]["id"]);
+    assert_eq!(report["after"]["id"], after["saved"]["id"]);
+    assert_eq!(
+        report["before"]["captured_at"],
+        before["report"]["captured_at"]
+    );
+    assert_eq!(
+        report["after"]["captured_at"],
+        after["report"]["captured_at"]
+    );
+    let changes = report["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1);
+    let change = &changes[0];
+    assert_eq!(change["kind"], "modified");
+    assert_eq!(change["reason"], "known-values-differ");
+    assert_eq!(change["collector"], "node");
+    assert_eq!(change["source"], "node --version");
+    assert_eq!(change["changed_fields"], serde_json::json!(["versions"]));
+    assert_eq!(
+        change["before"]["versions"]["known"],
+        serde_json::json!(["22.1.0"])
+    );
+    assert_eq!(
+        change["after"]["versions"]["known"],
+        serde_json::json!(["22.2.0"])
+    );
+    let text = std::str::from_utf8(&plain).unwrap();
+    for visible in [
+        before_id,
+        after_id,
+        "target=workstation:base/r1",
+        "target=workstation:base/r2",
+        "Changes: 1",
+        "modified node/system",
+        "source=node --version",
+        "reason=known-values-differ",
+        "before: version 22.1.0",
+        "after: version 22.2.0",
+    ] {
+        assert!(text.contains(visible), "missing {visible}");
+    }
+    for (format, original) in [("json", json), ("text", plain)] {
+        assert_eq!(
+            expect_comparison("baseline:before-upgrade", after_id, format),
+            original
+        );
+        assert_eq!(
+            expect_comparison(before_id, "baseline:after-upgrade", format),
+            original
+        );
+        // Save the paired baseline result in both formats before editing the declaration.
+        fs::write(root.join(format!("original-{format}")), original).unwrap();
+    }
+
+    let later = save("next-profile", "r1", "22.3.0");
+    assert_ne!(later["saved"]["id"], after["saved"]["id"]);
+    fs::remove_file(declaration).unwrap();
+    fs::remove_file(root.join("stub_bin/node")).unwrap();
+    let unexpected_body = root.join(format!(
+        "state/eidetic/history/bodies/{}.json",
+        later["saved"]["id"].as_str().unwrap()
+    ));
+    // A third body is outside this selected comparison even if its contents are unreadable.
+    fs::write(unexpected_body, "{bad json").unwrap();
+    for format in ["json", "text"] {
+        let original = fs::read(root.join(format!("original-{format}"))).unwrap();
+        assert_eq!(
+            expect_comparison("baseline:before-upgrade", after_id, format),
+            original
+        );
+        assert_eq!(
+            expect_comparison(before_id, "baseline:after-upgrade", format),
+            original
+        );
+        let output = std::str::from_utf8(&original).unwrap();
+        for private in [
+            "private-marker",
+            "next-profile",
+            "inode",
+            "complete_scopes",
+            root.to_str().unwrap(),
+        ] {
+            assert!(
+                !output.contains(private),
+                "comparison disclosed a private marker"
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_compare_with_scope_gap() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let before_root = root.join("work");
+    let after_root = root.join("alternate-private-marker");
+    fs::create_dir(&after_root).unwrap();
+    fs::write(before_root.join("Cargo.toml"), "").unwrap();
+    let capture = |dir: &Path| -> serde_json::Value {
+        serde_json::from_str(&scan_stdout(
+            root,
+            &[
+                "--include",
+                "projects",
+                "--root",
+                dir.to_str().unwrap(),
+                "--save",
+                "--format",
+                "json",
+            ],
+        ))
+        .unwrap()
+    };
+    let before = capture(&before_root);
+    let after = capture(&after_root);
+    let first = before["saved"]["reference"].as_str().unwrap();
+    let second = after["saved"]["reference"].as_str().unwrap();
+    let good = history_compare(root, first, second, "json");
+    assert!(good.status.success(), "{}", outputs(&good));
+    let json: serde_json::Value = serde_json::from_slice(&good.stdout).unwrap();
+    assert_eq!(json["changes"], serde_json::json!([]));
+    let projects = json["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["collector"] == "projects")
+        .unwrap();
+    assert_eq!(projects["before"]["status"], "complete");
+    assert_eq!(projects["after"]["status"], "complete");
+    assert_eq!(projects["gap"], "different-population");
+    assert!(
+        !String::from_utf8(good.stdout)
+            .unwrap()
+            .contains("alternate-private-marker")
+    );
+    let good = history_compare(root, first, second, "text");
+    assert!(good.status.success(), "{}", outputs(&good));
+    let text = String::from_utf8(good.stdout).unwrap();
+    assert!(
+        text.contains("projects/project before=complete after=complete gap=different-population")
+    );
+    assert!(text.contains("Changes: 0"));
+    assert!(!text.contains("alternate-private-marker"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_compare_refuses_invalid_retained_inputs() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let saved = save_directories(root);
+    let reference = saved["saved"]["reference"].as_str().unwrap();
+    let id = saved["saved"]["id"].as_str().unwrap();
+    let different = if id.starts_with('a') { 'b' } else { 'a' };
+    let missing = format!("id:{different}{}", &id[1..]);
+    let refused = |before, after, diagnostic: &str| {
+        let result = history_compare(root, before, after, "json");
+        assert_eq!(result.status.code(), Some(2), "{}", outputs(&result));
+        assert!(result.stdout.is_empty());
+        assert_eq!(result.stderr, format!("{diagnostic}\n").as_bytes());
+    };
+    for bad in [
+        "--private-marker",
+        "id:../private-marker",
+        "baseline:../private-marker",
+        id,
+    ] {
+        refused(bad, reference, "history.invalid-selector");
+        refused(reference, bad, "history.invalid-selector");
+    }
+    refused(reference, &missing, "history.unknown-id");
+    refused(
+        reference,
+        "baseline:private-marker",
+        "history.unknown-baseline",
+    );
+
+    let body = root.join(format!("state/eidetic/history/bodies/{id}.json"));
+    let mut retained: serde_json::Value =
+        serde_json::from_slice(&fs::read(&body).unwrap()).unwrap();
+    retained["version"] = serde_json::json!(65535);
+    fs::write(&body, serde_json::to_vec(&retained).unwrap()).unwrap();
+    refused(reference, reference, "history.incompatible");
+    fs::remove_file(body).unwrap();
+    refused(reference, reference, "history.invalid");
 }
 
 #[cfg(target_os = "linux")]

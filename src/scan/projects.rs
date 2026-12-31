@@ -135,7 +135,7 @@ fn projects_once(
     }
 
     let labels = Labels::new(home.clone(), &roots);
-    let before = evidence(&home, &roots, work, &mut reasons);
+    let before = evidence(&labels, &roots, work, &mut reasons);
     let (manifests, root_changed) = find_manifests(&roots, work, entries_left, &mut reasons);
     let items = manifests
         .into_iter()
@@ -155,7 +155,7 @@ fn projects_once(
     } else {
         match real_home(env, work) {
             Ok(current_home) if current_home == home => {
-                let after = evidence(&home, &roots, work, &mut reasons);
+                let after = evidence(&labels, &roots, work, &mut reasons);
                 ScopeEvidence::settle(before, after)
             }
             Ok(_) => Stability::Changed,
@@ -174,7 +174,7 @@ fn projects_once(
 }
 
 fn evidence(
-    home: &Path,
+    labels: &Labels,
     roots: &BTreeSet<PathBuf>,
     work: &mut ScopeWork<'_>,
     reasons: &mut Reasons,
@@ -182,7 +182,7 @@ fn evidence(
     if !cfg!(target_os = "linux") || roots.is_empty() || roots.len() > MAX_PROJECT_ROOTS {
         return None;
     }
-    match read_evidence(home, roots, work) {
+    match read_evidence(labels, roots, work) {
         Ok(proof) => proof,
         Err(reason) => {
             reasons.insert(reason);
@@ -192,10 +192,11 @@ fn evidence(
 }
 
 fn read_evidence(
-    home: &Path,
+    labels: &Labels,
     roots: &BTreeSet<PathBuf>,
     work: &mut ScopeWork<'_>,
 ) -> Result<Option<ScopeEvidence>, CoverageReason> {
+    let home = labels.home.as_path();
     let mut metadata = |path: &Path| {
         work.take()?;
         fs::symlink_metadata(path).map_err(|error| FileIssue::from(error).directory_reason())
@@ -223,6 +224,15 @@ fn read_evidence(
             Some(home)
         } else {
             parent.map(|_| outer)
+        };
+        let label = if anchor.is_some() {
+            let label = labels.label(root);
+            if !valid_root_label(&label, home_label) {
+                return Ok(None);
+            }
+            Some(label)
+        } else {
+            None
         };
         let label_namespace = if let Some(anchor) = anchor {
             let mut ancestors = Vec::new();
@@ -261,6 +271,7 @@ fn read_evidence(
                 .ok_or(CoverageReason::ItemsUnreadable)?,
             parent,
             home_label,
+            label,
             label_namespace,
         });
     }
@@ -406,6 +417,29 @@ impl Labels {
             })
             .unwrap_or_default()
     }
+}
+
+pub(super) fn relative_label(path: &str) -> Option<&str> {
+    let relative = path.strip_prefix("~/").or_else(|| {
+        let (number, tail) = path.strip_prefix("<root-")?.split_once(">/")?;
+        (!number.starts_with('0')
+            && number.bytes().all(|byte| byte.is_ascii_digit())
+            && number.parse::<usize>().is_ok())
+        .then_some(tail)
+    })?;
+    relative
+        .split('/')
+        .all(|component| !matches!(component, "" | "." | ".."))
+        .then_some(relative)
+}
+
+pub(super) fn valid_root_label(label: &str, home_label: bool) -> bool {
+    label.starts_with("~/") == home_label
+        && relative_label(label).is_some()
+        && IdRule::Path.accepts(label)
+        && crate::sanitizer::Sanitizer::new()
+            .scan_bytes(label.as_bytes(), Path::new("scan/identifier"))
+            .is_none()
 }
 
 #[cfg(all(test, unix))]

@@ -24,6 +24,13 @@ const CATALOG: &str = "catalog.json";
 const LOCK: &str = "writer.lock";
 const BODIES: &str = "bodies";
 
+#[derive(Clone, Copy)]
+enum EntryMode {
+    File,
+    PrivateDirectory,
+    StateParent,
+}
+
 // Faults and synchronization belong to the test executable and are thread-local.
 #[cfg(test)]
 pub(super) enum PublicationBoundary<'a> {
@@ -129,7 +136,9 @@ impl Catalog {
                 return Err(INVALID);
             }
             previous = entry.sequence;
-            let metadata = store.check(&store.body(&entry.id), false)?.ok_or(INVALID)?;
+            let metadata = store
+                .check(&store.body(&entry.id), EntryMode::File)?
+                .ok_or(INVALID)?;
             if metadata.len() == 0 || metadata.len() > MAX_BODY {
                 return Err(INVALID);
             }
@@ -228,21 +237,22 @@ impl Store {
             .iter()
             .find(|entry| entry.id == id)
             .ok_or("history.unknown-id")?;
-        self.check(&self.root.join(BODIES), true)?.ok_or(INVALID)?;
+        self.check(&self.root.join(BODIES), EntryMode::PrivateDirectory)?
+            .ok_or(INVALID)?;
         let bytes = self.read(&self.body(&entry.id), MAX_BODY)?.ok_or(INVALID)?;
         codec::decode(&bytes, entry)
     }
 
-    fn check(&self, path: &Path, directory: bool) -> Result<Option<Metadata>, &'static str> {
+    fn check(&self, path: &Path, mode: EntryMode) -> Result<Option<Metadata>, &'static str> {
         let meta = match fs::symlink_metadata(path) {
             Ok(meta) => meta,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(IO),
         };
-        let valid = if directory {
-            meta.is_dir() && meta.mode() & 0o7777 == 0o700
-        } else {
-            meta.is_file() && meta.mode() & 0o7777 == 0o600
+        let valid = match mode {
+            EntryMode::File => meta.is_file() && meta.mode() & 0o7777 == 0o600,
+            EntryMode::PrivateDirectory => meta.is_dir() && meta.mode() & 0o7777 == 0o700,
+            EntryMode::StateParent => meta.is_dir() && meta.mode() & 0o7022 == 0,
         };
         if !valid || meta.uid() != self.owner {
             return Err(INVALID);
@@ -250,13 +260,13 @@ impl Store {
         Ok(Some(meta))
     }
 
-    fn directory(&self, path: &Path) -> Result<(), &'static str> {
+    fn directory(&self, path: &Path, mode: EntryMode) -> Result<(), &'static str> {
         match fs::DirBuilder::new().mode(0o700).create(path) {
             Ok(()) => (),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
             Err(_) => return Err(IO),
         }
-        self.check(path, true)?.ok_or(INVALID)?;
+        self.check(path, mode)?.ok_or(INVALID)?;
         // Also sync entries left behind by an interrupted initializer.
         sync(path)?;
         sync(path.parent().ok_or(IO)?)
@@ -268,7 +278,7 @@ impl Store {
             left.ino() == right.ino() && left.dev() == right.dev()
         };
         for _ in 0..CATALOG_OPEN_ATTEMPTS {
-            let Some(before) = self.check(path, false)? else {
+            let Some(before) = self.check(path, EntryMode::File)? else {
                 return Ok(None);
             };
             if before.len() > limit {
@@ -286,7 +296,7 @@ impl Store {
             if opened.len() > limit {
                 return Err(LIMIT);
             }
-            let after = self.check(path, false)?.ok_or(INVALID)?;
+            let after = self.check(path, EntryMode::File)?.ok_or(INVALID)?;
             if is_catalog {
                 // The atomic replacement may have happened between path checks and open.
                 // Accept a checked generation and read all its bytes from that descriptor.
@@ -310,7 +320,7 @@ impl Store {
 
     fn catalog(&self) -> Result<Option<Catalog>, &'static str> {
         let bodies = self.root.join(BODIES);
-        let has_bodies = self.check(&bodies, true)?.is_some();
+        let has_bodies = self.check(&bodies, EntryMode::PrivateDirectory)?.is_some();
         let path = self.root.join(CATALOG);
         let initial = self.read(&path, MAX_CATALOG)?;
         #[cfg(test)]
@@ -328,14 +338,14 @@ impl Store {
             }
             None => return Ok(None),
         };
-        let catalog: Catalog = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+        let catalog: Catalog = super::decode_document(&bytes)?;
         catalog.validate(self)?;
         Ok(Some(catalog))
     }
 
     fn replace(&self, staged: tempfile::NamedTempFile, id: Option<&str>) -> Result<(), String> {
         let path = self.root.join(CATALOG);
-        self.check(&path, false)?;
+        self.check(&path, EntryMode::File)?;
         staged.persist(path).map_err(|_| IO)?;
         let uncertain = || match id {
             Some(id) => format!("history.uncertain-commit id:{id}"),
@@ -350,7 +360,7 @@ impl Store {
 
     fn lock(&self, create: bool) -> Result<File, &'static str> {
         let path = self.root.join(LOCK);
-        if self.check(&path, false)?.is_none() && !create {
+        if self.check(&path, EntryMode::File)?.is_none() && !create {
             return Err("history.unknown-id");
         }
         let lock = OpenOptions::new()
@@ -361,7 +371,7 @@ impl Store {
             .mode(0o600)
             .open(&path)
             .map_err(|_| IO)?;
-        let named = self.check(&path, false)?.ok_or(INVALID)?;
+        let named = self.check(&path, EntryMode::File)?.ok_or(INVALID)?;
         let held = lock.metadata().map_err(|_| IO)?;
         if named.dev() != held.dev() || named.ino() != held.ino() {
             return Err(INVALID);
@@ -387,13 +397,17 @@ impl Reader {
 
     pub(super) fn open_at(store: Store) -> Result<Self, &'static str> {
         let parent = store.root.parent().ok_or(IO)?;
-        if store.check(parent, true)?.is_none() || store.check(&store.root, true)?.is_none() {
+        if store.check(parent, EntryMode::StateParent)?.is_none()
+            || store
+                .check(&store.root, EntryMode::PrivateDirectory)?
+                .is_none()
+        {
             return Ok(Self {
                 store,
                 catalog: Catalog::empty(),
             });
         }
-        store.check(&store.root.join(LOCK), false)?;
+        store.check(&store.root.join(LOCK), EntryMode::File)?;
         let catalog = store.catalog()?.unwrap_or_else(Catalog::empty);
         Ok(Self { store, catalog })
     }
@@ -476,9 +490,11 @@ impl Writer {
     pub(super) fn open_existing() -> Result<Self, String> {
         let store = Store::resolve()?;
         let app = store.root.parent().ok_or(IO)?;
-        store.check(app, true)?.ok_or("history.unknown-id")?;
         store
-            .check(&store.root, true)?
+            .check(app, EntryMode::StateParent)?
+            .ok_or("history.unknown-id")?;
+        store
+            .check(&store.root, EntryMode::PrivateDirectory)?
             .ok_or("history.unknown-id")?;
         let lock = store.lock(false)?;
         let catalog = store.catalog()?.ok_or("history.unknown-id")?;
@@ -501,12 +517,12 @@ impl Writer {
             missing.push(dir);
         }
         for dir in missing.into_iter().rev() {
-            store.directory(dir)?;
+            store.directory(dir, EntryMode::PrivateDirectory)?;
         }
-        store.directory(app)?;
-        store.directory(&store.root)?;
+        store.directory(app, EntryMode::StateParent)?;
+        store.directory(&store.root, EntryMode::PrivateDirectory)?;
         let lock = store.lock(true)?;
-        store.directory(&store.root.join(BODIES))?;
+        store.directory(&store.root.join(BODIES), EntryMode::PrivateDirectory)?;
         let catalog = match store.catalog()? {
             Some(catalog) => catalog,
             None => {

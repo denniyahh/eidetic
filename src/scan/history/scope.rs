@@ -68,6 +68,8 @@ pub(crate) struct ProjectRoot {
     pub(crate) identity: DirectoryIdentity,
     pub(crate) parent: Option<usize>,
     pub(crate) home_label: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) label: Option<String>,
     // Optional on older retained bodies. An inode alone cannot prove the
     // same label below HOME or a selected outer root after a move.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,8 +80,10 @@ pub(crate) struct ProjectRoot {
 #[serde(deny_unknown_fields)]
 pub(crate) struct DirectoryNamespace {
     identity: DirectoryIdentity,
-    modified: (i64, i64),
-    changed: (i64, i64),
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    modified: Option<(i64, i64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    changed: Option<(i64, i64)>,
 }
 
 impl DirectoryNamespace {
@@ -89,8 +93,8 @@ impl DirectoryNamespace {
 
         Some(Self {
             identity: DirectoryIdentity::from_metadata(metadata)?,
-            modified: (metadata.mtime(), metadata.mtime_nsec()),
-            changed: (metadata.ctime(), metadata.ctime_nsec()),
+            modified: Some((metadata.mtime(), metadata.mtime_nsec())),
+            changed: Some((metadata.ctime(), metadata.ctime_nsec())),
         })
     }
 
@@ -106,11 +110,18 @@ impl DirectoryNamespace {
     }
 
     #[cfg(target_os = "linux")]
-    fn valid(self) -> bool {
+    fn valid(self, stable_label: bool) -> bool {
         self.identity.valid()
-            && [self.modified.1, self.changed.1]
-                .into_iter()
-                .all(|nanos| (0..1_000_000_000).contains(&nanos))
+            && match (self.modified, self.changed) {
+                (None, None) => stable_label,
+                (Some((_, modified)), Some((_, changed))) => {
+                    !stable_label
+                        && [modified, changed]
+                            .into_iter()
+                            .all(|nanos| (0..1_000_000_000).contains(&nanos))
+                }
+                _ => false,
+            }
     }
 }
 
@@ -245,8 +256,15 @@ impl ScopeEvidence {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn is_projects(&self) -> bool {
-        matches!(self.population, Population::Projects { .. })
+    pub(crate) fn project_labels_are_valid(&self, check: impl Fn(&str, bool) -> bool) -> bool {
+        let Population::Projects { roots, .. } = &self.population else {
+            return false;
+        };
+        roots.iter().all(|root| {
+            root.label
+                .as_deref()
+                .is_none_or(|label| check(label, root.home_label))
+        })
     }
 
     #[cfg(target_os = "linux")]
@@ -291,9 +309,12 @@ impl ScopeEvidence {
                                 root.parent.map(|_| outer)
                             };
                             root.identity.valid()
+                                && (root.label.is_none() || root.label_namespace.is_some())
                                 && root.label_namespace.as_ref().is_none_or(|ancestors| {
                                     (1..=MAX_LABEL_ANCESTORS).contains(&ancestors.len())
-                                        && ancestors.iter().all(|ancestor| ancestor.valid())
+                                        && ancestors
+                                            .iter()
+                                            .all(|ancestor| ancestor.valid(root.label.is_some()))
                                         && ancestors
                                             .last()
                                             .is_some_and(|parent| Some(parent.identity) == anchor)
@@ -342,7 +363,20 @@ impl ScopeEvidence {
     /// Losing an optional birth time does not prove that the source changed.
     pub(crate) fn settle(before: Option<Self>, after: Option<Self>) -> Stability {
         match (before, after) {
-            (Some(a), Some(b)) if a == b => Stability::Proven(a),
+            (Some(mut a), Some(b)) if a == b => {
+                // Directory timestamps also change when unrelated siblings
+                // change. Use them during the walk, then retain the screened
+                // label and directory identities for comparisons between scans.
+                if let Population::Projects { roots, .. } = &mut a.population {
+                    for root in roots.iter_mut().filter(|root| root.label.is_some()) {
+                        for ancestor in root.label_namespace.iter_mut().flatten() {
+                            ancestor.modified = None;
+                            ancestor.changed = None;
+                        }
+                    }
+                }
+                Stability::Proven(a)
+            }
             (Some(a), Some(b)) if a.differs(&b) => Stability::Changed,
             _ => Stability::Unproven,
         }
@@ -363,6 +397,7 @@ impl ScopeEvidence {
                     || roots.iter().zip(other).any(|(a, b)| {
                         a.parent != b.parent
                             || a.home_label != b.home_label
+                            || a.label != b.label
                             || a.identity.differs(b.identity)
                             || a.label_namespace
                                 .as_ref()

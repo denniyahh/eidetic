@@ -25,6 +25,7 @@ fn project_proof(root: &Path) -> ScopeEvidence {
             identity: directory(root),
             parent: None,
             home_label: false,
+            label: None,
             label_namespace: None,
         }],
     )
@@ -54,7 +55,9 @@ fn snapshot(
     let mut reasons = BTreeMap::from([(CONFIG, BTreeSet::from([CoverageReason::NotSelected]))]);
     if let Some(status) = status {
         coverage.insert(at, status);
-        if status != Complete {
+        if status == Complete {
+            reasons.remove(&at);
+        } else {
             let reason = match status {
                 Excluded => CoverageReason::ExcludedByRequest,
                 Unsupported => CoverageReason::ProviderMissing,
@@ -178,6 +181,7 @@ fn historical_compare_old_evidence_cannot_establish_inherited_label_equality() {
                 identity: directory(root.path()),
                 parent: None,
                 home_label: false,
+                label: None,
                 label_namespace: None,
             });
         }
@@ -185,6 +189,7 @@ fn historical_compare_old_evidence_cannot_establish_inherited_label_equality() {
             identity: directory(&work),
             parent: (!home_label).then_some(0),
             home_label,
+            label: None,
             label_namespace: None,
         });
         let proof = ScopeEvidence::projects(directory(&home), roots);
@@ -275,6 +280,104 @@ proptest! {
     #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
 
     #[test]
+    fn history_document_keeps_future_versions_distinct_from_invalid_current_data(
+        future in 2_u16..=u16::MAX,
+        extra in any::<u64>(),
+    ) {
+        #[derive(Debug, serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Sample {
+            version: u16,
+        }
+
+        let document = |version| serde_json::to_vec(&json!({"version": version, "future_field": extra})).unwrap();
+        prop_assert_eq!(super::super::decode_document::<Sample>(&document(future)).unwrap_err(), INCOMPATIBLE);
+        prop_assert_eq!(super::super::decode_document::<Sample>(&document(1)).unwrap_err(), INVALID);
+        let valid = super::super::decode_document::<Sample>(br#"{"version":1}"#).unwrap();
+        prop_assert_eq!(valid.version, 1);
+    }
+
+    #[test]
+    fn historical_compare_absent_presence_requires_complete_missing_side(
+        complete in any::<bool>(),
+        absent_first in any::<bool>(),
+    ) {
+        use crate::records::live::PresenceKind;
+
+        let fixture = publication_fixture();
+        let proof = ScopeEvidence::home(directory(&fixture.path().join("home")));
+        let absent = snapshot(CONFIG, Some(CoverageStatus::Complete), Some(proof.clone()), vec![
+            RawItem {
+                at: CONFIG,
+                class: ItemClass::Configuration,
+                name: RawId::label("~/.config/starship.toml"),
+                slot: None,
+                state: LiveState::Presence { presence: PresenceKind::Absent },
+            },
+        ]);
+        let missing_status = if complete { CoverageStatus::Complete } else { CoverageStatus::Partial };
+        let missing = snapshot(CONFIG, Some(missing_status), Some(proof), vec![]);
+        let (before, after) = if absent_first { (&absent, &missing) } else { (&missing, &absent) };
+        let comparison = between(before, after).unwrap();
+        if complete {
+            prop_assert!(comparison.changes.is_empty());
+        } else {
+            prop_assert_eq!(comparison.changes.len(), 1);
+            let change = &comparison.changes[0];
+            prop_assert_eq!(change.kind, ChangeKind::Uncertain);
+            prop_assert_eq!(change.reason, if absent_first { "incomplete-after" } else { "incomplete-before" });
+        }
+    }
+
+    #[test]
+    fn historical_compare_retained_labels_qualify_stable_populations(
+        seconds in 1_u64..1_000_000,
+        moved in any::<bool>(),
+        home_label in any::<bool>(),
+    ) {
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let fixture = publication_fixture();
+        let home = fixture.path().join("home");
+        let anchor: &Path = if home_label { &home } else { fixture.path() };
+        let root = anchor.join("project");
+        fs::create_dir(&root).unwrap();
+        let anchor_file = fs::File::open(anchor).unwrap();
+        let proof = |time, label: &str| {
+            anchor_file.set_times(fs::FileTimes::new().set_modified(
+                UNIX_EPOCH + Duration::from_secs(time)
+            )).unwrap();
+            let mut roots = Vec::new();
+            if !home_label {
+                roots.push(ProjectRoot {
+                    identity: directory(anchor),
+                    parent: None,
+                    home_label: false,
+                    label: None,
+                    label_namespace: None,
+                });
+            }
+            let prefix = if home_label { "~" } else { "<root-1>" };
+            roots.push(ProjectRoot {
+                identity: directory(&root),
+                parent: (!home_label).then_some(0),
+                home_label,
+                label: Some(format!("{prefix}/{label}")),
+                label_namespace: Some(vec![DirectoryNamespace::from_metadata(&anchor_file.metadata().unwrap()).unwrap()]),
+            });
+            let observed = ScopeEvidence::projects(directory(&home), roots);
+            let Stability::Proven(retained) = ScopeEvidence::settle(Some(observed.clone()), Some(observed)) else {
+                panic!("matching observations should prove the population");
+            };
+            retained
+        };
+        let before = snapshot(PROJECTS, Some(CoverageStatus::Complete), Some(proof(seconds, "project")), vec![project_item()]);
+        let after = snapshot(PROJECTS, Some(CoverageStatus::Complete), Some(proof(seconds + 1, if moved { "renamed" } else { "project" })), vec![]);
+        let comparison = between(&before, &after).unwrap();
+        prop_assert_eq!(comparison.changes.iter().any(|change| change.kind == ChangeKind::Removed), !moved);
+    }
+
+    #[test]
     fn historical_compare_generated_label_removals_require_unchanged_namespace(
         seconds in 1_u64..1_000_000,
         changed in any::<bool>(),
@@ -306,6 +409,7 @@ proptest! {
                     identity: directory(anchor),
                     parent: None,
                     home_label: false,
+                    label: None,
                     label_namespace: None,
                 });
             }
@@ -313,6 +417,7 @@ proptest! {
                 identity: directory(&root),
                 parent: (!home_label).then_some(0),
                 home_label,
+                label: None,
                 label_namespace: Some(vec![
                     DirectoryNamespace::from_metadata(&witness).unwrap()
                 ]),

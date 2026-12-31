@@ -106,7 +106,7 @@ pub(super) struct StoredSnapshot {
 }
 
 pub(super) fn decode(bytes: &[u8], entry: &Capture) -> Result<StoredSnapshot, &'static str> {
-    let wire: StoredWire = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    let wire: StoredWire = super::decode_document(bytes)?;
     if wire.version != VERSION {
         return Err(INCOMPATIBLE);
     }
@@ -355,16 +355,5 @@ fn map_field<T, U>(
 }
 
 fn project_label(path: &str, manifest: &str) -> bool {
-    let relative = path.strip_prefix("~/").or_else(|| {
-        let (number, tail) = path.strip_prefix("<root-")?.split_once(">/")?;
-        (!number.starts_with('0')
-            && number.bytes().all(|byte| byte.is_ascii_digit())
-            && number.parse::<usize>().is_ok())
-        .then_some(tail)
-    });
-    relative.is_some_and(|path| {
-        path.split('/')
-            .all(|component| !matches!(component, "" | "." | ".."))
-            && path.rsplit('/').next() == Some(manifest)
-    })
+    projects::relative_label(path).is_some_and(|path| path.rsplit('/').next() == Some(manifest))
 }

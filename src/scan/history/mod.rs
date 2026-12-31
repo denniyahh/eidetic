@@ -22,6 +22,20 @@ const INVALID: &str = "history.invalid";
 const LIMIT: &str = "history.limit";
 const INCOMPATIBLE: &str = "history.incompatible";
 
+fn decode_document<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, &'static str> {
+    #[derive(Deserialize)]
+    struct Header {
+        version: u16,
+    }
+
+    // The common path parses once. A future schema may contain fields that
+    // the current format rejects before it can check the version.
+    serde_json::from_slice(bytes).map_err(|_| match serde_json::from_slice::<Header>(bytes) {
+        Ok(header) if header.version != VERSION => INCOMPATIBLE,
+        _ => INVALID,
+    })
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 enum Target {
@@ -98,7 +112,9 @@ fn valid_scope_proof(at: CollectorScope, evidence: &ScopeEvidence) -> bool {
     evidence.valid()
         && match (at.collector, at.scope) {
             (Collector::Config | Collector::Directories, LiveScope::User) => evidence.is_home(),
-            (Collector::Projects, LiveScope::Project) => evidence.is_projects(),
+            (Collector::Projects, LiveScope::Project) => {
+                evidence.project_labels_are_valid(super::projects::valid_root_label)
+            }
             (Collector::Homebrew, LiveScope::System) => {
                 evidence.is_provider(ProviderKind::Homebrew)
             }
@@ -308,11 +324,11 @@ pub(super) fn save(args: &ScanArgs, writer: &mut dyn Write) -> Result<(), String
     };
     // Serialize collection as well as publication. The sequence records
     // observation order even if the wall clock moves backwards.
+    let env = ScanEnv::from_host().with_roots(&args.root)?;
     let store = store::Writer::open()?;
     if let Some(name) = baseline {
         store.check_baseline_available(name)?;
     }
-    let env = ScanEnv::from_host().with_roots(&args.root)?;
     let scan = acquire(args, env, &registry())?;
     let report = Report::new(&scan.projection, &scan.reasons);
     let capture = store.publish(&scan.projection, &report, &scan.evidence, target, baseline)?;

@@ -213,15 +213,21 @@ pub(super) fn between<'a>(
                     (ChangeKind::Modified, "known-values-differ")
                 }
             }
-            (None, Some(state)) if present(state) => {
+            (None, Some(state)) => {
                 if confirms_absence(scope.before.as_ref().map(|side| side.status), false) {
+                    if !present(state) {
+                        return None;
+                    }
                     (ChangeKind::Added, "complete-before")
                 } else {
                     (ChangeKind::Uncertain, "incomplete-before")
                 }
             }
-            (Some(state), None) if present(state) => {
+            (Some(state), None) => {
                 if confirms_absence(scope.after.as_ref().map(|side| side.status), false) {
+                    if !present(state) {
+                        return None;
+                    }
                     (ChangeKind::Removed, "complete-after")
                 } else {
                     (ChangeKind::Uncertain, "incomplete-after")

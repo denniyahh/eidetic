@@ -1,6 +1,10 @@
 //! List contract v1. Captures are in increasing sequence order. Explicit
 //! public fields keep private evidence out of both renderings.
-use super::{CollectorScope, INVALID, ScanFormat, Summary, Target, VERSION, store::Catalog};
+use super::{
+    CollectorScope, CoverageStatus, INVALID, ScanFormat, Summary, Target, VERSION,
+    compare::{Comparison, Observation, ObservedScope},
+    store::Catalog,
+};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -11,6 +15,115 @@ pub(super) struct Listing<'a> {
     captures: Vec<Row<'a>>,
     baselines: Vec<Named<'a>>,
     last_complete: Vec<Complete<'a>>,
+}
+
+impl Comparison<'_> {
+    pub(super) fn render(&self, format: ScanFormat) -> Result<String, &'static str> {
+        if matches!(format, ScanFormat::Json) {
+            return Ok(serde_json::to_string(self).map_err(|_| "history.output-error")? + "\n");
+        }
+        self.text().map_err(|_| "history.output-error")
+    }
+
+    fn text(&self) -> Result<String, std::fmt::Error> {
+        let mut text = String::new();
+        observation_line(&mut text, "Before", &self.before)?;
+        observation_line(&mut text, "After", &self.after)?;
+        writeln!(text, "Coverage: {}", self.coverage.len())?;
+        for scope in &self.coverage {
+            write!(
+                text,
+                "  {}/{}",
+                scope.at.collector.name(),
+                scope.at.scope.name()
+            )?;
+            scope_status(&mut text, "before", scope.before.as_ref())?;
+            scope_status(&mut text, "after", scope.after.as_ref())?;
+            if let Some(gap) = scope.gap {
+                write!(text, " gap={}", gap.label())?;
+            }
+            text.push('\n');
+        }
+        writeln!(text, "Changes: {}", self.changes.len())?;
+        for change in &self.changes {
+            write!(
+                text,
+                "  {} {}/{} {} {}",
+                change.kind.label(),
+                change.at.collector.name(),
+                change.at.scope.name(),
+                change.class.name(),
+                change.name.as_str(),
+            )?;
+            if let Some(slot) = change.slot {
+                write!(text, " [{}]", slot.as_str())?;
+            }
+            writeln!(text, " source={} reason={}", change.source, change.reason)?;
+            if let Some(state) = change.before {
+                writeln!(text, "    before: {}", state.describe())?;
+            }
+            if let Some(state) = change.after {
+                writeln!(text, "    after: {}", state.describe())?;
+            }
+            if !change.changed_fields.is_empty() {
+                writeln!(
+                    text,
+                    "    changed-fields: {}",
+                    change.changed_fields.join(", ")
+                )?;
+            }
+            if !change.uncertain_fields.is_empty() {
+                writeln!(
+                    text,
+                    "    uncertain-fields: {}",
+                    change.uncertain_fields.join(", ")
+                )?;
+            }
+        }
+        Ok(text)
+    }
+}
+
+fn observation_line(
+    text: &mut String,
+    side: &str,
+    observation: &Observation<'_>,
+) -> std::fmt::Result {
+    writeln!(
+        text,
+        "{side} id:{} captured_at={} target={} representation={} normalization={}",
+        observation.id,
+        observation.captured_at,
+        observation.target,
+        observation.representation_version,
+        observation.normalization_version,
+    )
+}
+
+fn scope_status(text: &mut String, side: &str, scope: Option<&ObservedScope>) -> std::fmt::Result {
+    let Some(scope) = scope else {
+        return write!(text, " {side}=missing");
+    };
+    let label = match scope.status {
+        CoverageStatus::Complete => "complete",
+        CoverageStatus::Excluded => "excluded",
+        CoverageStatus::Failed => "failed",
+        CoverageStatus::Partial => "partial",
+        CoverageStatus::Unsupported => "unsupported",
+        CoverageStatus::Unavailable => "unavailable",
+    };
+    write!(text, " {side}={label}")?;
+    if !scope.reasons.is_empty() {
+        write!(text, "[")?;
+        for (index, reason) in scope.reasons.iter().enumerate() {
+            if index > 0 {
+                write!(text, ", ")?;
+            }
+            write!(text, "{}", reason.label())?;
+        }
+        write!(text, "]")?;
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]

@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod historical_compare_cases;
 mod last_complete_cases;
 mod publication;
 mod receipt_stability_cases;

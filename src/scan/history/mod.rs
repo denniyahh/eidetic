@@ -1,6 +1,7 @@
 //! Local, opt-in observation history. No collector output crosses this boundary
 //! until projection has screened it.
 mod codec;
+mod compare;
 mod report;
 mod store;
 #[cfg(test)]
@@ -137,6 +138,13 @@ fn valid_id(id: &str) -> bool {
     id.len() == 24 && id.bytes().all(|c| c.is_ascii_alphanumeric())
 }
 
+fn snapshot_id(reference: &str) -> Result<&str, &'static str> {
+    reference
+        .strip_prefix("id:")
+        .filter(|id| valid_id(id))
+        .ok_or("history.invalid-selector")
+}
+
 fn valid_baseline(name: &str) -> bool {
     name.len() <= 64
         && name
@@ -210,6 +218,28 @@ pub(super) fn list(format: ScanFormat, writer: &mut dyn Write) -> Result<(), &'s
         .map_err(|_| "history.output-error")
 }
 
+pub(super) fn compare(
+    before: &str,
+    after: &str,
+    format: ScanFormat,
+    output: &mut dyn Write,
+) -> Result<(), &'static str> {
+    let before_id = snapshot_id(before)?;
+    let after_id = snapshot_id(after)?;
+    let reader = store::Reader::open()?;
+    let before = reader.read_capture(before_id)?;
+    let after = if before_id == after_id {
+        None
+    } else {
+        Some(reader.read_capture(after_id)?)
+    };
+    let rendered = compare::between(&before, after.as_ref().unwrap_or(&before))?.render(format)?;
+    output
+        .write_all(rendered.as_bytes())
+        .and_then(|()| output.flush())
+        .map_err(|_| "history.output-error")
+}
+
 pub(super) fn name_baseline(
     name: &str,
     reference: &str,
@@ -218,10 +248,7 @@ pub(super) fn name_baseline(
     if !valid_baseline(name) {
         return Err("history.invalid-baseline".into());
     }
-    let id = reference
-        .strip_prefix("id:")
-        .filter(|id| valid_id(id))
-        .ok_or("history.invalid-selector")?;
+    let id = snapshot_id(reference)?;
     store::Writer::open_existing()?.name_baseline(name, id)?;
     writeln!(output, "Named baseline:{name} id:{id}")
         .and_then(|()| output.flush())

@@ -4,8 +4,7 @@ pub(crate) mod live;
 #[cfg(test)]
 #[path = "tests/live.rs"]
 mod live_tests;
-// Capture comparison and artifact retention have no production caller until snapshots are
-// saved in Phase 09. Test builds use every item, so they keep the lint.
+// Fixture comparison and artifact retention still run only in test builds.
 #[cfg_attr(not(test), allow(dead_code))]
 mod model;
 #[cfg(test)]
@@ -20,11 +19,27 @@ use self::model::{
     CaptureComparison, RawCapture, RecordError, RetainedArtifact, RetentionDecision,
     RetentionRequest, compare_captures, retain_artifacts,
 };
+#[cfg(target_os = "linux")]
+pub(crate) use self::model::{RecordPair, align_records, confirms_absence};
 #[cfg(test)]
 use self::report::{ExportDenied, ExportPreview, ExportRequest, select_export};
 use crate::sanitizer::Sanitizer;
 use std::collections::BTreeMap;
 use std::path::Path;
+
+#[cfg(target_os = "linux")]
+pub(crate) fn can_compare_retained(before: &ScanProjection, after: &ScanProjection) -> bool {
+    use self::model::{Contract, ContractAxes, Schema};
+
+    [before, after].into_iter().all(|scan| {
+        Contract {
+            representation_version: scan.representation_version,
+            normalization_version: scan.normalization_version,
+        }
+        .incompatible_axes(self::live::Live::CONTRACT)
+            == ContractAxes::default()
+    })
+}
 
 /// Projects collector output through the shared privacy boundary. The error is a fixed code
 /// without input text.

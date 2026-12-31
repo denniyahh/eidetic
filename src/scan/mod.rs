@@ -264,6 +264,16 @@ pub(crate) fn run_history(action: crate::cli::HistoryAction) -> Result<(), Strin
         crate::cli::HistoryAction::Baseline { name, reference } => {
             history::name_baseline(&name, &reference, &mut io::stdout().lock())
         }
+        crate::cli::HistoryAction::Compare {
+            before,
+            after,
+            format,
+        } => Ok(history::compare(
+            &before,
+            &after,
+            format,
+            &mut io::stdout().lock(),
+        )?),
     }
 }
 

@@ -397,10 +397,6 @@ impl Reader {
         Ok(Self { store, catalog })
     }
 
-    #[allow(
-        dead_code,
-        reason = "The following plan connects stored evidence to selectors"
-    )]
     pub(super) fn read_capture(&self, id: &str) -> Result<StoredSnapshot, &'static str> {
         self.store.read_capture(&self.catalog, id)
     }

@@ -55,6 +55,15 @@ pub enum HistoryAction {
         #[arg(value_name = "id:SNAPSHOT_ID")]
         reference: String,
     },
+    /// Compare two committed observations without collecting new data
+    Compare {
+        #[arg(value_name = "BEFORE", allow_hyphen_values = true)]
+        before: String,
+        #[arg(value_name = "AFTER", allow_hyphen_values = true)]
+        after: String,
+        #[arg(long, value_enum, default_value = "text")]
+        format: ScanFormat,
+    },
 }
 
 #[derive(Args, Debug)]

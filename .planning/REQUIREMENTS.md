@@ -25,8 +25,8 @@
 
 ### Snapshots and history
 
-- [ ] **HIST-01**: Save immutable snapshots and named baselines atomically with coverage and profile revision. Preserve the last good state through interrupted writes.
-- [ ] **HIST-02**: Compare retained scans after later edits and bound retries for unstable observations. Retain the last complete observation per scope.
+- [x] **HIST-01**: Save immutable snapshots and named baselines atomically with coverage and profile revision. Preserve the last good state through interrupted writes.
+- [x] **HIST-02**: Compare retained scans after later edits and bound retries for unstable observations. Retain the last complete observation per scope.
 
 ### Semantic diffs and profile editing
 
@@ -69,8 +69,8 @@ No installation or remediation of target software, unattended publication, raw c
 | DATA-02 | Phase 7 | Complete |
 | SCAN-01 | Phase 8 | Complete |
 | SCAN-02 | Phase 8 | Complete |
-| HIST-01 | Phase 9 | Pending |
-| HIST-02 | Phase 9 | Pending |
+| HIST-01 | Phase 9 | Complete |
+| HIST-02 | Phase 9 | Complete |
 | DIFF-01 | Phase 10 | Pending |
 | DIFF-02 | Phase 10 | Pending |
 | MON-01 | Phase 11 | Pending |

@@ -2,39 +2,39 @@
 gsd_state_version: "1.0"
 milestone: v0.1
 milestone_name: Discovery and Version Control
-current_phase: 09
-current_phase_name: Snapshots and history
-status: planned
-stopped_at: Phase 9 context gathered
-last_updated: "2026-12-30T18:53:47.026Z"
-last_activity: 2026-12-25
-last_activity_desc: Phase 08 complete, transitioned to Phase 9
-state_head: 8cbc9a5b1d797e4ce2af24210b363e18362d2796
+current_phase: 10
+current_phase_name: Semantic diffs and profile editing
+status: planning
+stopped_at: Phase 09 complete, ready to plan Phase 10
+last_updated: "2026-12-31T03:45:32.255Z"
+last_activity: 2026-12-30
+last_activity_desc: Phase 09 complete, transitioned to Phase 10
+state_head: ac874b22f8eb14f1f2d2004ac6bb019c103f5102
 progress:
   total_phases: 9
-  completed_phases: 4
+  completed_phases: 5
   total_plans: 27
-  completed_plans: 19
-  percent: 44
+  completed_plans: 27
+  percent: 56
 ---
 
 # Project State
 
 ## Project Reference
 
-See [PROJECT.md](PROJECT.md), updated 2026-12-25, and the [milestone strategy](MILESTONE-STRATEGY.md).
+See [PROJECT.md](PROJECT.md), updated 2026-12-30, and the [milestone strategy](MILESTONE-STRATEGY.md).
 
 **Core value** Developers can understand what changed and decide what to reproduce before modifying a target.
 
-**Current focus** Snapshots and history.
+**Current focus** Semantic diffs and profile editing.
 
 ## Current Position
 
-Phase: 09 (Snapshots and history) — READY TO EXECUTE
+Phase: 10 — Semantic diffs and profile editing
 Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-25 — Phase 08 complete, transitioned to Phase 9
-Progress: [████████████████████] 9/9 plans ([████░░░░░░] 44% of phases)
+Status: Ready to plan
+Last activity: 2026-12-30 — Phase 09 complete, transitioned to Phase 10
+Progress: [████████████████████] 27/27 plans ([██████░░░░] 56% of phases)
 
 ## Decisions
 
@@ -127,6 +127,31 @@ Progress: [████████████████████] 9/9 pla
 - [Phase 09]: [auto] Use disposable stores and deterministic fault controls — Repeatable fixtures exercise recovery without retaining operator inventory or relying on timing luck.
 - [Phase 09]: [auto] Track issue #20 independently and retain legacy-name reads — The sync override publication path is outside snapshot history, and removing legacy reads changes an existing compatibility contract.
 - [Phase 09]: [auto] Correct the Phase 9 nextest module selectors — Projects, tools and packages declare tests under their production modules, so the original independently required filters could match no tests.
+- [Phase 09]: [auto] Execute sequentially in the assigned DevFlow checkout and isolate code for publication from origin/develop — origin/HEAD lacks the phase baseline and workspace artifacts cannot ship.
+- [Phase 09]: DevFlow operator chose retry signed commits on 18f614ed50c24753 — The signing agent was reachable on retry and cdc6799 includes the signature.
+- [Phase 09]: DevFlow operator denniyahh chose close-out-manually on question 18f61d69989e8efd — Reconcile and verify the existing Plan 09-01 commits and worktree before writing its summary or opening Wave 2.
+- [Phase 09]: [auto] Run the compiled Plan 09-01 lifecycle tests during manual closeout — The queued nextest build could not start, and the existing test harness ran the four exact Linux cases with the listing-enabled CLI.
+- [Phase 09]: [auto] Inherit the active Codex model for sequential GSD dispatch — The saved Claude opus alias is unavailable to the active Codex harness.
+- [Phase 09]: [auto] Put the generated pin invariant in the production decoder's in-process tests — The discarded CLI prototype took 518.967 seconds, and the required CI scan:: binary filter already runs the decoder tests.
+- [Phase 09]: [auto] Apply the existing checked reference grammar to retained Flatpak slots, including a missing branch from a partial capture — Partial Flatpak captures already permit an absent branch.
+- [Phase 09]: [auto] Store baselines in name order in the catalog — Existing empty baseline arrays remain readable and duplicate names can be rejected deterministically.
+- [Phase 09]: [auto] Recheck the catalog pathname after opening and bound the retry to three attempts — A valid atomic replacement can change the inode without corrupting either generation.
+- [Phase 09]: [auto] Stream the capped project walk and sort the retained results — This allows each entry to count before further traversal and fits the documented unspecified subset at the entry limit.
+- [Phase 09]: [auto] Use unproven comparison evidence above 128 effective project roots — This bounds persisted topology while retaining bounded scan observations.
+- [Phase 09]: [auto] Derive reference membership from complete-scope catalog metadata — A reader can validate membership without opening all retained bodies.
+- [Phase 09]: [auto] Preserve the existing per-directory entry limits across both attempts — Charge repeat visits to the same allowance so a replacement cannot increase work.
+- [Phase 09]: [auto] Allow a provider command a repeat only when its original invocation allowance remains — A used Flatpak, runtime or manager command leaves no second invocation.
+- [Phase 09]: [auto] Prove executable selection from the checked parent and an unambiguous candidate set — A PATH over 128 entries still collects the first eligible provider, with no comparable proof.
+- [Phase 09]: [auto] Track attempts and actual bytes by receipt pathname on ProviderWork — Both the receipt retry and a provider retry draw from one original allowance.
+- [Phase 09]: [auto] Bound the read by its witnessed length — Descriptor and pathname rechecks detect growth or replacement without an extra read at the byte boundary.
+- [Phase 09]: [auto] Keep scope gaps separate from item changes when populations cannot be aligned — Relative root labels are only meaningful within a proven population.
+- [Phase 09]: [auto] Compare known state fields independently of unavailable fields — A record can establish a version change and still report uncertainty about another field.
+- [Phase 09]: [auto] Render resolved capture identities in either format — Equivalent selector spellings then give byte-identical output.
+- [Phase 09]: [auto] Split the generated history model across the named real CLI target and an in-process persistence property — This retains real CLI coverage while exercising richer named and pinned comparisons within the CI time budget.
+- [Phase 09]: [auto] Exercise the actual CI step bodies with a synthetic Cargo executable — Failing controls show that removing the count or exit guard admits an invalid result.
+- [Phase 09]: [auto] Require private numeric containing-directory witnesses for HOME-relative project labels — Older proofs stay readable and return an incomparable scope when the required witness is absent.
+- [Phase 09]: [auto] Check executable identity within a provider attempt — A same-directory replacement cannot advance history during a scan, and parent-based lineage still permits stable upgrades across scans.
+- [Phase 09]: [auto] Keep Phase 10 and release closeout outside the Phase 09 Code stage — The requested invocation is scoped to Phase 09, and DevFlow still owns its worktree for Validate.
 - [Phase 09]: [auto] Require a first-save reader interleaving test and independent history CLI CI selection in the existing waves — A read spanning bootstrap can falsely report corruption, and the scan-only CI filter misses history acceptance tests.
 
 ### Quick Tasks Completed
@@ -137,11 +162,11 @@ Progress: [████████████████████] 9/9 pla
 
 ## Session Continuity
 
-Last session: 2026-12-30T15:06:13.514Z
-Stopped at: Phase 9 context gathered
-Resume file: .planning/phases/09-snapshots-and-history/09-CONTEXT.md
+Last session: 2026-12-31T03:44:01.724Z
+Stopped at: Phase 09 complete, ready to plan Phase 10
+Resume file: None
 
-[auto] Treat PR #21 as pre-phase work. Phase 08 is complete, and Phase 09 has no plans or implementation to close.
+PR #21 prepared the TypeSafe fixtures before Phase 09. [Phase 09 verification](phases/09-snapshots-and-history/09-VERIFICATION.md) records all eight plans at the verified implementation head.
 
 The [Phase 07 closeout](phases/07-canonical-representation-and-privacy/07-CLOSEOUT.md) records the merged implementation and verification. The [Phase 06 closeout](phases/06-profiles-and-targets/06-CLOSEOUT.md) retains the earlier DevFlow history.
 

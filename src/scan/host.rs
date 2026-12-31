@@ -210,10 +210,51 @@ pub(super) fn read_regular(path: &Path, cap: u64) -> Result<Vec<u8>, FileIssue> 
     }
     let mut bytes = Vec::new();
     file.take(cap.saturating_add(1)).read_to_end(&mut bytes)?;
+    #[cfg(all(test, target_os = "linux"))]
+    receipt_read_probe(path);
     if bytes.len() as u64 > cap {
         return Err(FileIssue::TooLarge);
     }
     Ok(bytes)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+type ReceiptProbe = Box<dyn FnMut(&Path)>;
+
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    static RECEIPT_PROBE: std::cell::RefCell<Option<ReceiptProbe>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Tests can change a disposable receipt between reading its bytes and checking its witness.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn with_receipt_probe<T>(
+    probe: impl FnMut(&Path) + 'static,
+    run: impl FnOnce() -> T,
+) -> T {
+    struct RemoveProbe;
+    impl Drop for RemoveProbe {
+        fn drop(&mut self) {
+            RECEIPT_PROBE.with_borrow_mut(|probe| *probe = None);
+        }
+    }
+
+    RECEIPT_PROBE.with_borrow_mut(|slot| {
+        assert!(slot.is_none());
+        *slot = Some(Box::new(probe));
+    });
+    let _guard = RemoveProbe;
+    run()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+fn receipt_read_probe(path: &Path) {
+    RECEIPT_PROBE.with_borrow_mut(|probe| {
+        if let Some(probe) = probe {
+            probe(path);
+        }
+    });
 }
 
 /// What a directory entry is, without following links.

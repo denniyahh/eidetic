@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 mod last_complete_cases;
 mod publication;
 mod receipt_stability_cases;
+mod unstable_observation_cases;
 use publication::Process;
 
 const PROJECTS: CollectorScope = CollectorScope {

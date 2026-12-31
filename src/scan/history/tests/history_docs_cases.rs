@@ -57,6 +57,8 @@ pub(super) fn verify_history_docs() {
         Gap::IncompleteCoverage.label(),
         CoverageReason::UnstableObservation.label(),
         "history.uncertain-commit",
+        "After an uncertain save, check that exact capture ID with `eidetic history list`",
+        "After an uncertain standalone baseline command, use `eidetic history list` to check that the requested baseline name maps to that exact capture ID.",
         "Text is the default format for scans, listings, and comparisons.",
         "24 ASCII letters or digits",
         "64 ASCII letters, digits, periods, underscores, or dashes",

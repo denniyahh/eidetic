@@ -1,7 +1,9 @@
-//! A read-only inventory of this machine. Nothing is saved, sent or scheduled.
+//! Inventory this machine. Only an explicit save writes local observation history.
 
 mod coverage;
 mod engine;
+#[cfg(target_os = "linux")]
+pub(crate) mod history;
 mod host;
 mod packages;
 mod parse;
@@ -15,6 +17,7 @@ mod tests;
 mod tools;
 mod units;
 
+use self::coverage::scope::Stability;
 use self::coverage::{Collected, CoverageReason};
 use self::engine::{Budget, SETTLE_GRACE};
 use self::plan::Selection;
@@ -25,7 +28,7 @@ use crate::records::live::{
     PresenceKind, RawId, RawItem, Requested, SafeId, ScanProjection,
 };
 use crate::records::{CoverageStatus, project_scan};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -170,9 +173,52 @@ pub(super) struct CollectorSpec {
     collect: fn(&ScanEnv, &Budget) -> Collected,
 }
 
-/// For collectors that only look at paths. They ignore the budget, and the engine stops
-/// waiting for them.
+/// The deadline for the fixed paths below home, including an instability retry.
 const PATH_LIMIT: Duration = Duration::from_secs(5);
+
+/// Filesystem work and the original collector deadline carry over to a retry.
+struct ScopeWork<'a> {
+    budget: &'a Budget,
+    remaining: usize,
+}
+
+impl<'a> ScopeWork<'a> {
+    fn new(budget: &'a Budget, remaining: usize) -> Self {
+        Self { budget, remaining }
+    }
+
+    fn check(&self) -> Result<(), CoverageReason> {
+        self.budget.allow(Duration::MAX)?;
+        if self.remaining == 0 {
+            return Err(CoverageReason::LimitReached);
+        }
+        Ok(())
+    }
+
+    fn take(&mut self) -> Result<(), CoverageReason> {
+        self.check()?;
+        self.remaining -= 1;
+        Ok(())
+    }
+}
+
+fn collect_scope(
+    work: &mut ScopeWork<'_>,
+    mut attempt: impl FnMut(&mut ScopeWork<'_>) -> (Collected, Stability),
+) -> Collected {
+    let (result, stability) = attempt(work);
+    match stability {
+        Stability::Proven(evidence) => result.with_evidence(evidence),
+        Stability::Unproven => result,
+        Stability::Changed if work.check().is_ok() => {
+            let (result, stability) = attempt(work);
+            // Only a stable retry supplies items. The witnessed change still
+            // prevents this capture from replacing its last complete result.
+            result.unstable(matches!(stability, Stability::Proven(_)))
+        }
+        Stability::Changed => result.unstable(false),
+    }
+}
 
 /// Every known collector and scope pair.
 fn registry() -> Vec<CollectorSpec> {
@@ -180,12 +226,12 @@ fn registry() -> Vec<CollectorSpec> {
         CollectorSpec {
             at: presence::CONFIG_AT,
             limit: PATH_LIMIT,
-            collect: |env, _| presence::config(env),
+            collect: presence::config,
         },
         CollectorSpec {
             at: presence::DIRECTORIES_AT,
             limit: PATH_LIMIT,
-            collect: |env, _| presence::directories(env),
+            collect: presence::directories,
         },
     ];
     [
@@ -204,9 +250,50 @@ pub(crate) fn parse_selector(raw: &str) -> Result<Selector, String> {
     plan::parse(raw, &known)
 }
 
-pub(crate) fn run(args: &ScanArgs) -> Result<(), &'static str> {
+pub(crate) fn run_history(action: crate::cli::HistoryAction) -> Result<(), String> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = action;
+        Err("history.unsupported".into())
+    }
+    #[cfg(target_os = "linux")]
+    match action {
+        crate::cli::HistoryAction::List { format } => {
+            Ok(history::list(format, &mut io::stdout().lock())?)
+        }
+        crate::cli::HistoryAction::Baseline { name, reference } => {
+            history::name_baseline(&name, &reference, &mut io::stdout().lock())
+        }
+        crate::cli::HistoryAction::Compare {
+            before,
+            after,
+            format,
+        } => Ok(history::compare(
+            &before,
+            &after,
+            format,
+            &mut io::stdout().lock(),
+        )?),
+    }
+}
+
+pub(crate) fn run(args: &ScanArgs) -> Result<(), String> {
+    if args.profile_input.is_some() != args.target.is_some()
+        || (!args.save && args.target.is_some())
+    {
+        return Err("history.invalid-profile-options".into());
+    }
+    if args.baseline.is_some() && !args.save {
+        return Err("history.invalid-baseline-options".into());
+    }
+    if args.save {
+        #[cfg(not(target_os = "linux"))]
+        return Err("history.unsupported".into());
+        #[cfg(target_os = "linux")]
+        return history::save(args, &mut io::stdout().lock());
+    }
     let env = ScanEnv::from_host().with_roots(&args.root)?;
-    run_with(args, env, &registry(), &mut io::stdout().lock())
+    Ok(run_with(args, env, &registry(), &mut io::stdout().lock())?)
 }
 
 /// Runs the selected `specs` and writes one report with a coverage row for every spec. Failed
@@ -217,6 +304,30 @@ fn run_with(
     specs: &[CollectorSpec],
     writer: &mut dyn Write,
 ) -> Result<(), &'static str> {
+    let captured = acquire(args, env, specs)?;
+    let report = report::Report::new(&captured.projection, &captured.reasons);
+    let rendered = match args.format {
+        ScanFormat::Text => report.text(),
+        ScanFormat::Json => report.json()?,
+    };
+    writer
+        .write_all(rendered.as_bytes())
+        .and_then(|()| writer.flush())
+        .map_err(|_| "scan.output-error")
+}
+
+struct CapturedScan {
+    projection: ScanProjection,
+    reasons: BTreeMap<CollectorScope, BTreeSet<CoverageReason>>,
+    #[cfg(target_os = "linux")]
+    evidence: BTreeMap<CollectorScope, self::coverage::scope::ScopeEvidence>,
+}
+
+fn acquire(
+    args: &ScanArgs,
+    env: ScanEnv,
+    specs: &[CollectorSpec],
+) -> Result<CapturedScan, &'static str> {
     let known: Vec<_> = specs.iter().map(|spec| spec.at).collect();
     let selection = plan::select(&known, &args.include, &args.exclude);
     let selected: Vec<_> = specs
@@ -237,20 +348,25 @@ fn run_with(
     let mut items = Vec::new();
     let mut coverage = BTreeMap::new();
     let mut reasons = BTreeMap::new();
+    #[cfg(target_os = "linux")]
+    let mut evidence = BTreeMap::new();
     for (at, collected) in results {
+        #[cfg(target_os = "linux")]
+        let mut collected = collected;
+        #[cfg(target_os = "linux")]
+        if let Some(proof) = collected.take_evidence() {
+            evidence.insert(at, proof);
+        }
         let (status, why, found) = collected.into_parts();
         coverage.insert(at, status);
         reasons.insert(at, why);
         items.extend(found);
     }
     let projection = project_scan(items, coverage, env.captured_at)?;
-    let report = report::Report::new(&projection, &reasons);
-    let rendered = match args.format {
-        ScanFormat::Text => report.text(),
-        ScanFormat::Json => report.json()?,
-    };
-    writer
-        .write_all(rendered.as_bytes())
-        .and_then(|()| writer.flush())
-        .map_err(|_| "scan.output-error")
+    Ok(CapturedScan {
+        projection,
+        reasons,
+        #[cfg(target_os = "linux")]
+        evidence,
+    })
 }

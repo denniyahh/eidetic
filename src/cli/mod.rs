@@ -29,12 +29,57 @@ pub enum Commands {
     Taxonomy(TaxonomyCommands),
     /// Inspect declared profile intent
     Profiles(ProfilesCommands),
-    /// Inventory this machine without changing it
+    /// Inventory this machine. Print only unless --save is requested
     Scan(ScanArgs),
+    /// Inspect saved local observations
+    History(HistoryCommands),
+}
+
+#[derive(Args, Debug)]
+pub struct HistoryCommands {
+    #[command(subcommand)]
+    pub action: HistoryAction,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum HistoryAction {
+    /// List committed captures in observation order
+    List {
+        #[arg(long, value_enum, default_value = "text")]
+        format: ScanFormat,
+    },
+    /// Give a committed capture an immutable baseline name
+    Baseline {
+        #[arg(value_name = "NAME")]
+        name: String,
+        #[arg(value_name = "id:SNAPSHOT_ID")]
+        reference: String,
+    },
+    /// Compare two committed observations without collecting new data
+    Compare {
+        #[arg(value_name = "BEFORE", allow_hyphen_values = true)]
+        before: String,
+        #[arg(value_name = "AFTER", allow_hyphen_values = true)]
+        after: String,
+        #[arg(long, value_enum, default_value = "text")]
+        format: ScanFormat,
+    },
 }
 
 #[derive(Args, Debug)]
 pub struct ScanArgs {
+    /// Save a screened local snapshot under the user state directory (Linux)
+    #[arg(long)]
+    pub save: bool,
+    /// Give the saved capture an immutable baseline name
+    #[arg(long, value_name = "NAME")]
+    pub baseline: Option<String>,
+    /// Read the target assignment from this profile declaration when saving
+    #[arg(long, value_name = "FILE")]
+    pub profile_input: Option<PathBuf>,
+    /// Pin the current profile revision declared for this target when saving
+    #[arg(long, value_name = "ID")]
+    pub target: Option<String>,
     /// Scan only this collector, or one scope of it. Repeat the flag to add more
     #[arg(long, value_name = "NAME[/SCOPE]", value_parser = crate::scan::parse_selector)]
     pub include: Vec<Selector>,

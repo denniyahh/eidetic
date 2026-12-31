@@ -101,6 +101,55 @@ fn presence_absent_is_an_observation() {
     assert_eq!(scan.coverage()["status"], "complete");
 }
 
+#[test]
+fn scope_evidence_presence_honors_the_registry_deadline() {
+    use crate::scan::{Budget, CoverageReason, CoverageStatus, registry};
+    use std::time::Duration;
+
+    let root = empty_home();
+    let env = ScanEnv::for_tests(root.path());
+    for collector in [Collector::Config, Collector::Directories] {
+        let spec = registry()
+            .into_iter()
+            .find(|spec| spec.at.collector == collector)
+            .unwrap();
+        let (status, reasons, items) =
+            (spec.collect)(&env, &Budget::start(Duration::ZERO)).into_parts();
+        assert_ne!(
+            status,
+            CoverageStatus::Complete,
+            "expired work cannot prove absence"
+        );
+        assert!(reasons.contains(&CoverageReason::TimedOut));
+        assert!(items.is_empty());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn scope_evidence_verified_home_can_report_absence() {
+    use crate::scan::{Budget, CoverageStatus, presence};
+    use std::time::Duration;
+
+    let root = empty_home();
+    let env = ScanEnv::for_tests(root.path());
+    let collect = || presence::config(&env, &Budget::start(Duration::from_secs(5)));
+    let mut first = collect();
+    let proof = first.take_evidence().unwrap();
+    let (status, _, items) = first.into_parts();
+    assert_eq!(status, CoverageStatus::Complete);
+    assert_eq!(items.len(), presence::CONFIG.len());
+    assert!(items.iter().all(|item| matches!(
+        item.state,
+        crate::scan::LiveState::Presence {
+            presence: crate::scan::PresenceKind::Absent
+        }
+    )));
+    fs::rename(root.path().join("home"), root.path().join("old-home")).unwrap();
+    fs::create_dir(root.path().join("home")).unwrap();
+    assert_ne!(Some(proof), collect().take_evidence());
+}
+
 #[cfg(unix)]
 #[test]
 fn presence_unreadable_home_fails() {

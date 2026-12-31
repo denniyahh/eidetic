@@ -1,5 +1,6 @@
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -153,7 +154,7 @@ impl From<InstallationKey> for CoverageKey {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum CoverageStatus {
     Complete,
@@ -239,7 +240,7 @@ pub(super) struct ContractAxes {
 }
 
 impl Contract {
-    fn incompatible_axes(self, supported: Self) -> ContractAxes {
+    pub(super) fn incompatible_axes(self, supported: Self) -> ContractAxes {
         ContractAxes {
             representation: self.representation_version != supported.representation_version,
             normalization: self.normalization_version != supported.normalization_version,
@@ -275,9 +276,65 @@ struct ProjectedCapture<S: Schema = Fixture> {
 
 impl<S: Schema> ProjectedCapture<S> {
     fn confirms_absence(&self, key: &S::Key) -> bool {
-        self.envelope.coverage.get(&key.clone().into()) == Some(&CoverageStatus::Complete)
-            && !self.unknown_revisions.contains(key)
+        confirms_absence(
+            self.envelope.coverage.get(&key.clone().into()).copied(),
+            self.unknown_revisions.contains(key),
+        )
     }
+}
+
+pub(crate) fn confirms_absence(status: Option<CoverageStatus>, unresolved: bool) -> bool {
+    status == Some(CoverageStatus::Complete) && !unresolved
+}
+
+pub(crate) struct RecordPair<'a, K, V> {
+    pub(crate) key: &'a K,
+    pub(crate) before: Option<V>,
+    pub(crate) after: Option<V>,
+}
+
+/// Pairs records from two unique, key-ordered streams in key order.
+pub(crate) fn align_records<'a, K: Ord + 'a, V>(
+    before: impl Iterator<Item = (&'a K, V)>,
+    after: impl Iterator<Item = (&'a K, V)>,
+) -> impl Iterator<Item = RecordPair<'a, K, V>> {
+    let mut before = before.peekable();
+    let mut after = after.peekable();
+    std::iter::from_fn(move || {
+        let order = match (before.peek(), after.peek()) {
+            (Some((a, _)), Some((b, _))) => a.cmp(b),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => return None,
+        };
+        Some(match order {
+            Ordering::Less => {
+                let (key, value) = before.next().expect("before was peeked");
+                RecordPair {
+                    key,
+                    before: Some(value),
+                    after: None,
+                }
+            }
+            Ordering::Equal => {
+                let (key, old) = before.next().expect("before was peeked");
+                let (_, new) = after.next().expect("after was peeked");
+                RecordPair {
+                    key,
+                    before: Some(old),
+                    after: Some(new),
+                }
+            }
+            Ordering::Greater => {
+                let (key, value) = after.next().expect("after was peeked");
+                RecordPair {
+                    key,
+                    before: None,
+                    after: Some(value),
+                }
+            }
+        })
+    })
 }
 
 #[derive(Serialize)]
@@ -387,18 +444,24 @@ fn summarize_changes<S: Schema>(
     before: &ProjectedCapture<S>,
     after: &ProjectedCapture<S>,
 ) -> ChangeSummary {
-    let old_records: BTreeMap<_, _> = before.records.iter().map(|row| (&row.key, row)).collect();
-    let new_records: BTreeMap<_, _> = after.records.iter().map(|row| (&row.key, row)).collect();
-    let keys: BTreeSet<_> = old_records
-        .keys()
-        .chain(new_records.keys())
-        .copied()
-        .chain(&before.unknown_revisions)
-        .chain(&after.unknown_revisions)
-        .collect();
+    fn ordered<S: Schema>(
+        capture: &ProjectedCapture<S>,
+    ) -> BTreeMap<&S::Key, Option<&CheckedRecord<S>>> {
+        capture
+            .records
+            .iter()
+            .map(|row| (&row.key, Some(row)))
+            .chain(capture.unknown_revisions.iter().map(|key| (key, None)))
+            .collect()
+    }
     let mut changes = ChangeSummary::default();
-    for key in keys {
-        match (old_records.get(key), new_records.get(key)) {
+    for RecordPair {
+        key,
+        before: old,
+        after: new,
+    } in align_records(ordered(before).into_iter(), ordered(after).into_iter())
+    {
+        match (old.flatten(), new.flatten()) {
             (Some(old), Some(new)) => changes.modified += usize::from(old != new),
             (None, Some(_)) if before.confirms_absence(key) => changes.added += 1,
             (Some(_), None) if after.confirms_absence(key) => changes.removed += 1,

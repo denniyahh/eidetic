@@ -18,9 +18,9 @@ pub(super) struct Report<'a> {
     contract: ContractVersions,
     captured_at: u64,
     incomplete: bool,
-    digest: String,
-    summary: Summary,
-    coverage: Vec<CoverageRow>,
+    pub(super) digest: String,
+    pub(super) summary: Summary,
+    pub(super) coverage: Vec<CoverageRow>,
     items: Vec<ItemRow<'a>>,
 }
 
@@ -30,24 +30,25 @@ struct ContractVersions {
     normalization_version: u16,
 }
 
-#[derive(Default, Serialize)]
-struct Summary {
-    items: usize,
-    withheld: usize,
-    complete: usize,
-    partial: usize,
-    unsupported: usize,
-    excluded: usize,
-    failed: usize,
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Summary {
+    pub(super) items: usize,
+    pub(super) withheld: usize,
+    pub(super) complete: usize,
+    pub(super) partial: usize,
+    pub(super) unsupported: usize,
+    pub(super) excluded: usize,
+    pub(super) failed: usize,
 }
 
 #[derive(Serialize)]
-struct CoverageRow {
+pub(super) struct CoverageRow {
     collector: Collector,
     scope: LiveScope,
     source: &'static str,
     status: &'static str,
-    reasons: BTreeSet<CoverageReason>,
+    pub(super) reasons: BTreeSet<CoverageReason>,
     items: usize,
     withheld: usize,
     exclude: String,

@@ -70,6 +70,12 @@ fn main() {
     let args = cli::Cli::parse();
 
     match args.command {
+        cli::Commands::History(command) => {
+            if let Err(error) = scan::run_history(command.action) {
+                eprintln!("{error}");
+                std::process::exit(EXIT_HARD_FAILURE);
+            }
+        }
         cli::Commands::Profiles(command) => {
             if let Err(error) = profiles::run(command.action) {
                 eprintln!("{error}");

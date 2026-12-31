@@ -7,7 +7,7 @@ use super::model::{
     CanonicalCapture, Contract, CoverageStatus, DiagnosticCode, IdentityEvidence, RawCapture,
     RawInstallation, RecordError, RevisionEvidence, Schema, observe_capture,
 };
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Serializes a closed enum as the same fixed name the text report prints.
@@ -31,7 +31,8 @@ serialize_as_name!(
 );
 
 /// One evidence source. The discriminants fix the record order of contract version 2.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum Collector {
     RpmOstree = 0,
     Flatpak = 1,
@@ -82,7 +83,8 @@ impl Collector {
 }
 
 /// The discriminants fix the record order of contract version 2.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum LiveScope {
     System = 0,
     User = 1,
@@ -100,7 +102,8 @@ impl LiveScope {
 }
 
 /// The unit of selection and coverage.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct CollectorScope {
     pub(crate) collector: Collector,
     pub(crate) scope: LiveScope,
@@ -108,7 +111,8 @@ pub(crate) struct CollectorScope {
 
 /// The taxonomy class of an item, under the taxonomy's own names. The discriminants fix the
 /// record order of contract version 2.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum ItemClass {
     Packages = 0,
     Applications = 1,
@@ -235,10 +239,20 @@ impl SafeId {
             raw.rule.accepts(&raw.text) && (!raw.from_provider || screen(raw.text.as_bytes()));
         accepted.then(|| Self(raw.text.clone()))
     }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn from_retained(
+        text: String,
+        rule: IdRule,
+        screen: &dyn Fn(&[u8]) -> bool,
+    ) -> Option<Self> {
+        Self::checked(&RawId::provider(text, rule), screen)
+    }
 }
 
 /// What a path is, without following links.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum PresenceKind {
     Absent,
     File,
@@ -260,7 +274,7 @@ impl PresenceKind {
 }
 
 /// One fact from a provider.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Field<T> {
     Known(T),
@@ -294,7 +308,8 @@ impl<T> Field<T> {
 
 /// Whether the user asked for an item, only as its provider states it.
 #[allow(clippy::enum_variant_names)] // `NotRequested` says more than `No` where it is used.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum Requested {
     ByUser,
     Dependency,
@@ -314,7 +329,8 @@ impl Requested {
 }
 
 /// Whether a unit is defined by a file of this user.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum Locality {
     LocalFile,
     Unknown,
@@ -331,8 +347,8 @@ impl Locality {
 
 /// The facts about an item that can change without changing its identity. Collectors build
 /// it with `RawId`. Only a state with `SafeId` can be stored or printed.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum LiveState<T = SafeId> {
     Presence {
         presence: PresenceKind,
@@ -446,7 +462,7 @@ impl LiveState {
         }
     }
 
-    fn withheld_values(&self) -> usize {
+    pub(crate) fn withheld_values(&self) -> usize {
         match self {
             Self::Presence { .. } | Self::Manifest { .. } => 0,
             Self::Package {
@@ -467,7 +483,7 @@ pub(crate) struct RawItem {
 }
 
 /// The scanned machine. Its host name is never recorded.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum LiveTarget {
     ThisMachine,
@@ -548,6 +564,31 @@ pub(crate) struct ScopeOutcome {
 pub(crate) struct ScanItem {
     pub(crate) key: LiveKey,
     pub(crate) state: LiveState,
+}
+
+/// Reuse the live canonical representation after persisted items pass validation.
+#[cfg(target_os = "linux")]
+pub(crate) fn retained_digest(items: &[ScanItem]) -> Option<[u8; 32]> {
+    let installations = items
+        .iter()
+        .map(|item| {
+            installation(
+                IdentityEvidence::Approved(item.key.clone()),
+                RevisionEvidence::Observed(item.state.clone()),
+            )
+        })
+        .collect();
+    let capture = RawCapture::<Live> {
+        contract: Live::CONTRACT,
+        installations,
+        artifacts: Vec::new(),
+        captured_at: 0,
+        usage: None,
+        diagnostics: Vec::new(),
+        raw_diagnostic: None,
+        coverage: BTreeMap::new(),
+    };
+    Some(observe_capture(&capture).ok()?.canonical.digest)
 }
 
 /// Everything a report may show. It holds no unchecked text.

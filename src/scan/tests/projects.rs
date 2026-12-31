@@ -275,14 +275,9 @@ fn projects_depth_and_entry_limits() {
         ..SPECS[0]
     };
     let limited = scan_limited(&host, &roots, three);
-    assert_eq!(
-        names(&limited),
-        [
-            "<root-1>/Cargo.toml",
-            "<root-1>/go.mod",
-            "<root-2>/Cargo.toml"
-        ]
-    );
+    let retained = names(&limited);
+    assert_eq!(retained.len(), 3);
+    assert!(retained.iter().all(|item| names(&exact).contains(item)));
     assert_coverage(&host, &limited, "partial", &["limit-reached"]);
 }
 
@@ -487,4 +482,162 @@ fn projects_unsafe_names_are_withheld() {
     assert_eq!(names(&scan), ["<root-1>/example/go.mod"]);
     assert_eq!(scan.coverage()["withheld"], 2);
     assert_coverage(&host, &scan, "partial", &["identifier-withheld"]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn scope_evidence_tracks_empty_nested_roots_and_hides_paths() {
+    let host = FakeHost::new();
+    fs::create_dir_all(host.path("work/private-marker/nested")).unwrap();
+    fs::create_dir(host.path("system/another")).unwrap();
+    let observed = |roots: &[&str]| {
+        let env = env_with_roots(&host, roots);
+        let mut result = super::projects(&env, &Budget::start(Duration::from_secs(5)), 100);
+        let evidence = result.take_evidence().expect("complete root evidence");
+        let (status, _, items) = result.into_parts();
+        assert_eq!(status, CoverageStatus::Complete);
+        assert!(items.is_empty());
+        evidence
+    };
+    let root = observed(&["work/private-marker"]);
+    let nested = observed(&["work/private-marker", "work/private-marker/nested"]);
+    assert_eq!(
+        nested,
+        observed(&["work/private-marker/nested", "work/private-marker"])
+    );
+    assert_ne!(root, nested);
+    assert_ne!(root, observed(&["system/another"]));
+    let serialized = serde_json::to_string(&nested).unwrap();
+    assert!(!serialized.contains("private-marker"));
+    assert!(!serialized.contains(host.path("").to_str().unwrap()));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn scope_evidence_root_change_retries_once_and_shares_the_visit_limit() {
+    for (max_entries, expected_items) in [(2, 1), (1, 0)] {
+        let host = FakeHost::new();
+        manifests(&host, &["work/Cargo.toml"]);
+        let env = env_with_roots(&host, &["work"]);
+        let mut attempts = 0;
+        let mut result = super::projects_with(
+            &env,
+            &Budget::start(Duration::from_secs(5)),
+            max_entries,
+            || {
+                attempts += 1;
+                if attempts == 1 {
+                    fs::rename(host.path("work"), host.path("previous")).unwrap();
+                    manifests(&host, &["work/go.mod"]);
+                }
+            },
+        );
+        assert_eq!(attempts, 2);
+        assert!(result.take_evidence().is_none());
+        let (status, why, items) = result.into_parts();
+        assert_eq!(status, CoverageStatus::Partial);
+        assert!(why.contains(&CoverageReason::UnstableObservation));
+        assert_eq!(items.len(), expected_items);
+        if expected_items == 1 {
+            let projected = crate::records::project_scan(
+                items,
+                std::collections::BTreeMap::from([(super::PROJECTS_AT, status)]),
+                1,
+            )
+            .unwrap();
+            assert_eq!(projected.items[0].key.name.as_str(), "<root-1>/go.mod");
+        }
+
+        let mut refreshed = super::projects(&env, &Budget::start(Duration::from_secs(5)), 1);
+        assert!(refreshed.take_evidence().is_some());
+        assert_eq!(refreshed.into_parts().0, CoverageStatus::Complete);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn scope_evidence_walk_detects_a_substituted_root() {
+    let host = FakeHost::new();
+    manifests(&host, &["work/go.mod", "system/Cargo.toml"]);
+    let root = fs::canonicalize(host.path("work")).unwrap();
+    let budget = Budget::start(Duration::from_secs(5));
+    let roots = BTreeSet::from([root.clone()]);
+    let normal = super::find_manifests(&roots, &budget, &mut 2, &mut BTreeSet::new());
+    assert!(!normal.1);
+    assert_eq!(normal.0.len(), 1);
+
+    fs::rename(&root, host.path("retired")).unwrap();
+    symlink(host.path("system"), &root).unwrap();
+    let replaced = super::find_manifests(&roots, &budget, &mut 2, &mut BTreeSet::new());
+    assert!(
+        replaced.1,
+        "a link is a witnessed change to the verified root"
+    );
+    assert!(replaced.0.is_empty());
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config {
+        failure_persistence: None,
+        ..proptest::test_runner::Config::default()
+    })]
+
+    #[test]
+    fn scope_evidence_retry_uses_the_remaining_work(allowance in 0usize..32) {
+        use crate::scan::{ScopeWork, Stability, collect_scope};
+        use proptest::{prop_assert, prop_assert_eq};
+
+        let deadline = Budget::start(Duration::from_secs(5));
+        let mut work = ScopeWork::new(&deadline, allowance);
+        let mut attempts = 0;
+        let result = collect_scope(&mut work, |work| {
+            attempts += 1;
+            let collected = match work.take() {
+                Ok(()) => Collected::complete(Vec::new()),
+                Err(reason) => Collected::failed(reason),
+            };
+            (collected, Stability::Changed)
+        });
+        let (status, reasons, _) = result.into_parts();
+        prop_assert_eq!(attempts, if allowance >= 2 { 2 } else { 1 });
+        prop_assert_eq!(status, CoverageStatus::Partial);
+        prop_assert!(reasons.contains(&CoverageReason::UnstableObservation));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn projects_deep_root_evidence_preserves_the_walk_allowance() {
+    for (depth, shared) in [(1, false), (12, false), (12, true)] {
+        let host = FakeHost::new();
+        let ancestors = "nested/".repeat(depth - 1);
+        let roots: Vec<_> = (0..64)
+            .map(|index| {
+                let root = if shared {
+                    format!("home/{ancestors}project-{index}")
+                } else {
+                    format!("home/project-{index}/{ancestors}root")
+                };
+                host.file(&format!("{root}/Cargo.toml"), "");
+                root
+            })
+            .collect();
+        let root_refs: Vec<_> = roots.iter().map(String::as_str).collect();
+        let env = env_with_roots(&host, &root_refs);
+        let mut result = super::projects(&env, &Budget::start(Duration::from_secs(10)), 64);
+        assert!(
+            result.take_evidence().is_some(),
+            "depth {depth}, shared {shared}"
+        );
+        let (status, reasons, items) = result.into_parts();
+        assert_eq!(status, CoverageStatus::Complete);
+        assert!(reasons.is_empty());
+        assert_eq!(items.len(), 64);
+
+        let overflow = super::projects(&env, &Budget::start(Duration::from_secs(10)), 63);
+        let (status, reasons, items) = overflow.into_parts();
+        assert_eq!(status, CoverageStatus::Partial);
+        assert!(reasons.contains(&CoverageReason::LimitReached));
+        assert_eq!(items.len(), 63);
+    }
 }

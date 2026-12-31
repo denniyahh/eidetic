@@ -103,11 +103,62 @@ fn requested_layers(
 /// One package in the request, before rpm was asked about it.
 struct Layer {
     name: String,
-    /// Keeps two requests for the same package apart.
-    slot: Option<&'static str>,
-    origin: &'static str,
+    kind: RequestKind,
     /// Whether `name` is only a name, so that rpm can look it up.
     is_name: bool,
+}
+
+#[derive(Clone, Copy)]
+enum RequestKind {
+    Layered,
+    Local,
+    LocalFileOverride,
+    BaseLocalReplacement,
+    BaseRemoteReplacement,
+    BaseRemoval,
+}
+
+impl RequestKind {
+    fn origin(self) -> &'static str {
+        match self {
+            Self::Layered => "layered",
+            Self::Local => "local",
+            Self::LocalFileOverride => "local-fileoverride",
+            Self::BaseLocalReplacement => "base-local-replacement",
+            Self::BaseRemoteReplacement => "base-remote-replacement",
+            Self::BaseRemoval => "base-image",
+        }
+    }
+
+    fn slot(self) -> Option<&'static str> {
+        match self {
+            Self::Layered => None,
+            Self::BaseRemoval => Some("base-removal"),
+            _ => Some(self.origin()),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn retained_rpm_slot(slot: Option<&str>, origin: &Field<String>) -> bool {
+    [
+        RequestKind::Layered,
+        RequestKind::Local,
+        RequestKind::LocalFileOverride,
+        RequestKind::BaseLocalReplacement,
+        RequestKind::BaseRemoteReplacement,
+        RequestKind::BaseRemoval,
+    ]
+    .into_iter()
+    .any(|kind| {
+        slot == kind.slot()
+            && match origin {
+                Field::Known(origin) => origin == kind.origin(),
+                // A producer value may have been withheld during screening.
+                Field::Withheld => true,
+                Field::Unknown => false,
+            }
+    })
 }
 
 fn with_versions(env: &ScanEnv, budget: &Budget, requested: RequestedLayers) -> Collected {
@@ -116,31 +167,28 @@ fn with_versions(env: &ScanEnv, budget: &Budget, requested: RequestedLayers) -> 
         reasons.insert(CoverageReason::ItemsUnreadable);
     }
     let mut layers = Vec::new();
-    let remote = "base-remote-replacement";
-    for (names, slot, origin) in [
-        (requested.packages, None, "layered"),
-        (requested.base_remote_replacements, Some(remote), remote),
+    for (names, kind) in [
+        (requested.packages, RequestKind::Layered),
+        (
+            requested.base_remote_replacements,
+            RequestKind::BaseRemoteReplacement,
+        ),
     ] {
         layers.extend(names.into_iter().map(|name| Layer {
             name,
-            slot,
-            origin,
+            kind,
             is_name: true,
         }));
     }
-    let fileoverride = "local-fileoverride";
-    let replacement = "base-local-replacement";
-    for (packages, slot, origin) in [
-        (requested.local_packages, Some("local"), "local"),
+    for (packages, kind) in [
+        (requested.local_packages, RequestKind::Local),
         (
             requested.local_fileoverrides,
-            Some(fileoverride),
-            fileoverride,
+            RequestKind::LocalFileOverride,
         ),
         (
             requested.base_local_replacements,
-            Some(replacement),
-            replacement,
+            RequestKind::BaseLocalReplacement,
         ),
     ] {
         for package in packages {
@@ -152,8 +200,7 @@ fn with_versions(env: &ScanEnv, budget: &Budget, requested: RequestedLayers) -> 
             layers.push(Layer {
                 is_name: name.is_some(),
                 name: name.unwrap_or(package),
-                slot,
-                origin,
+                kind,
             });
         }
     }
@@ -189,14 +236,14 @@ fn with_versions(env: &ScanEnv, budget: &Budget, requested: RequestedLayers) -> 
                     let raw = |version: &String| RawId::provider(version.clone(), IdRule::Version);
                     Field::Known(versions.iter().map(raw).collect())
                 });
-            item(layer.name.clone(), layer.slot, versions, layer.origin)
+            item(layer.name.clone(), layer.kind, versions)
         })
         .collect();
     items.extend(
         requested
             .base_removals
             .into_iter()
-            .map(|name| item(name, Some("base-removal"), Field::Unknown, "base-image")),
+            .map(|name| item(name, RequestKind::BaseRemoval, Field::Unknown)),
     );
     if reasons.is_empty() {
         Collected::complete(items)
@@ -206,21 +253,16 @@ fn with_versions(env: &ScanEnv, budget: &Budget, requested: RequestedLayers) -> 
 }
 
 /// The lists of rpm-ostree hold only what the user requested.
-fn item(
-    name: String,
-    slot: Option<&'static str>,
-    versions: Field<Vec<RawId>>,
-    origin: &'static str,
-) -> RawItem {
+fn item(name: String, kind: RequestKind, versions: Field<Vec<RawId>>) -> RawItem {
     RawItem {
         at: RPM_OSTREE_AT,
         class: ItemClass::Packages,
         name: RawId::provider(name, IdRule::Package),
-        slot: slot.map(RawId::label),
+        slot: kind.slot().map(RawId::label),
         state: LiveState::Package {
             versions,
             requested: Requested::ByUser,
-            origin: Field::Known(RawId::label(origin)),
+            origin: Field::Known(RawId::label(kind.origin())),
         },
     }
 }

@@ -1,6 +1,6 @@
 //! Wire format for an immutable snapshot and the checks at its read boundary.
 
-use super::super::{CoverageReason, presence, projects, registry};
+use super::super::{CoverageReason, packages, presence, projects, registry};
 use super::{
     Capture, INCOMPATIBLE, INVALID, LIMIT, Report, ScanProjection, ScopeEvidence, ScopeProofs,
     VERSION, complete_scopes, valid_scope_proof,
@@ -282,11 +282,16 @@ fn checked_item(
         }
         _ => return Err(INVALID),
     };
-    let slot = match (collector, slot) {
+    let slot = match (collector, slot, &item.state) {
+        (RpmOstree, slot, LiveState::Package { origin, .. })
+            if packages::retained_rpm_slot(slot.as_deref(), origin) =>
+        {
+            slot.map(|slot| id(slot, IdRule::Label)).transpose()?
+        }
         // Older partial reads can carry a missing branch. Keep the same
         // checked reference grammar as the collector for retained slots.
-        (Flatpak, Some(slot)) if slot.contains('/') => Some(id(slot, IdRule::Reference)?),
-        (_, None) if collector != Flatpak => None,
+        (Flatpak, Some(slot), _) if slot.contains('/') => Some(id(slot, IdRule::Reference)?),
+        (_, None, _) if !matches!(collector, RpmOstree | Flatpak) => None,
         _ => return Err(INVALID),
     };
     let state = match item.state {

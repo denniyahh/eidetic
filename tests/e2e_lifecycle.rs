@@ -1648,6 +1648,62 @@ fn history_compare(root: &Path, before: &str, after: &str, format: &str) -> Outp
 
 #[cfg(target_os = "linux")]
 #[test]
+fn test_history_cli_reopens_all_rpm_ostree_request_slots() {
+    use serde_json::{Value, json};
+
+    let fixture = scan_root();
+    let root = fixture.path();
+    let rpm_file = "example-tool-2.0.1-3.x86_64";
+    let deployments = json!({"deployments": [{
+        "booted": true,
+        "requested-packages": ["example-tool"],
+        "requested-local-packages": [rpm_file],
+        "requested-local-fileoverride-packages": [rpm_file],
+        "requested-base-local-replacements": [rpm_file],
+        "requested-base-remote-replacements": [["example-source", ["example-tool"]]],
+        "requested-base-removals": ["example-tool"],
+    }]});
+    scan_fake(
+        root,
+        "stub_bin",
+        "rpm-ostree",
+        &scan_print(&deployments.to_string()),
+    );
+    scan_fake(
+        root,
+        "stub_bin",
+        "rpm",
+        &scan_print("example-tool\t0:2.0.1-3\tx86_64"),
+    );
+    let saved: Value = serde_json::from_str(&scan_stdout(
+        root,
+        &["--include", "rpm-ostree", "--save", "--format", "json"],
+    ))
+    .unwrap();
+    let slots: Vec<_> = scan_rows(&saved["report"], "items", "rpm-ostree")
+        .into_iter()
+        .map(|item| item["slot"].as_str())
+        .collect();
+    assert_eq!(
+        slots,
+        [
+            None,
+            Some("base-local-replacement"),
+            Some("base-remote-replacement"),
+            Some("base-removal"),
+            Some("local"),
+            Some("local-fileoverride"),
+        ]
+    );
+    let reference = saved["saved"]["reference"].as_str().unwrap();
+    let own = history_compare(root, reference, reference, "json");
+    assert!(own.status.success(), "{}", outputs(&own));
+    let named = history_baseline(root, "rpm-baseline", reference);
+    assert!(named.status.success(), "{}", outputs(&named));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn test_history_cli_compares_complete_to_empty() {
     let fixture = scan_root();
     let root = fixture.path();

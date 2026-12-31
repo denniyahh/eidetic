@@ -749,6 +749,44 @@ fn stored_catalog_rejects_items_without_observed_coverage() {
 }
 
 #[test]
+fn stored_rpm_slots_require_the_corresponding_origin() {
+    use crate::scan::packages::retained_rpm_slot;
+
+    let cases = [
+        (None, "layered"),
+        (Some("local"), "local"),
+        (Some("local-fileoverride"), "local-fileoverride"),
+        (Some("base-local-replacement"), "base-local-replacement"),
+        (Some("base-remote-replacement"), "base-remote-replacement"),
+        (Some("base-removal"), "base-image"),
+    ];
+    for (index, (slot, _)) in cases.iter().enumerate() {
+        for (origin_index, (_, origin)) in cases.iter().enumerate() {
+            assert_eq!(
+                retained_rpm_slot(*slot, &Field::Known((*origin).to_owned())),
+                index == origin_index,
+            );
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
+    #[test]
+    fn stored_rpm_rejects_arbitrary_slots(text in "[a-z]{1,24}") {
+        use crate::scan::packages::retained_rpm_slot;
+
+        let unrecognized = format!("unknown-{text}");
+        prop_assert!(!retained_rpm_slot(Some(&unrecognized), &Field::Withheld));
+        prop_assert!(!retained_rpm_slot(Some("local"), &Field::Known(unrecognized)));
+    }
+}
+
+#[test]
 fn stored_round_trip_opens_only_the_committed_snapshot() {
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path().join("state/eidetic/history");

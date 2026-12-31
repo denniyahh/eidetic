@@ -1638,6 +1638,59 @@ fn history_list(root: &Path, format: &str) -> Output {
 }
 
 #[cfg(target_os = "linux")]
+fn history_compare(root: &Path, before: &str, after: &str, format: &str) -> Output {
+    let mut command = taxonomy_command(root);
+    command.args(["history", "compare", before, after, "--format", format]);
+    bounded_fixture_output(command)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_compares_complete_to_empty() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let work = root.join("work");
+    let manifest = work.join("Cargo.toml");
+    let capture = || -> serde_json::Value {
+        serde_json::from_str(&scan_stdout(
+            root,
+            &[
+                "--include",
+                "projects",
+                "--root",
+                work.to_str().unwrap(),
+                "--save",
+                "--format",
+                "json",
+            ],
+        ))
+        .unwrap()
+    };
+    fs::write(&manifest, "").unwrap();
+    let before = capture();
+    fs::remove_file(manifest).unwrap();
+    let after = capture();
+    assert_eq!(before["report"]["summary"]["complete"], 1);
+    assert_eq!(after["report"]["summary"]["complete"], 1);
+    let comparison = history_compare(
+        root,
+        before["saved"]["reference"].as_str().unwrap(),
+        after["saved"]["reference"].as_str().unwrap(),
+        "json",
+    );
+    assert!(
+        comparison.status.success(),
+        "a complete retained scope can be compared against a complete empty scope\n{}",
+        outputs(&comparison)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&comparison.stdout).unwrap();
+    let changes = report["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0]["kind"], "removed");
+    assert_eq!(changes[0]["collector"], "projects");
+}
+
+#[cfg(target_os = "linux")]
 fn history_baseline(root: &Path, name: &str, reference: &str) -> Output {
     let mut command = taxonomy_command(root);
     command.args(["history", "baseline", name, reference]);

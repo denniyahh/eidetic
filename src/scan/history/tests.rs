@@ -334,6 +334,84 @@ fn provider_scope_runtime_replaced_during_collection_preserves_last_complete() {
 }
 
 #[test]
+fn provider_scope_executable_reselection_preserves_last_complete() {
+    use crate::scan::tests::{scan_args, support::FakeHost};
+    use crate::scan::{acquire, registry};
+    use std::os::unix::fs::symlink;
+
+    for retarget in [true, false] {
+        let host = FakeHost::new();
+        let selected = if retarget { "bin/node22.1" } else { "bin/node" };
+        let replacement = if retarget {
+            "bin/next-node"
+        } else {
+            "work/node"
+        };
+        host.script(selected, "printf 'v22.1.0\n'");
+        host.script("work/node", "printf 'v22.2.0\n'");
+        if retarget {
+            host.script("bin/node22.2", "printf 'v22.2.0\n'");
+            symlink("node22.1", host.path("bin/node")).unwrap();
+            symlink("node22.2", host.path(replacement)).unwrap();
+        }
+        let capture =
+            || acquire(&scan_args(&["--include", "node"]), host.env(), &registry()).unwrap();
+        let save = |capture: &crate::scan::CapturedScan| {
+            let report = Report::new(&capture.projection, &capture.reasons);
+            Writer::open_at(store(&host.path("")))
+                .unwrap()
+                .publish(
+                    &capture.projection,
+                    &report,
+                    &capture.evidence,
+                    Target::LocalUnassigned {},
+                    None,
+                )
+                .unwrap()
+        };
+        let original = capture();
+        let saved = save(&original);
+        host.script(
+            selected,
+            &format!(
+                "printf 'called\n' >> '{}'
+                 /bin/mv -Tf '{}' '{}' || exit 1
+                 printf 'v22.1.0\n'",
+                host.path("calls/node").display(),
+                host.path(replacement).display(),
+                host.path("bin/node").display(),
+            ),
+        );
+        let changed = capture();
+        let at = CollectorScope {
+            collector: Collector::Node,
+            scope: LiveScope::System,
+        };
+        assert_eq!(
+            changed.projection.coverage[&at].status,
+            CoverageStatus::Partial
+        );
+        assert!(changed.reasons[&at].contains(&CoverageReason::UnstableObservation));
+        assert!(changed.evidence.is_empty());
+        assert_eq!(host.calls("node").as_deref(), Some("called\n"));
+        save(&changed);
+        let reader = Reader::open_at(store(&host.path(""))).unwrap();
+        assert_eq!(reader.catalog.last_complete[0].id, saved.id);
+
+        let stable = capture();
+        assert_eq!(
+            stable.projection.coverage[&at].status,
+            CoverageStatus::Complete
+        );
+        assert_eq!(stable.evidence, original.evidence);
+        assert_ne!(stable.projection, original.projection);
+        let latest = save(&stable);
+        let reader = Reader::open_at(store(&host.path(""))).unwrap();
+        assert_eq!(reader.catalog.last_complete[0].id, latest.id);
+    }
+}
+
+#[test]
 fn last_complete_tracks_empty_proven_scope() {
     use crate::scan::{Budget, ScanEnv, registry};
     use std::time::Duration;

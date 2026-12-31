@@ -264,7 +264,7 @@ fn read_receipt_attempt(
     check_time: &impl Fn() -> Result<(), CoverageReason>,
 ) -> Result<Vec<u8>, FileIssue> {
     let name =
-        ReceiptWitness::from_metadata(&fs::symlink_metadata(path)?).ok_or(FileIssue::NotRegular)?;
+        FileWitness::from_metadata(&fs::symlink_metadata(path)?).ok_or(FileIssue::NotRegular)?;
     if name.len > cap {
         return Err(FileIssue::TooLarge);
     }
@@ -273,7 +273,7 @@ fn read_receipt_attempt(
     }
     check_time().map_err(FileIssue::Budget)?;
     let mut file = File::open(path).map_err(receipt_after_name_check)?;
-    if ReceiptWitness::from_metadata(&file.metadata()?) != Some(name) {
+    if FileWitness::from_metadata(&file.metadata()?) != Some(name) {
         return Err(FileIssue::Unstable);
     }
     check_time().map_err(FileIssue::Budget)?;
@@ -286,8 +286,8 @@ fn read_receipt_attempt(
         .ok_or(FileIssue::Budget(CoverageReason::LimitReached))?;
     #[cfg(all(test, target_os = "linux"))]
     receipt_read_probe(path);
-    if ReceiptWitness::from_metadata(&file.metadata()?) != Some(name)
-        || ReceiptWitness::from_metadata(
+    if FileWitness::from_metadata(&file.metadata()?) != Some(name)
+        || FileWitness::from_metadata(
             &fs::symlink_metadata(path).map_err(receipt_after_name_check)?,
         ) != Some(name)
     {
@@ -309,7 +309,7 @@ fn receipt_after_name_check(error: io::Error) -> FileIssue {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-struct ReceiptWitness {
+struct FileWitness {
     len: u64,
     #[cfg(unix)]
     identity: (u64, u64),
@@ -323,7 +323,7 @@ struct ReceiptWitness {
     created: Option<std::time::SystemTime>,
 }
 
-impl ReceiptWitness {
+impl FileWitness {
     fn from_metadata(metadata: &fs::Metadata) -> Option<Self> {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
@@ -340,6 +340,20 @@ impl ReceiptWitness {
             #[cfg(not(unix))]
             created: metadata.created().ok(),
         })
+    }
+}
+
+fn settle_executable(
+    population: Stability,
+    before: Option<FileWitness>,
+    after: Option<FileWitness>,
+    reselection: bool,
+) -> Stability {
+    match (before.zip(after), population) {
+        _ if reselection => Stability::Changed,
+        (Some((a, b)), _) if a != b => Stability::Changed,
+        (None, Stability::Proven(_)) => Stability::Unproven,
+        (_, population) => population,
     }
 }
 
@@ -508,7 +522,8 @@ impl<'a> ProviderWork<'a> {
     }
 
     /// Brackets a command with the same executable selection policy used to
-    /// choose the actual executable. Parent identity permits an in-place upgrade.
+    /// choose the actual executable. File identity is checked only within
+    /// this attempt. Parent identity permits a stable upgrade between scans.
     pub(super) fn observe_tool<const N: usize>(
         &mut self,
         env: &ScanEnv,
@@ -529,17 +544,29 @@ impl<'a> ProviderWork<'a> {
                 Err(reason) => return (Collected::failed(reason), Stability::Unproven),
             };
             let before = stamp(work, source);
+            let before_program = work.program_witness(&program);
             let result = collect(work, &program);
-            let source = work
-                .tool_choice(env, name)
-                .ok()
-                .and_then(|(_, source)| source);
+            let (after_program, source, reselection) = match work.tool_choice(env, name) {
+                Ok((selected, source)) => {
+                    (work.program_witness(&selected), source, program != selected)
+                }
+                Err(reason) => (None, None, reason == CoverageReason::ProviderMissing),
+            };
             let after = stamp(work, source);
             (
                 result,
-                ScopeEvidence::settle_provider(provider, before, after),
+                settle_executable(
+                    ScopeEvidence::settle_provider(provider, before, after),
+                    before_program,
+                    after_program,
+                    reselection,
+                ),
             )
         })
+    }
+
+    fn program_witness(&mut self, path: &Path) -> Option<FileWitness> {
+        FileWitness::from_metadata(&self.probe(path, false)?.ok()?)
     }
 
     fn tool_choice(
@@ -718,4 +745,47 @@ pub(super) fn collect_entries(
     }
     listing.rows.sort_by(|a, b| a.name.cmp(&b.name));
     listing
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn provider_scope_executable_witnesses_gate_complete_proof(
+            before in prop::option::of(0_u64..4),
+            after in prop::option::of(0_u64..4),
+            reselection in any::<bool>(),
+        ) {
+            let witness = |inode| FileWitness {
+                len: 0,
+                identity: (1, inode),
+                modified: (0, 0),
+                changed: (0, 0),
+            };
+            let directory = DirectoryIdentity::from_metadata(&fs::metadata(".").unwrap()).unwrap();
+            let outcome = settle_executable(
+                Stability::Proven(ScopeEvidence::home(directory)),
+                before.map(witness),
+                after.map(witness),
+                reselection,
+            );
+            let pair = before.zip(after);
+            prop_assert_eq!(
+                matches!(outcome, Stability::Changed),
+                reselection || pair.is_some_and(|(a, b)| a != b),
+            );
+            prop_assert_eq!(
+                matches!(outcome, Stability::Proven(_)),
+                !reselection && pair.is_some_and(|(a, b)| a == b),
+            );
+        }
+    }
 }

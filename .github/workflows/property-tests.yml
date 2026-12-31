@@ -56,6 +56,19 @@ jobs:
             echo "::error::No Phase 8 property tests passed"
             exit 1
           fi
+      - name: Run Phase 9 property target
+        shell: bash
+        env:
+          PROPTEST_CASES: 1
+        run: |
+          set -e
+          set -o pipefail
+          results="$RUNNER_TEMP/phase09-properties.log"
+          cargo test --locked --test phase09_properties | tee "$results"
+          if ! grep -Eq '^test result: ok[.] [1-9][0-9]* passed;' "$results"; then
+            echo "::error::No Phase 9 property tests passed"
+            exit 1
+          fi
       - name: Check command and file names
         shell: bash
         run: |
@@ -101,5 +114,16 @@ jobs:
           cargo test --locked --test e2e_lifecycle -- --test-threads=1 test_scan_cli_ | tee "$results"
           if ! grep -Eq '^test result: ok[.] [1-9][0-9]* passed;' "$results"; then
             echo "::error::No Phase 8 scan command tests passed"
+            exit 1
+          fi
+      - name: Run Phase 9 history CLI tests
+        shell: bash
+        run: |
+          set -e
+          set -o pipefail
+          results="$RUNNER_TEMP/phase09-history-cli.log"
+          cargo test --locked --test e2e_lifecycle -- --test-threads=1 test_history_cli_ | tee "$results"
+          if ! grep -Eq '^test result: ok[.] [1-9][0-9]* passed;' "$results"; then
+            echo "::error::No Phase 9 history CLI tests passed"
             exit 1
           fi

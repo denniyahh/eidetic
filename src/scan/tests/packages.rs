@@ -894,6 +894,96 @@ fn flatpak_host() -> FakeHost {
     host
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn scope_flatpak_binds_the_effective_installation_and_configuration() {
+    let mut host = flatpak_host();
+    let budget = super::Budget::start(Duration::from_secs(5));
+    let proof = |host: &FakeHost| {
+        super::flatpak(&host.env(), &budget, super::FLATPAK_SYSTEM_AT)
+            .take_evidence()
+            .expect("a stable unambiguous installation has a private proof")
+    };
+    let original = proof(&host);
+    install(&host, "work/alternate-installation", "org.example.Editor");
+    host.set(
+        "FLATPAK_SYSTEM_DIR",
+        host.path("work/alternate-installation"),
+    );
+    let relocated = proof(&host);
+    assert_ne!(original, relocated);
+    fs::create_dir_all(host.path("work/alternate-config")).unwrap();
+    host.set("FLATPAK_CONFIG_DIR", host.path("work/alternate-config"));
+    assert_ne!(relocated, proof(&host));
+
+    host.file(
+        "work/alternate-config/installations.d/another.conf",
+        "[Installation \"another\"]\nPath=/not-observed\n",
+    );
+    let mut ambiguous = super::flatpak(&host.env(), &budget, super::FLATPAK_SYSTEM_AT);
+    assert!(ambiguous.take_evidence().is_none());
+    let (status, reasons, _) = ambiguous.into_parts();
+    assert_eq!(status, CoverageStatus::Partial);
+    assert!(reasons.contains(&CoverageReason::ExtraInstallations));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn scope_flatpak_reports_a_replacement_without_repeating_its_command() {
+    let host = flatpak_host();
+    install(&host, "work/replacement", "org.example.Editor");
+    let active = host.path(SYSTEM);
+    let replaced = host.path("work/previous");
+    let replacement = host.path("work/replacement");
+    let calls = host.path("calls/flatpak");
+    host.script(
+        "bin/flatpak",
+        &format!(
+            "printf 'called\\n' >> '{}'
+             /bin/mv '{}' '{}' && /bin/mv '{}' '{}' || exit 1
+             {}",
+            calls.display(),
+            active.display(),
+            replaced.display(),
+            replacement.display(),
+            active.display(),
+            print(EDITOR_ROW),
+        ),
+    );
+    let budget = Budget::start(Duration::from_secs(5));
+    let mut result = super::flatpak(&host.env(), &budget, super::FLATPAK_SYSTEM_AT);
+    assert!(result.take_evidence().is_none());
+    let (status, reasons, items) = result.into_parts();
+    assert_eq!(status, CoverageStatus::Partial);
+    assert!(reasons.contains(&CoverageReason::UnstableObservation));
+    assert!(items.is_empty());
+    assert_eq!(host.calls("flatpak").as_deref(), Some("called\n"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn scope_flatpak_proves_default_absence_but_does_not_guess_an_override() {
+    let mut host = FakeHost::new();
+    host.script(
+        "bin/flatpak",
+        &format!("{}; exit 1", record(&host, "flatpak")),
+    );
+    let budget = Budget::start(Duration::from_secs(5));
+    let collect = |host: &FakeHost| super::flatpak(&host.env(), &budget, super::FLATPAK_SYSTEM_AT);
+    let mut default = collect(&host);
+    assert!(default.take_evidence().is_some());
+    assert_eq!(default.into_parts().0, CoverageStatus::Complete);
+
+    host.set(
+        "FLATPAK_SYSTEM_DIR",
+        host.path("work/unavailable-population"),
+    );
+    let mut selected = collect(&host);
+    assert!(selected.take_evidence().is_none());
+    assert_eq!(selected.into_parts().0, CoverageStatus::Complete);
+    assert!(host.calls("flatpak").is_none());
+}
+
 /// The items of one scope, after a check of its coverage.
 fn scope_items<'a>(scan: &'a Scan, scope: &str, status: &str, reasons: &[&str]) -> Vec<&'a Value> {
     let rows = scan.rows("coverage");

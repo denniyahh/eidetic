@@ -1562,6 +1562,1140 @@ fn system_viewer<'a>(report: &'a serde_json::Value, batch: &str) -> &'a serde_js
         .unwrap_or_else(|| panic!("missing system viewer in {batch}"))
 }
 
+#[cfg(target_os = "linux")]
+fn save_directories(root: &Path) -> serde_json::Value {
+    let json = scan_stdout(
+        root,
+        &["--include", "directories", "--save", "--format", "json"],
+    );
+    serde_json::from_str(&json).unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_save_publishes_screened_capture() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = scan_root();
+    let root = fixture.path();
+    let before = snapshot_tree(root);
+    let plain: serde_json::Value = serde_json::from_str(&scan_stdout(
+        root,
+        &["--include", "directories", "--format", "json"],
+    ))
+    .unwrap();
+    assert!(plain.get("saved").is_none());
+    assert_eq!(snapshot_tree(root), before);
+    let response = save_directories(root);
+    let saved = &response["saved"];
+    let id = saved["id"].as_str().unwrap();
+    assert_eq!(id.len(), 24);
+    assert!(id.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+    assert_eq!(saved["reference"], format!("id:{id}"));
+    assert_eq!(response["report"]["items"], plain["items"]);
+    assert_eq!(response["report"]["coverage"], plain["coverage"]);
+    let dir = root.join("state/eidetic/history");
+    let catalog = dir.join("catalog.json");
+    let body = dir.join("bodies").join(format!("{id}.json"));
+    for path in [
+        &dir,
+        &dir.join("bodies"),
+        &catalog,
+        &body,
+        &dir.join("writer.lock"),
+    ] {
+        let metadata = fs::symlink_metadata(path).unwrap();
+        assert_eq!(
+            metadata.permissions().mode() & 0o777,
+            if metadata.is_dir() { 0o700 } else { 0o600 }
+        );
+    }
+    for path in [&catalog, &body] {
+        let data = fs::read_to_string(path).unwrap();
+        assert!(!data.contains("private-marker-home"));
+        assert!(!data.contains(root.to_str().unwrap()));
+        assert!(!data.contains("--exclude"));
+    }
+    let catalog: serde_json::Value = serde_json::from_slice(&fs::read(catalog).unwrap()).unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&fs::read(body).unwrap()).unwrap();
+    assert_eq!(catalog["captures"][0], body["capture"]);
+    assert_eq!(body["capture"]["id"], id);
+    assert_eq!(body["capture"]["sequence"], 1);
+    assert_eq!(body["capture"]["target"]["kind"], "local-unassigned");
+    assert_eq!(body["capture"]["digest"], plain["digest"]);
+    assert_eq!(body["items"].as_array().unwrap().len(), 9);
+    assert_eq!(
+        body["coverage"].as_array().unwrap().len(),
+        plain["coverage"].as_array().unwrap().len()
+    );
+    assert_eq!(body["coverage"][0]["withheld_values"], 0);
+}
+
+#[cfg(target_os = "linux")]
+fn history_list(root: &Path, format: &str) -> Output {
+    let mut command = taxonomy_command(root);
+    command.args(["history", "list", "--format", format]);
+    bounded_fixture_output(command)
+}
+
+#[cfg(target_os = "linux")]
+fn history_compare(root: &Path, before: &str, after: &str, format: &str) -> Output {
+    let mut command = taxonomy_command(root);
+    command
+        .env("PATH", root.join("stub_bin"))
+        .args(["history", "compare", before, after, "--format", format]);
+    bounded_fixture_output(command)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_reopens_all_rpm_ostree_request_slots() {
+    use serde_json::{Value, json};
+
+    let fixture = scan_root();
+    let root = fixture.path();
+    let rpm_file = "example-tool-2.0.1-3.x86_64";
+    let deployments = json!({"deployments": [{
+        "booted": true,
+        "requested-packages": ["example-tool"],
+        "requested-local-packages": [rpm_file],
+        "requested-local-fileoverride-packages": [rpm_file],
+        "requested-base-local-replacements": [rpm_file],
+        "requested-base-remote-replacements": [["example-source", ["example-tool"]]],
+        "requested-base-removals": ["example-tool"],
+    }]});
+    scan_fake(
+        root,
+        "stub_bin",
+        "rpm-ostree",
+        &scan_print(&deployments.to_string()),
+    );
+    scan_fake(
+        root,
+        "stub_bin",
+        "rpm",
+        &scan_print("example-tool\t0:2.0.1-3\tx86_64"),
+    );
+    let saved: Value = serde_json::from_str(&scan_stdout(
+        root,
+        &["--include", "rpm-ostree", "--save", "--format", "json"],
+    ))
+    .unwrap();
+    let slots: Vec<_> = scan_rows(&saved["report"], "items", "rpm-ostree")
+        .into_iter()
+        .map(|item| item["slot"].as_str())
+        .collect();
+    assert_eq!(
+        slots,
+        [
+            None,
+            Some("base-local-replacement"),
+            Some("base-remote-replacement"),
+            Some("base-removal"),
+            Some("local"),
+            Some("local-fileoverride"),
+        ]
+    );
+    let reference = saved["saved"]["reference"].as_str().unwrap();
+    let own = history_compare(root, reference, reference, "json");
+    assert!(own.status.success(), "{}", outputs(&own));
+    let named = history_baseline(root, "rpm-baseline", reference);
+    assert!(named.status.success(), "{}", outputs(&named));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_compares_complete_to_empty() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let work = root.join("work");
+    let manifest = work.join("Cargo.toml");
+    let capture = || -> serde_json::Value {
+        serde_json::from_str(&scan_stdout(
+            root,
+            &[
+                "--include",
+                "projects",
+                "--root",
+                work.to_str().unwrap(),
+                "--save",
+                "--format",
+                "json",
+            ],
+        ))
+        .unwrap()
+    };
+    fs::write(&manifest, "").unwrap();
+    let before = capture();
+    fs::remove_file(manifest).unwrap();
+    let after = capture();
+    assert_eq!(before["report"]["summary"]["complete"], 1);
+    assert_eq!(after["report"]["summary"]["complete"], 1);
+    let comparison = history_compare(
+        root,
+        before["saved"]["reference"].as_str().unwrap(),
+        after["saved"]["reference"].as_str().unwrap(),
+        "json",
+    );
+    assert!(
+        comparison.status.success(),
+        "a complete retained scope can be compared against a complete empty scope\n{}",
+        outputs(&comparison)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&comparison.stdout).unwrap();
+    let changes = report["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0]["kind"], "removed");
+    assert_eq!(changes[0]["collector"], "projects");
+}
+
+#[cfg(target_os = "linux")]
+fn history_baseline(root: &Path, name: &str, reference: &str) -> Output {
+    let mut command = taxonomy_command(root);
+    command.args(["history", "baseline", name, reference]);
+    bounded_fixture_output(command)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_compare_survives_later_edits() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let declaration = root.join("private-marker-profiles.json");
+    let save = |profile: &str, revision: &str, version: &str| -> serde_json::Value {
+        fs::write(
+            &declaration,
+            history_pin_declaration(profile, revision).to_string(),
+        )
+        .unwrap();
+        scan_fake(root, "stub_bin", "node", &format!("printf 'v{version}\\n'"));
+        serde_json::from_str(&scan_stdout(
+            root,
+            &[
+                "--include",
+                "node",
+                "--save",
+                "--format",
+                "json",
+                "--profile-input",
+                declaration.to_str().unwrap(),
+                "--target",
+                "workstation",
+            ],
+        ))
+        .unwrap()
+    };
+    let before = save("base", "r1", "22.1.0");
+    let after = save("base", "r2", "22.2.0");
+    let before_id = before["saved"]["reference"].as_str().unwrap();
+    let after_id = after["saved"]["reference"].as_str().unwrap();
+    for (baseline, reference) in [("before-upgrade", before_id), ("after-upgrade", after_id)] {
+        let named = history_baseline(root, baseline, reference);
+        assert!(named.status.success(), "{}", outputs(&named));
+    }
+    let expect_comparison = |first: &str, second: &str, format| {
+        let result = history_compare(root, first, second, format);
+        assert!(
+            result.status.success(),
+            "the retained selectors resolve offline\n{}",
+            outputs(&result)
+        );
+        assert!(result.stderr.is_empty(), "{}", outputs(&result));
+        result.stdout
+    };
+    let json = expect_comparison(before_id, after_id, "json");
+    let plain = expect_comparison(before_id, after_id, "text");
+    let report: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(report["schema_revision"], 1);
+    assert_eq!(report["before"]["target"]["revision_id"], "r1");
+    assert_eq!(report["after"]["target"]["revision_id"], "r2");
+    assert_eq!(report["before"]["id"], before["saved"]["id"]);
+    assert_eq!(report["after"]["id"], after["saved"]["id"]);
+    assert_eq!(
+        report["before"]["captured_at"],
+        before["report"]["captured_at"]
+    );
+    assert_eq!(
+        report["after"]["captured_at"],
+        after["report"]["captured_at"]
+    );
+    let changes = report["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1);
+    let change = &changes[0];
+    assert_eq!(change["kind"], "modified");
+    assert_eq!(change["reason"], "known-values-differ");
+    assert_eq!(change["collector"], "node");
+    assert_eq!(change["source"], "node --version");
+    assert_eq!(change["changed_fields"], serde_json::json!(["versions"]));
+    assert_eq!(
+        change["before"]["versions"]["known"],
+        serde_json::json!(["22.1.0"])
+    );
+    assert_eq!(
+        change["after"]["versions"]["known"],
+        serde_json::json!(["22.2.0"])
+    );
+    let text = std::str::from_utf8(&plain).unwrap();
+    for visible in [
+        before_id,
+        after_id,
+        "target=workstation:base/r1",
+        "target=workstation:base/r2",
+        "Changes: 1",
+        "modified node/system",
+        "source=node --version",
+        "reason=known-values-differ",
+        "before: version 22.1.0",
+        "after: version 22.2.0",
+    ] {
+        assert!(text.contains(visible), "missing {visible}");
+    }
+    for (format, original) in [("json", json), ("text", plain)] {
+        assert_eq!(
+            expect_comparison("baseline:before-upgrade", after_id, format),
+            original
+        );
+        assert_eq!(
+            expect_comparison(before_id, "baseline:after-upgrade", format),
+            original
+        );
+        // Save the paired baseline result in both formats before editing the declaration.
+        fs::write(root.join(format!("original-{format}")), original).unwrap();
+    }
+
+    let later = save("next-profile", "r1", "22.3.0");
+    assert_ne!(later["saved"]["id"], after["saved"]["id"]);
+    fs::remove_file(declaration).unwrap();
+    fs::remove_file(root.join("stub_bin/node")).unwrap();
+    let unexpected_body = root.join(format!(
+        "state/eidetic/history/bodies/{}.json",
+        later["saved"]["id"].as_str().unwrap()
+    ));
+    // A third body is outside this selected comparison even if its contents are unreadable.
+    fs::write(unexpected_body, "{bad json").unwrap();
+    for format in ["json", "text"] {
+        let original = fs::read(root.join(format!("original-{format}"))).unwrap();
+        assert_eq!(
+            expect_comparison("baseline:before-upgrade", after_id, format),
+            original
+        );
+        assert_eq!(
+            expect_comparison(before_id, "baseline:after-upgrade", format),
+            original
+        );
+        let output = std::str::from_utf8(&original).unwrap();
+        for private in [
+            "private-marker",
+            "next-profile",
+            "inode",
+            "complete_scopes",
+            root.to_str().unwrap(),
+        ] {
+            assert!(
+                !output.contains(private),
+                "comparison disclosed a private marker"
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_compare_with_scope_gap() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let before_root = root.join("work");
+    let after_root = root.join("alternate-private-marker");
+    fs::create_dir(&after_root).unwrap();
+    fs::write(before_root.join("Cargo.toml"), "").unwrap();
+    let capture = |dir: &Path| -> serde_json::Value {
+        serde_json::from_str(&scan_stdout(
+            root,
+            &[
+                "--include",
+                "projects",
+                "--root",
+                dir.to_str().unwrap(),
+                "--save",
+                "--format",
+                "json",
+            ],
+        ))
+        .unwrap()
+    };
+    let before = capture(&before_root);
+    let after = capture(&after_root);
+    let first = before["saved"]["reference"].as_str().unwrap();
+    let second = after["saved"]["reference"].as_str().unwrap();
+    let good = history_compare(root, first, second, "json");
+    assert!(good.status.success(), "{}", outputs(&good));
+    let json: serde_json::Value = serde_json::from_slice(&good.stdout).unwrap();
+    assert_eq!(json["changes"], serde_json::json!([]));
+    let projects = json["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["collector"] == "projects")
+        .unwrap();
+    assert_eq!(projects["before"]["status"], "complete");
+    assert_eq!(projects["after"]["status"], "complete");
+    assert_eq!(projects["gap"], "different-population");
+    assert!(
+        !String::from_utf8(good.stdout)
+            .unwrap()
+            .contains("alternate-private-marker")
+    );
+    let good = history_compare(root, first, second, "text");
+    assert!(good.status.success(), "{}", outputs(&good));
+    let text = String::from_utf8(good.stdout).unwrap();
+    assert!(
+        text.contains("projects/project before=complete after=complete gap=different-population")
+    );
+    assert!(text.contains("Changes: 0"));
+    assert!(!text.contains("alternate-private-marker"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_moved_home_roots_withhold_removals() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    for nested in [false, true] {
+        let fixture = scan_root();
+        let root = fixture.path();
+        let home = root.join("private-marker-home");
+        let old = home.join("alpha");
+        let new = home.join("beta");
+        let observed = |base: &Path| {
+            if nested {
+                base.join("projects")
+            } else {
+                base.to_owned()
+            }
+        };
+        let old_root = observed(&old);
+        fs::create_dir_all(old_root.join("nested")).unwrap();
+        let manifest = old_root.join("nested/Cargo.toml");
+        fs::write(&manifest, "").unwrap();
+        // A fixed previous generation makes the rename distinct even on
+        // filesystems where quick successive writes get the same timestamp.
+        fs::File::open(&home)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(1)))
+            .unwrap();
+
+        let capture = |work: &Path| -> String {
+            let child = work.join("nested");
+            let report: serde_json::Value = serde_json::from_str(&scan_stdout(
+                root,
+                &[
+                    "--include",
+                    "projects",
+                    "--root",
+                    work.to_str().unwrap(),
+                    "--root",
+                    child.to_str().unwrap(),
+                    "--save",
+                    "--format",
+                    "json",
+                ],
+            ))
+            .unwrap();
+            assert_eq!(report["report"]["summary"]["complete"], 1);
+            report["saved"]["reference"].as_str().unwrap().to_owned()
+        };
+        let compare = |before: &str, after: &str| -> serde_json::Value {
+            let output = history_compare(root, before, after, "json");
+            assert!(output.status.success(), "{}", outputs(&output));
+            serde_json::from_slice(&output.stdout).unwrap()
+        };
+        let before = capture(&old_root);
+        fs::remove_file(&manifest).unwrap();
+        let empty = capture(&old_root);
+        assert_eq!(compare(&before, &empty)["changes"][0]["kind"], "removed");
+        fs::rename(&old, &new).unwrap();
+        fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+        fs::write(&manifest, "[workspace]\n").unwrap();
+
+        let after = capture(&observed(&new));
+        let report = compare(&before, &after);
+        assert_eq!(report["changes"], serde_json::json!([]));
+        let projects = report["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["collector"] == "projects")
+            .unwrap();
+        assert_eq!(projects["gap"], "different-population");
+        assert!(manifest.is_file());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_moved_nested_roots_withhold_removals_beyond_outer_walk() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let fixture = scan_root();
+    let root = fixture.path();
+    let outer = root.join("work");
+    let parent = outer.join("one/two/three");
+    let old = parent.join("alpha");
+    let moved = parent.join("beta");
+    let manifest = old.join("Cargo.toml");
+    fs::create_dir_all(&old).unwrap();
+    fs::write(&manifest, "").unwrap();
+    fs::File::open(&parent)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(1)))
+        .unwrap();
+
+    let capture = |nested: Option<&Path>| -> serde_json::Value {
+        let mut args = vec![
+            "--include",
+            "projects",
+            "--root",
+            outer.to_str().unwrap(),
+            "--save",
+            "--format",
+            "json",
+        ];
+        if let Some(nested) = nested {
+            args.extend(["--root", nested.to_str().unwrap()]);
+        }
+        let report: serde_json::Value = serde_json::from_str(&scan_stdout(root, &args)).unwrap();
+        assert_eq!(report["report"]["summary"]["complete"], 1);
+        report
+    };
+    let compare = |before: &serde_json::Value, after: &serde_json::Value| -> serde_json::Value {
+        let result = history_compare(
+            root,
+            before["saved"]["reference"].as_str().unwrap(),
+            after["saved"]["reference"].as_str().unwrap(),
+            "json",
+        );
+        assert!(result.status.success(), "{}", outputs(&result));
+        serde_json::from_slice(&result.stdout).unwrap()
+    };
+
+    // Alpha is at depth four, so its manifest is beyond the outer walk.
+    assert_eq!(capture(None)["report"]["summary"]["items"], 0);
+    let before = capture(Some(&old));
+    assert_eq!(before["report"]["summary"]["items"], 1);
+    fs::remove_file(&manifest).unwrap();
+    let empty = capture(Some(&old));
+    assert_eq!(compare(&before, &empty)["changes"][0]["kind"], "removed");
+
+    fs::write(&manifest, "").unwrap();
+    fs::rename(&old, &moved).unwrap();
+    fs::create_dir(&old).unwrap();
+    fs::write(&manifest, "[workspace]\n").unwrap();
+    let after = capture(Some(&moved));
+    assert_eq!(after["report"]["summary"]["items"], 1);
+    let report = compare(&before, &after);
+    assert_eq!(report["changes"], serde_json::json!([]));
+    let scope = report["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["collector"] == "projects")
+        .unwrap();
+    assert_eq!(scope["gap"], "different-population");
+    assert!(manifest.is_file());
+    let listing = history_list(root, "json");
+    assert!(listing.status.success(), "{}", outputs(&listing));
+    let listing: serde_json::Value = serde_json::from_slice(&listing.stdout).unwrap();
+    let newest = listing["last_complete"].as_array().unwrap();
+    for capture in [&empty, &after] {
+        assert!(
+            newest
+                .iter()
+                .any(|row| row["reference"] == capture["saved"]["reference"])
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_project_labels_survive_unrelated_directory_edits() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    for home_relative in [false, true] {
+        let fixture = scan_root();
+        let root = fixture.path();
+        let home = root.join("private-marker-home");
+        let outer = if home_relative {
+            home.join("outer")
+        } else {
+            root.join("outer")
+        };
+        let nested = outer.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        let manifest = outer.join("Cargo.toml");
+        fs::write(&manifest, "").unwrap();
+        for directory in [&home, &outer] {
+            fs::File::open(directory)
+                .unwrap()
+                .set_times(fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(1)))
+                .unwrap();
+        }
+        let save = || -> serde_json::Value {
+            serde_json::from_str(&scan_stdout(
+                root,
+                &[
+                    "--include",
+                    "projects",
+                    "--root",
+                    outer.to_str().unwrap(),
+                    "--root",
+                    nested.to_str().unwrap(),
+                    "--save",
+                    "--format",
+                    "json",
+                ],
+            ))
+            .unwrap()
+        };
+        let before = save();
+        fs::remove_file(manifest).unwrap();
+        fs::write(home.join("unrelated"), "").unwrap();
+        let after = save();
+        let compare = history_compare(
+            root,
+            before["saved"]["reference"].as_str().unwrap(),
+            after["saved"]["reference"].as_str().unwrap(),
+            "json",
+        );
+        assert!(compare.status.success(), "{}", outputs(&compare));
+        let changes: serde_json::Value = serde_json::from_slice(&compare.stdout).unwrap();
+        let scope = changes["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["collector"] == "projects")
+            .unwrap();
+        assert_eq!(scope["gap"], serde_json::Value::Null);
+        assert_eq!(changes["changes"][0]["kind"], "removed");
+        let list: serde_json::Value =
+            serde_json::from_slice(&history_list(root, "json").stdout).unwrap();
+        let latest = list["last_complete"].as_array().unwrap();
+        assert_eq!(latest.len(), 1);
+        assert_eq!(latest[0]["reference"], after["saved"]["reference"]);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_compare_refuses_invalid_retained_inputs() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let saved = save_directories(root);
+    let reference = saved["saved"]["reference"].as_str().unwrap();
+    assert!(history_baseline(root, "known", reference).status.success());
+    assert!(
+        history_compare(root, "baseline:known", reference, "json")
+            .status
+            .success()
+    );
+    let id = saved["saved"]["id"].as_str().unwrap();
+    let different = if id.starts_with('a') { 'b' } else { 'a' };
+    let missing = format!("id:{different}{}", &id[1..]);
+    let refused = |before, after, diagnostic: &str| {
+        let result = history_compare(root, before, after, "json");
+        assert_eq!(result.status.code(), Some(2), "{}", outputs(&result));
+        assert!(result.stdout.is_empty());
+        assert_eq!(result.stderr, format!("{diagnostic}\n").as_bytes());
+    };
+    for bad in [
+        "--private-marker",
+        "id:../private-marker",
+        "baseline:../private-marker",
+        id,
+    ] {
+        refused(bad, reference, "history.invalid-selector");
+        refused(reference, bad, "history.invalid-selector");
+    }
+    refused(reference, &missing, "history.unknown-id");
+    refused(
+        reference,
+        "baseline:private-marker",
+        "history.unknown-baseline",
+    );
+
+    let body = root.join(format!("state/eidetic/history/bodies/{id}.json"));
+    let mut retained: serde_json::Value =
+        serde_json::from_slice(&fs::read(&body).unwrap()).unwrap();
+    retained["version"] = serde_json::json!(65535);
+    fs::write(&body, serde_json::to_vec(&retained).unwrap()).unwrap();
+    refused(reference, reference, "history.incompatible");
+    retained["future_field"] = serde_json::json!([]);
+    fs::write(&body, serde_json::to_vec(&retained).unwrap()).unwrap();
+    refused(reference, reference, "history.incompatible");
+    retained["version"] = serde_json::json!(1);
+    fs::write(&body, serde_json::to_vec(&retained).unwrap()).unwrap();
+    refused(reference, reference, "history.invalid");
+    fs::remove_file(body).unwrap();
+    refused(reference, reference, "history.invalid");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_names_partial_snapshots() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let outside_contract = root.join("work/private-marker\n");
+    fs::create_dir(&outside_contract).unwrap();
+    fs::write(outside_contract.join("go.mod"), "").unwrap();
+    let work = root.join("work");
+    let saved: serde_json::Value = serde_json::from_str(&scan_stdout(
+        root,
+        &[
+            "--include",
+            "projects",
+            "--root",
+            work.to_str().unwrap(),
+            "--save",
+            "--baseline",
+            "before-upgrade",
+            "--format",
+            "json",
+        ],
+    ))
+    .unwrap();
+    assert!(saved["report"]["summary"]["partial"].as_u64().unwrap() > 0);
+    let reference = saved["saved"]["reference"].as_str().unwrap();
+    let id = saved["saved"]["id"].as_str().unwrap();
+    let body = root.join(format!("state/eidetic/history/bodies/{id}.json"));
+    let committed = fs::read(&body).unwrap();
+    let added = history_baseline(root, "archive", reference);
+    assert!(added.status.success(), "{}", outputs(&added));
+    assert_eq!(fs::read(body).unwrap(), committed);
+
+    let listed = history_list(root, "json");
+    assert!(listed.status.success(), "{}", outputs(&listed));
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(listed["captures"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["captures"][0]["summary"], saved["report"]["summary"]);
+    assert_eq!(
+        listed["baselines"],
+        serde_json::json!([
+            {"name":"archive", "reference":"baseline:archive", "id":id},
+            {"name":"before-upgrade", "reference":"baseline:before-upgrade", "id":id}
+        ])
+    );
+    let text = history_list(root, "text");
+    assert!(text.status.success(), "{}", outputs(&text));
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains(&format!("baseline:before-upgrade {reference}")));
+    assert!(text.contains("partial=1"));
+    assert!(!text.contains("private-marker"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_baseline_collision_preserves_mapping() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    scan_fake(root, "stub_bin", "node", "printf 'v22.1.0\\n'");
+    let absent = format!("id:{}", "0".repeat(24));
+    let pristine = snapshot_tree(root);
+    let missing = history_baseline(root, "safe", &absent);
+    assert_eq!(missing.stderr, b"history.unknown-id\n");
+    let mut unnamed_scan = scan_command(root);
+    unnamed_scan.args(["--baseline", "safe", "--include", "node"]);
+    let unnamed_scan = bounded_fixture_output(unnamed_scan);
+    assert_eq!(unnamed_scan.stderr, b"history.invalid-baseline-options\n");
+    assert_eq!(snapshot_tree(root), pristine);
+
+    let first = save_directories(root);
+    let second = save_directories(root);
+    let first = first["saved"]["reference"].as_str().unwrap();
+    let second = second["saved"]["reference"].as_str().unwrap();
+    let named = history_baseline(root, "before-upgrade", first);
+    assert!(named.status.success(), "{}", outputs(&named));
+    let before = snapshot_tree(root);
+    let output = history_baseline(root, "before-upgrade", second);
+    assert!(!output.status.success(), "{}", outputs(&output));
+    assert!(output.stdout.is_empty());
+    assert_eq!(output.stderr, b"history.baseline-exists\n");
+
+    let mut colliding_save = scan_command(root);
+    colliding_save.args([
+        "--save",
+        "--baseline",
+        "before-upgrade",
+        "--include",
+        "node",
+    ]);
+    let output = bounded_fixture_output(colliding_save);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert_eq!(output.stderr, b"history.baseline-exists\n");
+
+    for (name, reference, expected) in [
+        ("../private-marker", second, "history.invalid-baseline"),
+        (".", second, "history.invalid-baseline"),
+        ("safe", "id:../private-marker", "history.invalid-selector"),
+        ("safe", absent.as_str(), "history.unknown-id"),
+    ] {
+        let output = history_baseline(root, name, reference);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert_eq!(output.stderr, format!("{expected}\n").as_bytes());
+    }
+    assert_eq!(snapshot_tree(root), before);
+    scan_stdout(root, &["--include", "node"]);
+    assert!(
+        scan_calls(root)
+            .iter()
+            .any(|call| call.starts_with("node "))
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn history_pin_declaration(profile: &str, assignment: &str) -> serde_json::Value {
+    serde_json::json!({
+        "profiles": [
+            {"profile_id": profile, "revision_id": "r1", "entries": []},
+            {"profile_id": profile, "revision_id": "r2", "entries": []}
+        ],
+        "targets": [{
+            "target_id": "workstation",
+            "label": "private-marker-label",
+            "kind": "workstation",
+            "assignment": {"profile_id": profile, "revision_id": assignment}
+        }]
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_saves_exact_profile_pin() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let declaration = root.join("private-marker-declaration.json");
+    let plain = save_directories(root);
+    for revision in ["r1", "r2"] {
+        fs::write(
+            &declaration,
+            history_pin_declaration("base", revision).to_string(),
+        )
+        .unwrap();
+        let saved = scan_stdout(
+            root,
+            &[
+                "--include",
+                "directories",
+                "--save",
+                "--format",
+                "json",
+                "--profile-input",
+                declaration.to_str().unwrap(),
+                "--target",
+                "workstation",
+            ],
+        );
+        let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(saved["report"]["digest"], plain["report"]["digest"]);
+    }
+    fs::remove_file(&declaration).unwrap();
+    let listing = history_list(root, "json");
+    assert!(listing.status.success(), "{}", outputs(&listing));
+    let view: serde_json::Value = serde_json::from_slice(&listing.stdout).unwrap();
+    let captures = view["captures"].as_array().unwrap();
+    assert_eq!(captures.len(), 3);
+    assert_eq!(captures[0]["target"]["kind"], "local-unassigned");
+    for (capture, revision) in captures[1..].iter().zip(["r1", "r2"]) {
+        assert_eq!(
+            capture["target"],
+            serde_json::json!({
+                "kind": "declared", "target_id": "workstation", "profile_id": "base",
+                "revision_id": revision,
+            })
+        );
+        let id = capture["id"].as_str().unwrap();
+        let path = root.join(format!("state/eidetic/history/bodies/{id}.json"));
+        let raw = fs::read_to_string(path).unwrap();
+        assert!(!raw.contains("private-marker"));
+        let body: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(body["capture"]["target"], capture["target"]);
+    }
+    let listing = history_list(root, "text");
+    assert!(listing.status.success(), "{}", outputs(&listing));
+    let text = String::from_utf8(listing.stdout).unwrap();
+    assert!(text.contains("workstation:base/r1"));
+    assert!(text.contains("workstation:base/r2"));
+    assert!(!text.contains("private-marker"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_refuses_invalid_profile_pin() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let declaration = root.join("private-marker-declaration.json");
+    let declaration_path = declaration.to_str().unwrap();
+    fs::write(
+        &declaration,
+        history_pin_declaration("base", "r1").to_string(),
+    )
+    .unwrap();
+    let rejected = |save: bool, args: &[&str], error: &[u8]| {
+        let before = snapshot_tree(root);
+        let mut command = taxonomy_command(root);
+        command.args(["scan", "--include", "directories", "--format", "json"]);
+        if save {
+            command.arg("--save");
+        }
+        command.args(args);
+        let output = bounded_fixture_output(command);
+        assert!(!output.status.success(), "{}", outputs(&output));
+        assert!(output.stdout.is_empty());
+        assert_eq!(output.stderr, error);
+        assert_eq!(snapshot_tree(root), before);
+    };
+    let missing_pair = b"history.invalid-profile-options\n";
+    rejected(true, &["--profile-input", declaration_path], missing_pair);
+    rejected(true, &["--target", "workstation"], missing_pair);
+    rejected(
+        false,
+        &[
+            "--profile-input",
+            declaration_path,
+            "--target",
+            "workstation",
+        ],
+        missing_pair,
+    );
+    save_directories(root);
+    let invalid_pin = b"history.invalid-profile-pin\n";
+    rejected(
+        true,
+        &[
+            "--profile-input",
+            declaration_path,
+            "--target",
+            "private-marker-unknown",
+        ],
+        invalid_pin,
+    );
+    rejected(
+        true,
+        &[
+            "--profile-input",
+            declaration_path,
+            "--target",
+            "/private-marker",
+        ],
+        invalid_pin,
+    );
+    fs::write(
+        &declaration,
+        history_pin_declaration("base", "private-marker-dangling").to_string(),
+    )
+    .unwrap();
+    rejected(
+        true,
+        &[
+            "--profile-input",
+            declaration_path,
+            "--target",
+            "workstation",
+        ],
+        invalid_pin,
+    );
+    let marker = ["ghp", "111122223333444455556666777788889999"].join("_");
+    fs::write(
+        &declaration,
+        history_pin_declaration(&marker, "r1").to_string(),
+    )
+    .unwrap();
+    rejected(
+        true,
+        &[
+            "--profile-input",
+            declaration_path,
+            "--target",
+            "workstation",
+        ],
+        invalid_pin,
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_list_reopens_committed_captures() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let list = || {
+        let output = history_list(root, "json");
+        assert!(output.status.success(), "{}", outputs(&output));
+        assert!(output.stderr.is_empty());
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let before = snapshot_tree(root);
+    assert_eq!(list()["captures"], serde_json::json!([]));
+    assert_eq!(snapshot_tree(root), before);
+    let first = save_directories(root);
+    let second = save_directories(root);
+    let dir = root.join("state/eidetic/history");
+    let catalog = dir.join("catalog.json");
+    let lock = fs::File::open(dir.join("writer.lock")).unwrap();
+    lock.try_lock().unwrap();
+    let before = snapshot_tree(root);
+    let view = list();
+    assert_eq!(view, list());
+    assert_eq!(view["schema_revision"], 1);
+    let rows = view["captures"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0]["id"], rows[1]["id"]);
+    assert_eq!(rows[0]["digest"], rows[1]["digest"]);
+    let text = history_list(root, "text");
+    assert!(text.status.success());
+    let text = String::from_utf8(text.stdout).unwrap();
+    for (i, response) in [first, second].iter().enumerate() {
+        let row = &rows[i];
+        assert_eq!(row["sequence"], i + 1);
+        assert_eq!(row["id"], response["saved"]["id"]);
+        assert_eq!(row["reference"], response["saved"]["reference"]);
+        assert_eq!(row["target"]["kind"], "local-unassigned");
+        for field in ["digest", "summary", "captured_at"] {
+            assert_eq!(row[field], response["report"][field]);
+        }
+        assert!(text.contains(row["reference"].as_str().unwrap()));
+        assert!(text.contains(row["digest"].as_str().unwrap()));
+    }
+    assert_eq!(snapshot_tree(root), before);
+    drop(lock);
+    let valid = fs::read(&catalog).unwrap();
+    fs::write(&catalog, b"private-marker-home").unwrap();
+    let failed = history_list(root, "json");
+    assert!(!failed.status.success());
+    assert!(failed.stdout.is_empty());
+    assert_eq!(failed.stderr, b"history.invalid\n");
+    let plain = scan_stdout(root, &["--include", "directories", "--format", "json"]);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&plain).unwrap()["digest"],
+        rows[0]["digest"]
+    );
+    fs::write(&catalog, valid).unwrap();
+    assert_eq!(list(), view);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_list_refuses_unsafe_or_missing_entries() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let fixture = scan_root();
+    let root = fixture.path();
+    let response = save_directories(root);
+    let dir = root.join("state/eidetic/history");
+    let catalog = dir.join("catalog.json");
+    let id = response["saved"]["id"].as_str().unwrap();
+    let body = dir.join("bodies").join(format!("{id}.json"));
+    let refused = || {
+        let bad = history_list(root, "json");
+        assert!(!bad.status.success());
+        assert!(bad.stdout.is_empty());
+        assert_eq!(bad.stderr, b"history.invalid\n");
+    };
+    fs::set_permissions(&body, fs::Permissions::from_mode(0o644)).unwrap();
+    refused();
+    fs::set_permissions(&body, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(history_list(root, "json").status.success());
+    let moved = dir.join("private-marker-home");
+    fs::rename(&catalog, &moved).unwrap();
+    refused();
+    symlink(&moved, &catalog).unwrap();
+    refused();
+    fs::remove_file(&catalog).unwrap();
+    fs::rename(moved, catalog).unwrap();
+    assert!(history_list(root, "json").status.success());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_invalid_root_leaves_history_uninitialized() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let mut command = scan_command(root);
+    command.args(["--include", "projects", "--root", "missing", "--save"]);
+    let output = bounded_fixture_output(command);
+    assert_eq!(output.status.code(), Some(2), "{}", outputs(&output));
+    assert_eq!(output.stderr, b"scan.invalid-root\n");
+    assert!(!root.join("state/eidetic").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_checks_parent_ownership_and_privacy_separately() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let fixture = scan_root();
+    let root = fixture.path();
+    let parent = root.join("state/eidetic");
+    let mode = |path: &Path, value| {
+        fs::set_permissions(path, fs::Permissions::from_mode(value)).unwrap();
+    };
+    fs::create_dir_all(&parent).unwrap();
+    mode(&parent, 0o755);
+    let empty = history_list(root, "json");
+    assert!(empty.status.success(), "{}", outputs(&empty));
+    let empty: serde_json::Value = serde_json::from_slice(&empty.stdout).unwrap();
+    assert!(empty["captures"].as_array().unwrap().is_empty());
+    assert!(!parent.join("history").exists());
+    let saved = save_directories(root);
+    let reference = saved["saved"]["reference"].as_str().unwrap();
+    assert!(
+        history_baseline(root, "initial", reference)
+            .status
+            .success()
+    );
+
+    mode(&parent.join("history"), 0o755);
+    assert_eq!(history_list(root, "json").stderr, b"history.invalid\n");
+    mode(&parent.join("history"), 0o700);
+    mode(&parent, 0o775);
+    assert_eq!(history_list(root, "json").stderr, b"history.invalid\n");
+    mode(&parent, 0o755);
+    let moved = parent.with_file_name("actual");
+    fs::rename(&parent, &moved).unwrap();
+    symlink(moved, parent).unwrap();
+    assert_eq!(history_list(root, "json").stderr, b"history.invalid\n");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_history_cli_new_catalog_schema_reports_incompatible() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    save_directories(root);
+    let file = root.join("state/eidetic/history/catalog.json");
+    let mut catalog: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    catalog["version"] = serde_json::json!(2);
+    catalog["future_field"] = serde_json::json!([]);
+    fs::write(&file, serde_json::to_vec(&catalog).unwrap()).unwrap();
+    assert_eq!(history_list(root, "json").stderr, b"history.incompatible\n");
+    catalog["version"] = serde_json::json!(1);
+    fs::write(&file, serde_json::to_vec(&catalog).unwrap()).unwrap();
+    assert_eq!(history_list(root, "json").stderr, b"history.invalid\n");
+}
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn test_history_cli_unsupported_save() {
+    let fixture = tempdir().unwrap();
+    let mut command = taxonomy_command(fixture.path());
+    command.args(["scan", "--include", "directories", "--save"]);
+    let output = command.output().unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap().trim(),
+        "history.unsupported"
+    );
+    assert!(!fixture.path().join("state").exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn test_scan_cli_directories_round_trip() {

@@ -10,6 +10,57 @@ use serde::Serialize;
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
 
+#[cfg(target_os = "linux")]
+pub(crate) struct HistoryPin {
+    pub(crate) target_id: String,
+    pub(crate) profile_id: String,
+    pub(crate) revision_id: String,
+}
+
+/// The history boundary accepts only safe identifiers from the exact target assignment.
+#[cfg(target_os = "linux")]
+pub(crate) fn history_pin(
+    path: &std::path::Path,
+    target_id: &str,
+) -> Result<HistoryPin, &'static str> {
+    input::validate_token(target_id)?;
+    let catalog = Catalog::new(input::read_declaration(path)?)?;
+    let target = catalog
+        .targets
+        .get(target_id)
+        .ok_or("profiles.unknown-target")?;
+    let pin = &target.assignment;
+    check_history_pin_tokens(&target.target_id, &pin.profile_id, &pin.revision_id)?;
+    Ok(HistoryPin {
+        target_id: target.target_id.clone(),
+        profile_id: pin.profile_id.clone(),
+        revision_id: pin.revision_id.clone(),
+    })
+}
+
+/// Recheck the same token rules at the store read boundary.
+#[cfg(target_os = "linux")]
+pub(crate) fn check_history_pin_tokens(
+    target_id: &str,
+    profile_id: &str,
+    revision_id: &str,
+) -> Result<(), &'static str> {
+    let sanitizer = crate::sanitizer::Sanitizer::new();
+    for token in [target_id, profile_id, revision_id] {
+        input::validate_token(token)?;
+        if sanitizer
+            .scan_bytes(
+                token.as_bytes(),
+                std::path::Path::new("history/profile-pin"),
+            )
+            .is_some()
+        {
+            return Err("profiles.invalid-input");
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn run(action: ProfilesAction) -> Result<(), &'static str> {
     let rendered = match action {
         ProfilesAction::Resolve {

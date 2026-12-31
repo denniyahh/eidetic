@@ -32,6 +32,141 @@ fn scan(host: &FakeHost) -> Scan {
     host.scan(Collector::Homebrew)
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn scope_homebrew_empty_prefix_proves_its_population() {
+    let host = FakeHost::new();
+    fs::create_dir_all(host.path(PREFIX)).unwrap();
+    let budget = super::Budget::start(Duration::from_secs(5));
+    let mut result = (super::SPECS[0].collect)(&host.env(), &budget);
+    assert!(
+        result.take_evidence().is_some(),
+        "a verified empty Homebrew prefix has private comparison evidence"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn scope_equal_empty_manager_roots_have_distinct_proofs() {
+    let mut host = FakeHost::new();
+    let budget = super::Budget::start(Duration::from_secs(5));
+    for (index, variable, child) in [
+        (0, "HOMEBREW_PREFIX", ""),
+        (1, "RUSTUP_HOME", "toolchains"),
+        (2, "MISE_DATA_DIR", "installs"),
+    ] {
+        let mut proofs = Vec::new();
+        for root in ["work/first", "work/second"] {
+            let path = host.path(root);
+            fs::create_dir_all(path.join(child)).unwrap();
+            host.set(variable, path);
+            let collect = super::SPECS[index].collect;
+            let mut result = collect(&host.env(), &budget);
+            proofs.push(result.take_evidence().expect("verified empty manager root"));
+            let (status, _, items) = result.into_parts();
+            assert_eq!(status, crate::scan::CoverageStatus::Complete);
+            assert!(items.is_empty());
+        }
+        assert_ne!(proofs[0], proofs[1]);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn scope_homebrew_keeps_missing_and_unproven_sources_distinct() {
+    let host = FakeHost::new();
+    let collect = |budget: &super::Budget| (super::SPECS[0].collect)(&host.env(), budget);
+    fs::create_dir_all(host.path(PREFIX)).unwrap();
+    let budget = super::Budget::start(Duration::from_secs(5));
+    assert!(collect(&budget).take_evidence().is_some());
+
+    let cellar = host.path(&format!("{PREFIX}/Cellar"));
+    symlink(host.path("work/missing-volume"), cellar).unwrap();
+    let mut result = collect(&budget);
+    assert!(result.take_evidence().is_none());
+    let (status, reasons, _) = result.into_parts();
+    assert_eq!(status, crate::scan::CoverageStatus::Failed);
+    assert!(reasons.contains(&super::CoverageReason::ItemsUnreadable));
+
+    let (status, reasons, _) = collect(&super::Budget::start(Duration::ZERO)).into_parts();
+    assert_eq!(status, crate::scan::CoverageStatus::Failed);
+    assert_eq!(reasons, [super::CoverageReason::TimedOut].into());
+}
+
+#[cfg(target_os = "linux")]
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config {
+        failure_persistence: None,
+        ..proptest::test_runner::Config::default()
+    })]
+
+    #[test]
+    fn scope_homebrew_proof_tracks_a_population_through_an_alias(marker in "[a-z]{1,12}") {
+        let mut host = FakeHost::new();
+        let root = host.path("work/population");
+        let replacement = host.path("work/replacement");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&replacement).unwrap();
+        let alias = host.path(&format!("work/alias-{marker}"));
+        symlink(&root, &alias).unwrap();
+        host.set("HOMEBREW_PREFIX", root.as_os_str());
+        let budget = super::Budget::start(Duration::from_secs(5));
+        let proof = |host: &FakeHost| (super::SPECS[0].collect)(&host.env(), &budget)
+            .take_evidence()
+            .expect("an existing stable prefix has evidence");
+        let original = proof(&host);
+        host.set("HOMEBREW_PREFIX", alias.as_os_str());
+        proptest::prop_assert_eq!(&proof(&host), &original);
+        fs::rename(&root, host.path("work/previous")).unwrap();
+        fs::rename(&replacement, &root).unwrap();
+        proptest::prop_assert_ne!(proof(&host), original);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn scope_homebrew_retries_once_with_only_the_remaining_entry_allowance() {
+    use super::{ProviderKind, ProviderWork, homebrew_once, homebrew_scope};
+    for (limit, expected) in [(2, 1), (3, 2)] {
+        let host = FakeHost::new();
+        formula(&host, "original", "1.2", &requested());
+        for name in ["first", "second"] {
+            host.file(
+                &format!("work/replacement/Cellar/{name}/1.2/{RECEIPT}"),
+                &requested().to_string(),
+            );
+        }
+        let prefix = host.path(PREFIX);
+        let budget = super::Budget::start(Duration::from_secs(5));
+        let mut attempts = 0;
+        let mut result = ProviderWork::new(&budget, None)
+            .with_entry_limit(limit)
+            .observe(
+                ProviderKind::Homebrew,
+                |work| homebrew_scope(work, &prefix),
+                |work| {
+                    let result = homebrew_once(work, &prefix);
+                    attempts += 1;
+                    if attempts == 1 {
+                        fs::rename(&prefix, host.path("work/previous")).unwrap();
+                        fs::rename(host.path("work/replacement"), &prefix).unwrap();
+                    }
+                    result
+                },
+            );
+        assert_eq!(attempts, 2);
+        assert!(result.take_evidence().is_none());
+        let (status, reasons, items) = result.into_parts();
+        assert_eq!(status, crate::scan::CoverageStatus::Partial);
+        assert!(reasons.contains(&super::CoverageReason::UnstableObservation));
+        assert_eq!(
+            reasons.contains(&super::CoverageReason::LimitReached),
+            expected == 1
+        );
+        assert_eq!(items.len(), expected);
+    }
+}
+
 fn names(scan: &Scan) -> Vec<&str> {
     scan.rows("items")
         .iter()

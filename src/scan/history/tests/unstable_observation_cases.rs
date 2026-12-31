@@ -7,10 +7,13 @@ use crate::scan::tests::{scan_args, support::FakeHost};
 use crate::scan::{
     Budget, CapturedScan, Collected, CoverageReason, ScanEnv, acquire, registry, tools,
 };
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
+use std::rc::Rc;
+use std::time::Duration;
 
 const BREW_PREFIX: &str = "system/home/linuxbrew/.linuxbrew";
 const CHURNING: &str = "Cellar/churning-tool/1.0/INSTALL_RECEIPT.json";
@@ -174,4 +177,76 @@ fn unresolved_receipt_preserves_the_prior_complete_snapshot() {
         assert!(!output.contains(PRIVATE_MARKER));
         assert!(!output.contains(root.to_str().unwrap().trim_end_matches('/')));
     }
+}
+
+#[test]
+fn stable_second_attempt_supplies_the_screened_receipt_values() {
+    let host = FakeHost::new();
+    host.file(
+        &format!("{BREW_PREFIX}/{STABLE}"),
+        r#"{"installed_on_request":false}"#,
+    );
+    let args = scan_args(&["--include", "homebrew"]);
+    let mut specs = registry();
+    specs
+        .iter_mut()
+        .find(|spec| spec.at == BREW)
+        .unwrap()
+        .collect = |env, budget| {
+        let mut replaced = false;
+        with_receipt_probe(
+            move |path| {
+                if !replaced {
+                    fs::write(path, STABLE_RECEIPT).unwrap();
+                    replaced = true;
+                }
+            },
+            || homebrew(env, budget),
+        )
+    };
+    let captured = acquire(&args, host.env(), &specs).unwrap();
+    assert_eq!(
+        captured.projection.coverage[&BREW].status,
+        CoverageStatus::Complete
+    );
+    assert!(captured.reasons[&BREW].is_empty());
+    assert!(captured.evidence.contains_key(&BREW));
+    assert!(matches!(
+        &captured.projection.items[..],
+        [item] if matches!(&item.state, LiveState::Package {
+            requested: Requested::ByUser,
+            origin: Field::Known(tap),
+            ..
+        } if tap.as_str() == "example/core")
+    ));
+}
+
+#[test]
+fn provider_retry_does_not_grant_a_third_receipt_attempt() {
+    let host = FakeHost::new();
+    host.file(&format!("{BREW_PREFIX}/{STABLE}"), STABLE_RECEIPT);
+    let env = host.env();
+    let caskroom = env.homebrew_prefix().join("Caskroom");
+    let reads = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&reads);
+    let captured = with_receipt_probe(
+        move |path| {
+            counted.set(counted.get() + 1);
+            if counted.get() == 1 {
+                // This forces both a receipt retry and a separate provider retry.
+                fs::write(path, format!("{STABLE_RECEIPT} ")).unwrap();
+                fs::create_dir(&caskroom).unwrap();
+            }
+        },
+        || homebrew(&env, &Budget::start(Duration::from_secs(5))),
+    );
+    let (status, reasons, _) = captured.into_parts();
+    assert_eq!(status, CoverageStatus::Partial);
+    assert_eq!(
+        reads.get(),
+        2,
+        "a scope retry must share prior receipt attempts"
+    );
+    assert!(reasons.contains(&CoverageReason::UnstableObservation));
+    assert!(reasons.contains(&CoverageReason::LimitReached));
 }

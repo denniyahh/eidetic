@@ -7,7 +7,7 @@
 use super::coverage::scope::{DirectorySource, ProviderKind};
 use super::host::{
     EntryKind, FileIssue, Listing, MAX_ENTRIES, ProviderWork, Reasons, ToolCall, below_home,
-    read_regular, run_tool, user_data_dir,
+    run_tool, user_data_dir,
 };
 use super::parse::{self, HomebrewReceipt, Malformed};
 use super::{
@@ -98,6 +98,7 @@ const MISE_RUNTIMES: [&str; 7] = ["node", "python", "go", "java", "ruby", "deno"
 
 const RECEIPT_NAME: &str = "INSTALL_RECEIPT.json";
 const MAX_RECEIPT_BYTES: u64 = 1024 * 1024;
+const MAX_RECEIPT_TOTAL_BYTES: u64 = 2 * MAX_RECEIPT_BYTES;
 
 /// Reads one formula or cask from its directory. `None` when nothing is installed there.
 type ReadItem = fn(&mut ProviderWork<'_>, &Path, String, &mut Reasons) -> Option<RawItem>;
@@ -174,7 +175,7 @@ fn formula(
             receipts.push(None);
             break;
         }
-        receipts.push(receipt(&rack.join(version), reasons));
+        receipts.push(receipt(work, &rack.join(version), reasons));
     }
     if !whole {
         // The versions that could not be listed have receipts too.
@@ -198,14 +199,7 @@ fn cask(
     if versions.is_empty() && whole {
         reasons.insert(CoverageReason::VersionUnavailable);
     }
-    let receipt = match work.check() {
-        Ok(()) => receipt(&metadata, reasons),
-        Err(reason) => {
-            reasons.insert(reason);
-            None
-        }
-    };
-    let receipts = [receipt];
+    let receipts = [receipt(work, &metadata, reasons)];
     let versions = known_versions(versions, whole);
     Some(item(ItemClass::Applications, token, versions, &receipts))
 }
@@ -316,14 +310,32 @@ fn known_versions(versions: Vec<String>, whole: bool) -> Field<Vec<RawId>> {
     )
 }
 
-fn receipt(directory: &Path, reasons: &mut Reasons) -> Option<HomebrewReceipt> {
-    let receipt = read_regular(&directory.join(RECEIPT_NAME), MAX_RECEIPT_BYTES)
-        .ok()
-        .and_then(|bytes| parse::homebrew_receipt(&bytes).ok());
-    if receipt.is_none() {
-        reasons.insert(CoverageReason::ItemsUnreadable);
+fn receipt(
+    work: &mut ProviderWork<'_>,
+    directory: &Path,
+    reasons: &mut Reasons,
+) -> Option<HomebrewReceipt> {
+    let receipt = work
+        .receipt(
+            &directory.join(RECEIPT_NAME),
+            MAX_RECEIPT_BYTES,
+            MAX_RECEIPT_TOTAL_BYTES,
+        )
+        .map_err(|issue| match issue {
+            FileIssue::Unstable => CoverageReason::UnstableObservation,
+            FileIssue::Budget(reason) => reason,
+            _ => CoverageReason::ItemsUnreadable,
+        })
+        .and_then(|bytes| {
+            parse::homebrew_receipt(&bytes).map_err(|_| CoverageReason::ItemsUnreadable)
+        });
+    match receipt {
+        Ok(value) => Some(value),
+        Err(reason) => {
+            reasons.insert(reason);
+            None
+        }
     }
-    receipt
 }
 
 /// What the receipts of all installed versions say together. `None` is a receipt that could

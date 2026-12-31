@@ -171,10 +171,6 @@ pub(super) enum FileIssue {
     NotRegular,
     TooLarge,
     Unreadable,
-    #[allow(
-        dead_code,
-        reason = "Homebrew adopts the stable reader in the next task"
-    )]
     Unstable,
     Budget(CoverageReason),
 }
@@ -203,33 +199,7 @@ impl From<io::Error> for FileIssue {
     }
 }
 
-/// Reads a regular file of at most `cap` bytes. A link is not a regular file.
-///
-/// The type is checked before opening, because opening a named pipe waits for a writer. The
-/// opened file is checked too, because the path can change in between.
-pub(super) fn read_regular(path: &Path, cap: u64) -> Result<Vec<u8>, FileIssue> {
-    if !fs::symlink_metadata(path)?.is_file() {
-        return Err(FileIssue::NotRegular);
-    }
-    let file = File::open(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(FileIssue::NotRegular);
-    }
-    let mut bytes = Vec::new();
-    file.take(cap.saturating_add(1)).read_to_end(&mut bytes)?;
-    #[cfg(all(test, target_os = "linux"))]
-    receipt_read_probe(path);
-    if bytes.len() as u64 > cap {
-        return Err(FileIssue::TooLarge);
-    }
-    Ok(bytes)
-}
-
 /// Work charged to one receipt across retries, including a collector retry.
-#[allow(
-    dead_code,
-    reason = "Homebrew adopts the stable reader in the next task"
-)]
 pub(super) struct ReceiptAllowance {
     bytes: u64,
     attempts: u8,
@@ -237,10 +207,6 @@ pub(super) struct ReceiptAllowance {
 }
 
 impl ReceiptAllowance {
-    #[allow(
-        dead_code,
-        reason = "Homebrew adopts the stable reader in the next task"
-    )]
     pub(super) fn new(aggregate_bytes: u64) -> Self {
         Self {
             bytes: aggregate_bytes,
@@ -250,10 +216,6 @@ impl ReceiptAllowance {
     }
 }
 
-#[allow(
-    dead_code,
-    reason = "Homebrew adopts the stable reader in the next task"
-)]
 pub(super) fn read_receipt(
     path: &Path,
     budget: &Budget,
@@ -480,6 +442,7 @@ pub(super) const MAX_ENTRIES: usize = 20_000;
 pub(super) struct ProviderWork<'a> {
     budget: &'a Budget,
     listed: BTreeMap<PathBuf, usize>,
+    receipts: BTreeMap<PathBuf, ReceiptAllowance>,
     entry_limit: usize,
     probes: usize,
     calls: Option<usize>,
@@ -490,6 +453,7 @@ impl<'a> ProviderWork<'a> {
         Self {
             budget,
             listed: BTreeMap::new(),
+            receipts: BTreeMap::new(),
             entry_limit: MAX_ENTRIES,
             probes: 128,
             calls,
@@ -504,6 +468,19 @@ impl<'a> ProviderWork<'a> {
 
     pub(super) fn check(&self) -> Result<(), CoverageReason> {
         self.budget.allow(Duration::MAX).map(|_| ())
+    }
+
+    pub(super) fn receipt(
+        &mut self,
+        path: &Path,
+        cap: u64,
+        aggregate_bytes: u64,
+    ) -> Result<Vec<u8>, FileIssue> {
+        let allowance = self
+            .receipts
+            .entry(path.to_owned())
+            .or_insert_with(|| ReceiptAllowance::new(aggregate_bytes));
+        read_receipt(path, self.budget, cap, allowance)
     }
 
     pub(super) fn command(&mut self) -> Result<&'a Budget, CoverageReason> {

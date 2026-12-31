@@ -2032,6 +2032,90 @@ fn test_history_cli_moved_home_roots_withhold_removals() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn test_history_cli_moved_nested_roots_withhold_removals_beyond_outer_walk() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let fixture = scan_root();
+    let root = fixture.path();
+    let outer = root.join("work");
+    let parent = outer.join("one/two/three");
+    let old = parent.join("alpha");
+    let moved = parent.join("beta");
+    let manifest = old.join("Cargo.toml");
+    fs::create_dir_all(&old).unwrap();
+    fs::write(&manifest, "").unwrap();
+    fs::File::open(&parent)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(1)))
+        .unwrap();
+
+    let capture = |nested: Option<&Path>| -> serde_json::Value {
+        let mut args = vec![
+            "--include",
+            "projects",
+            "--root",
+            outer.to_str().unwrap(),
+            "--save",
+            "--format",
+            "json",
+        ];
+        if let Some(nested) = nested {
+            args.extend(["--root", nested.to_str().unwrap()]);
+        }
+        let report: serde_json::Value = serde_json::from_str(&scan_stdout(root, &args)).unwrap();
+        assert_eq!(report["report"]["summary"]["complete"], 1);
+        report
+    };
+    let compare = |before: &serde_json::Value, after: &serde_json::Value| -> serde_json::Value {
+        let result = history_compare(
+            root,
+            before["saved"]["reference"].as_str().unwrap(),
+            after["saved"]["reference"].as_str().unwrap(),
+            "json",
+        );
+        assert!(result.status.success(), "{}", outputs(&result));
+        serde_json::from_slice(&result.stdout).unwrap()
+    };
+
+    // Alpha is at depth four, so its manifest is beyond the outer walk.
+    assert_eq!(capture(None)["report"]["summary"]["items"], 0);
+    let before = capture(Some(&old));
+    assert_eq!(before["report"]["summary"]["items"], 1);
+    fs::remove_file(&manifest).unwrap();
+    let empty = capture(Some(&old));
+    assert_eq!(compare(&before, &empty)["changes"][0]["kind"], "removed");
+
+    fs::write(&manifest, "").unwrap();
+    fs::rename(&old, &moved).unwrap();
+    fs::create_dir(&old).unwrap();
+    fs::write(&manifest, "[workspace]\n").unwrap();
+    let after = capture(Some(&moved));
+    assert_eq!(after["report"]["summary"]["items"], 1);
+    let report = compare(&before, &after);
+    assert_eq!(report["changes"], serde_json::json!([]));
+    let scope = report["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["collector"] == "projects")
+        .unwrap();
+    assert_eq!(scope["gap"], "different-population");
+    assert!(manifest.is_file());
+    let listing = history_list(root, "json");
+    assert!(listing.status.success(), "{}", outputs(&listing));
+    let listing: serde_json::Value = serde_json::from_slice(&listing.stdout).unwrap();
+    let newest = listing["last_complete"].as_array().unwrap();
+    for capture in [&empty, &after] {
+        assert!(
+            newest
+                .iter()
+                .any(|row| row["reference"] == capture["saved"]["reference"])
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn test_history_cli_compare_refuses_invalid_retained_inputs() {
     let fixture = scan_root();
     let root = fixture.path();

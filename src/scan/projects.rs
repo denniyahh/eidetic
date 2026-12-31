@@ -179,19 +179,11 @@ fn evidence(
     work: &mut ScopeWork<'_>,
     reasons: &mut Reasons,
 ) -> Option<ScopeEvidence> {
-    if !cfg!(target_os = "linux")
-        || roots.is_empty()
-        || roots.len() > MAX_PROJECT_ROOTS
-        || roots.iter().any(|root| {
-            root.strip_prefix(home).is_ok_and(|relative| {
-                relative.components().take(MAX_LABEL_ANCESTORS + 1).count() > MAX_LABEL_ANCESTORS
-            })
-        })
-    {
+    if !cfg!(target_os = "linux") || roots.is_empty() || roots.len() > MAX_PROJECT_ROOTS {
         return None;
     }
     match read_evidence(home, roots, work) {
-        Ok(proof) => Some(proof),
+        Ok(proof) => proof,
         Err(reason) => {
             reasons.insert(reason);
             None
@@ -203,7 +195,7 @@ fn read_evidence(
     home: &Path,
     roots: &BTreeSet<PathBuf>,
     work: &mut ScopeWork<'_>,
-) -> Result<ScopeEvidence, CoverageReason> {
+) -> Result<Option<ScopeEvidence>, CoverageReason> {
     let mut metadata = |path: &Path| {
         work.take()?;
         fs::symlink_metadata(path).map_err(|error| FileIssue::from(error).directory_reason())
@@ -217,18 +209,33 @@ fn read_evidence(
         .map(|(index, root)| (root.as_path(), index))
         .collect();
     let mut evidence = Vec::with_capacity(roots.len());
+    let mut outer_roots: Vec<&Path> = Vec::with_capacity(roots.len());
     let mut namespaces = BTreeMap::new();
     for root in roots {
+        let parent = root
+            .ancestors()
+            .skip(1)
+            .find_map(|ancestor| indexes.get(ancestor).copied());
+        let outer = parent.map_or(root.as_path(), |parent| outer_roots[parent]);
+        outer_roots.push(outer);
         let home_label = root.starts_with(home);
-        let label_namespace = if home_label {
+        let anchor = if home_label {
+            Some(home)
+        } else {
+            parent.map(|_| outer)
+        };
+        let label_namespace = if let Some(anchor) = anchor {
             let mut ancestors = Vec::new();
             // Adding or removing a manifest below the requested root does
             // not change the directories that give the root its label.
             for ancestor in root
                 .ancestors()
                 .skip(1)
-                .take_while(|path| path.starts_with(home))
+                .take_while(|path| path.starts_with(anchor))
             {
+                if ancestors.len() == MAX_LABEL_ANCESTORS {
+                    return Ok(None);
+                }
                 let witness = match namespaces.entry(ancestor) {
                     std::collections::btree_map::Entry::Occupied(slot) => *slot.get(),
                     std::collections::btree_map::Entry::Vacant(slot) => {
@@ -252,15 +259,12 @@ fn read_evidence(
         evidence.push(ProjectRoot {
             identity: DirectoryIdentity::from_metadata(&metadata(root)?)
                 .ok_or(CoverageReason::ItemsUnreadable)?,
-            parent: root
-                .ancestors()
-                .skip(1)
-                .find_map(|ancestor| indexes.get(ancestor).copied()),
+            parent,
             home_label,
             label_namespace,
         });
     }
-    Ok(ScopeEvidence::projects(home_identity, evidence))
+    Ok(Some(ScopeEvidence::projects(home_identity, evidence)))
 }
 
 /// The home without links. Fedora Atomic reaches `/var/home` through one.

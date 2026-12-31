@@ -69,7 +69,7 @@ pub(crate) struct ProjectRoot {
     pub(crate) parent: Option<usize>,
     pub(crate) home_label: bool,
     // Optional on older retained bodies. An inode alone cannot prove the
-    // same home-relative label after the directory or an ancestor moves.
+    // same label below HOME or a selected outer root after a move.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) label_namespace: Option<Vec<DirectoryNamespace>>,
 }
@@ -252,9 +252,9 @@ impl ScopeEvidence {
     #[cfg(target_os = "linux")]
     pub(crate) fn proves_labels(&self) -> bool {
         match &self.population {
-            Population::Projects { roots, .. } => roots
-                .iter()
-                .all(|root| !root.home_label || root.label_namespace.is_some()),
+            Population::Projects { roots, .. } => roots.iter().all(|root| {
+                (!root.home_label && root.parent.is_none()) || root.label_namespace.is_some()
+            }),
             _ => true,
         }
     }
@@ -270,20 +270,33 @@ impl ScopeEvidence {
             && match &self.population {
                 Population::Home { directory } => directory.valid(),
                 Population::Projects { home, roots } => {
+                    let mut outer_roots = Vec::with_capacity(roots.len().min(MAX_PROJECT_ROOTS));
                     home.valid()
                         && (1..=MAX_PROJECT_ROOTS).contains(&roots.len())
                         && roots.iter().enumerate().all(|(index, root)| {
+                            let outer = match root.parent {
+                                Some(parent)
+                                    if parent < index
+                                        && roots[parent].home_label == root.home_label =>
+                                {
+                                    outer_roots[parent]
+                                }
+                                Some(_) => return false,
+                                None => root.identity,
+                            };
+                            outer_roots.push(outer);
+                            let anchor = if root.home_label {
+                                Some(*home)
+                            } else {
+                                root.parent.map(|_| outer)
+                            };
                             root.identity.valid()
                                 && root.label_namespace.as_ref().is_none_or(|ancestors| {
-                                    root.home_label
-                                        && (1..=MAX_LABEL_ANCESTORS).contains(&ancestors.len())
+                                    (1..=MAX_LABEL_ANCESTORS).contains(&ancestors.len())
                                         && ancestors.iter().all(|ancestor| ancestor.valid())
                                         && ancestors
                                             .last()
-                                            .is_some_and(|parent| parent.identity == *home)
-                                })
-                                && root.parent.is_none_or(|parent| {
-                                    parent < index && roots[parent].home_label == root.home_label
+                                            .is_some_and(|parent| Some(parent.identity) == anchor)
                                 })
                         })
                 }

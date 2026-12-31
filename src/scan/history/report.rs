@@ -1,5 +1,5 @@
-//! List contract v1. Captures are in increasing sequence order. Explicit
-//! public fields keep private evidence out of both renderings.
+//! Versioned history reports. Explicit public fields keep private evidence out
+//! of both formats.
 use super::{
     CollectorScope, CoverageStatus, INVALID, ScanFormat, Summary, Target, VERSION,
     compare::{Comparison, Observation, ObservedScope},

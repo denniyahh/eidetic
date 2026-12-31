@@ -1905,6 +1905,12 @@ fn test_history_cli_compare_refuses_invalid_retained_inputs() {
     let root = fixture.path();
     let saved = save_directories(root);
     let reference = saved["saved"]["reference"].as_str().unwrap();
+    assert!(history_baseline(root, "known", reference).status.success());
+    assert!(
+        history_compare(root, "baseline:known", reference, "json")
+            .status
+            .success()
+    );
     let id = saved["saved"]["id"].as_str().unwrap();
     let different = if id.starts_with('a') { 'b' } else { 'a' };
     let missing = format!("id:{different}{}", &id[1..]);

@@ -159,6 +159,34 @@ fn valid_baseline(name: &str) -> bool {
             .is_none()
 }
 
+enum Selector<'a> {
+    Id(&'a str),
+    Baseline(&'a str),
+}
+
+impl<'a> Selector<'a> {
+    fn parse(reference: &'a str) -> Result<Self, &'static str> {
+        match reference.split_once(':') {
+            Some(("id", id)) if valid_id(id) => Ok(Self::Id(id)),
+            Some(("baseline", name)) if valid_baseline(name) => Ok(Self::Baseline(name)),
+            _ => Err("history.invalid-selector"),
+        }
+    }
+
+    fn resolve(self, catalog: &'a store::Catalog) -> Result<&'a str, &'static str> {
+        match self {
+            Self::Id(id) => Ok(id),
+            Self::Baseline(name) => {
+                let position = catalog
+                    .baselines
+                    .binary_search_by(|entry| entry.name.as_str().cmp(name))
+                    .map_err(|_| "history.unknown-baseline")?;
+                Ok(catalog.baselines[position].id.as_str())
+            }
+        }
+    }
+}
+
 impl Capture {
     fn validate(&self) -> Result<(), &'static str> {
         if self.representation_version != 2 || self.normalization_version != 2 {
@@ -224,9 +252,11 @@ pub(super) fn compare(
     format: ScanFormat,
     output: &mut dyn Write,
 ) -> Result<(), &'static str> {
-    let before_id = snapshot_id(before)?;
-    let after_id = snapshot_id(after)?;
+    let before_selector = Selector::parse(before)?;
+    let after_selector = Selector::parse(after)?;
     let reader = store::Reader::open()?;
+    let before_id = before_selector.resolve(&reader.catalog)?;
+    let after_id = after_selector.resolve(&reader.catalog)?;
     let before = reader.read_capture(before_id)?;
     let after = if before_id == after_id {
         None

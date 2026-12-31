@@ -336,19 +336,41 @@ Automation should use `--format json` and read `incomplete` and `coverage`. The 
 
 ### 2.5. Local Snapshot History
 
-On Linux, `eidetic scan --save` explicitly saves a screened capture in the per-user state directory under `eidetic/history`. The state directory is an absolute `XDG_STATE_HOME` or the default `~/.local/state`. An ordinary scan prints its report without opening or initializing history.
+On Linux, `eidetic scan --save` explicitly saves a screened capture to `eidetic/history` in the per-user state directory. Eidetic uses an absolute `XDG_STATE_HOME` or the default `~/.local/state`. Use a local Linux filesystem with file locking, atomic rename, and file and directory sync. An ordinary scan prints its report without opening or initializing history. History stays local and can contain screened names and relative labels. It excludes file contents, raw absolute paths, profile contents, and provider diagnostics.
 
-With `--format json`, a successful save returns a versioned object with `schema_revision`, `saved`, and `report`. The `saved` object contains `id`, `reference` (in the form `id:SNAPSHOT_ID`), and `sequence`. The `report` is the ordinary scan report. Text output prints the saved reference and sequence above the report.
+`--profile-input FILE` and `--target ID` must appear together on a save. The declaration supplies the exact profile and revision assigned to the selected target at capture time. Later edits to the declaration do not change the stored pin. A save without the pair records `local-unassigned`. Invalid inputs produce `history.invalid-profile-options` or `history.invalid-profile-pin`.
 
-`eidetic history list --format text|json` lists committed captures in increasing sequence order. JSON contains `schema_revision` and a `captures` array. Each row contains `id`, `reference`, `sequence`, `captured_at`, `target`, `digest`, and coverage totals in `summary`. An unassigned capture has the target kind `local-unassigned`. Captures can have the same digest and still have different references.
+```sh
+eidetic scan --save --profile-input profiles.json --target workstation --baseline before-change
+eidetic history list --format json
+eidetic history baseline archive id:0123456789abcdefghijklmN
+eidetic history compare baseline:before-change id:0123456789abcdefghijklmN --format json
+```
 
-`eidetic scan --save --baseline NAME` publishes a capture and its baseline name together. Use `eidetic history baseline NAME id:SNAPSHOT_ID` to name an existing capture. A name starts with an ASCII letter or digit and can contain up to 64 ASCII letters, digits, periods, underscores, or dashes. Names must pass the history sanitizer. An existing name keeps its original capture and a collision returns `history.baseline-exists`.
+Use the ID returned by a save or list in place of the example ID. IDs contain 24 ASCII letters or digits. Each save gets a distinct ID and a sequence number, even when its item digest matches an earlier save. The digest describes canonical items and does not include the profile pin, coverage, or source population.
 
-History lists include baselines ordered by name. JSON includes a `baselines` array with `name`, `reference` in the form `baseline:NAME`, and the capture `id`. The referenced capture retains its original coverage totals, including any partial scopes.
+#### Naming and reports
 
-Listing an absent store returns an empty list without creating it or taking a lock. History errors use fixed diagnostic codes, such as `history.invalid` for an invalid store and `history.unsupported` on other platforms.
+`eidetic scan --save --baseline NAME` publishes the capture and name in one update. Use `eidetic history baseline NAME id:SNAPSHOT_ID` to name an existing capture, including a partial capture. A name starts with an ASCII letter or digit and may contain up to 64 ASCII letters, digits, periods, underscores, or dashes. It must pass the history sanitizer. A collision returns `history.baseline-exists` and preserves the original name.
 
-The `last_complete` list gives the snapshot reference, target, collector, and scope of the newest complete observation for each proven source population. A complete empty scope can advance its reference. An incomplete observation preserves the earlier reference, and distinct proven populations retain separate references. Directory identity and the topology used to match a population stay in private history metadata.
+Text is the default format for scans, listings, and comparisons. Text save output prints the reference and sequence above the scan report. JSON has `schema_revision`, `saved` with `id`, `reference` and `sequence`, and `report` with the scan report. Listing an absent store returns an empty list without creating it or taking a lock. Lists show captures in sequence order and baselines in name order. In JSON, each capture has its ID, reference, sequence, capture time, target pin, digest, and coverage summary. The `baselines` array gives each name, its `baseline:NAME` reference and its capture ID.
+
+`history compare` accepts either `id:SNAPSHOT_ID` or `baseline:NAME` on each side. It opens retained evidence and can run after the providers, original project roots, or profile declaration are gone. Text and JSON show the resolved capture IDs and pins, both sides' scope status and reasons, and item changes. JSON has `before`, `after`, `coverage`, and `changes`. An invalid selector, missing ID, or missing name returns `history.invalid-selector`, `history.unknown-id`, or `history.unknown-baseline`.
+
+#### Complete scopes and differences
+
+Each capture retains its actual per-scope coverage. The `last_complete` list gives the capture reference, target, collector, and scope of the newest complete observation for each proven source population. A complete empty scope can advance its reference. A partial, failed, or unproven observation preserves the earlier reference for that population. A healthy scope can advance even when another is incomplete. Source identity and topology matching use private metadata. Project references require compatible roots, their relationships, and their home-label mapping. Provider references require compatible source directories or selected executables. Equal item digests or root labels alone are insufficient.
+
+Comparison reports a gap when observations cannot establish comparable coverage. Reasons include `missing-scope`, `different-target`, `unproven-population`, `different-population`, and `incomplete-coverage`. A missing item supports a removal only when the matching later scope is complete. When the scopes match and an item is absent from incomplete coverage, the comparison reports uncertainty. A known field can change while another field remains unavailable.
+
+Collectors retry detected source or receipt changes within the original time, entry, command, and read limits where that evidence supports a retry. Each supported retry is bounded to one additional attempt, and receipts share their original byte allowance across retries and later visits during the scan. Unresolved instability reports `unstable-observation` with partial or failed coverage. See the scan limits above for the per-collector budgets.
+
+#### Storage bounds and exits
+
+The catalog is limited to 8 MiB, 10,000 captures, and 10,000 baseline names. Each snapshot body is limited to 64 MiB. Eidetic checks catalog and snapshot sizes, versions, ownership, and private modes before using them. Files and directories under the history store use modes `0600` and `0700`, respectively. A writer takes a stable lock and syncs staged data before replacing the catalog. The replacement publishes the snapshot and updated references together. Readers open a single checked generation and resolve both comparison selectors against it.
+
+A successful command exits 0. A save with partial coverage can succeed, so read its coverage summary to tell which scopes are incomplete. History operation failures exit 2 and use fixed diagnostics such as `history.unsupported`, `history.invalid`, `history.incompatible`, `history.unavailable`, `history.limit`, or `history.busy`. A problem after catalog replacement can return `history.uncertain-commit id:SNAPSHOT_ID` when directory sync fails. Check that exact ID with `eidetic history list` before retrying, since the capture may already be visible. An output failure after saving can return `history.saved-output-error id:SNAPSHOT_ID`.
+
 
 ---
 

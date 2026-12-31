@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 mod generated_history_cases;
 mod historical_compare_cases;
+mod history_docs_cases;
 mod last_complete_cases;
 mod publication;
 mod receipt_stability_cases;
@@ -32,6 +33,11 @@ fn phase09_property_gate_requires_a_nonempty_target() {
 #[test]
 fn phase09_history_cli_gate_requires_nonempty_selection() {
     verification_cases::verify_history_gate();
+}
+
+#[test]
+fn history_docs_match_cli_contract() {
+    history_docs_cases::verify_history_docs();
 }
 
 const PROJECTS: CollectorScope = CollectorScope {

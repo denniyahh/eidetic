@@ -21,7 +21,18 @@ mod last_complete_cases;
 mod publication;
 mod receipt_stability_cases;
 mod unstable_observation_cases;
+mod verification_cases;
 use publication::Process;
+
+#[test]
+fn phase09_property_gate_requires_a_nonempty_target() {
+    verification_cases::verify_property_gate();
+}
+
+#[test]
+fn phase09_history_cli_gate_requires_nonempty_selection() {
+    verification_cases::verify_history_gate();
+}
 
 const PROJECTS: CollectorScope = CollectorScope {
     collector: Collector::Projects,

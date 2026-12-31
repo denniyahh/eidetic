@@ -237,7 +237,7 @@ A scan never runs `brew`, `mise`, `rustup` or their shims, because they can writ
 #### Limits
 - **Time:** the limits in the table. `rpm-ostree` and `rpm` get at most 10 s per call, and each version command at most 5 s. The scan gives up on a collector 3 s after its limit, so it waits at most 23 s for all of them. The values of `--root` are checked before that, for at most 5 s. If they do not answer in time, the scan goes on, and `projects` tries them again within its own limit.
 - **Output:** 4 MiB of stdout and 64 KiB of stderr per tool. More than that fails the collector, or leaves a version unknown.
-- **Files:** 1 MiB per Homebrew receipt. The scan itself opens no other file.
+- **Files:** Up to 1 MiB in a Homebrew receipt read and 2 MiB across at most two attempts for the same receipt in a scan. Both attempts share Homebrew's original time limit. When a read changes during collection, Homebrew retries within the remaining time and bytes. An unresolved change makes the scope partial and retains its previous complete observation. The scan itself opens no other file.
 - **Entries:** 20,000 per directory, and 20,000 below all project roots together. When a directory has more, it is not defined which ones are kept, so the items and the digest can differ between scans.
 - **Depth:** 4 levels below a project root. A manifest in the root itself is at level 1.
 - **Names:** 255 bytes, and 1,024 bytes for a project path.

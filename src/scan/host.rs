@@ -164,12 +164,18 @@ pub(super) fn below_home(env: &ScanEnv, path: &str) -> Result<PathBuf, CoverageR
 }
 
 /// Why a path could not be read. It holds no text from the system.
+#[derive(Debug, Eq, PartialEq)]
 pub(super) enum FileIssue {
     Missing,
     Denied,
     NotRegular,
     TooLarge,
     Unreadable,
+    #[allow(
+        dead_code,
+        reason = "Homebrew adopts the stable reader in the next task"
+    )]
+    Unstable,
     Budget(CoverageReason),
 }
 
@@ -178,6 +184,7 @@ impl FileIssue {
     pub(super) fn directory_reason(self) -> CoverageReason {
         match self {
             Self::Denied => CoverageReason::AccessDenied,
+            Self::Unstable => CoverageReason::UnstableObservation,
             Self::Budget(reason) => reason,
             Self::Missing | Self::NotRegular | Self::TooLarge | Self::Unreadable => {
                 CoverageReason::ItemsUnreadable
@@ -216,6 +223,162 @@ pub(super) fn read_regular(path: &Path, cap: u64) -> Result<Vec<u8>, FileIssue> 
         return Err(FileIssue::TooLarge);
     }
     Ok(bytes)
+}
+
+/// Work charged to one receipt across retries, including a collector retry.
+#[allow(
+    dead_code,
+    reason = "Homebrew adopts the stable reader in the next task"
+)]
+pub(super) struct ReceiptAllowance {
+    bytes: u64,
+    attempts: u8,
+    unstable: bool,
+}
+
+impl ReceiptAllowance {
+    #[allow(
+        dead_code,
+        reason = "Homebrew adopts the stable reader in the next task"
+    )]
+    pub(super) fn new(aggregate_bytes: u64) -> Self {
+        Self {
+            bytes: aggregate_bytes,
+            attempts: 2,
+            unstable: false,
+        }
+    }
+}
+
+#[allow(
+    dead_code,
+    reason = "Homebrew adopts the stable reader in the next task"
+)]
+pub(super) fn read_receipt(
+    path: &Path,
+    budget: &Budget,
+    cap: u64,
+    allowance: &mut ReceiptAllowance,
+) -> Result<Vec<u8>, FileIssue> {
+    read_receipt_until(path, cap, allowance, || {
+        budget.allow(Duration::MAX).map(|_| ())
+    })
+}
+
+pub(super) fn read_receipt_until(
+    path: &Path,
+    cap: u64,
+    allowance: &mut ReceiptAllowance,
+    check_time: impl Fn() -> Result<(), CoverageReason>,
+) -> Result<Vec<u8>, FileIssue> {
+    loop {
+        let read = (|| {
+            check_time().map_err(FileIssue::Budget)?;
+            if allowance.bytes == 0 {
+                return Err(FileIssue::Budget(CoverageReason::LimitReached));
+            }
+            allowance.attempts = allowance
+                .attempts
+                .checked_sub(1)
+                .ok_or(FileIssue::Budget(CoverageReason::LimitReached))?;
+            read_receipt_attempt(path, cap, &mut allowance.bytes, &check_time)
+        })();
+        match read {
+            Ok(bytes) => {
+                allowance.unstable = false;
+                return Ok(bytes);
+            }
+            Err(FileIssue::Unstable) => allowance.unstable = true,
+            Err(_) if allowance.unstable => return Err(FileIssue::Unstable),
+            Err(issue) => return Err(issue),
+        }
+    }
+}
+
+fn read_receipt_attempt(
+    path: &Path,
+    cap: u64,
+    remaining: &mut u64,
+    check_time: &impl Fn() -> Result<(), CoverageReason>,
+) -> Result<Vec<u8>, FileIssue> {
+    let name =
+        ReceiptWitness::from_metadata(&fs::symlink_metadata(path)?).ok_or(FileIssue::NotRegular)?;
+    if name.len > cap {
+        return Err(FileIssue::TooLarge);
+    }
+    if name.len > *remaining {
+        return Err(FileIssue::Budget(CoverageReason::LimitReached));
+    }
+    check_time().map_err(FileIssue::Budget)?;
+    let mut file = File::open(path).map_err(receipt_after_name_check)?;
+    if ReceiptWitness::from_metadata(&file.metadata()?) != Some(name) {
+        return Err(FileIssue::Unstable);
+    }
+    check_time().map_err(FileIssue::Budget)?;
+    let mut bytes = Vec::new();
+    // A growth beyond the known length is detected by the post-read witness,
+    // so even at an exact byte boundary no extra byte has to be read.
+    let read = file.by_ref().take(name.len).read_to_end(&mut bytes);
+    *remaining = remaining
+        .checked_sub(bytes.len() as u64)
+        .ok_or(FileIssue::Budget(CoverageReason::LimitReached))?;
+    #[cfg(all(test, target_os = "linux"))]
+    receipt_read_probe(path);
+    if ReceiptWitness::from_metadata(&file.metadata()?) != Some(name)
+        || ReceiptWitness::from_metadata(
+            &fs::symlink_metadata(path).map_err(receipt_after_name_check)?,
+        ) != Some(name)
+    {
+        return Err(FileIssue::Unstable);
+    }
+    read?;
+    if bytes.len() as u64 != name.len {
+        return Err(FileIssue::Unstable);
+    }
+    check_time().map_err(FileIssue::Budget)?;
+    Ok(bytes)
+}
+
+fn receipt_after_name_check(error: io::Error) -> FileIssue {
+    match error.kind() {
+        ErrorKind::NotFound => FileIssue::Unstable,
+        _ => error.into(),
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct ReceiptWitness {
+    len: u64,
+    #[cfg(unix)]
+    identity: (u64, u64),
+    #[cfg(unix)]
+    modified: (i64, i64),
+    #[cfg(unix)]
+    changed: (i64, i64),
+    #[cfg(not(unix))]
+    modified: Option<std::time::SystemTime>,
+    #[cfg(not(unix))]
+    created: Option<std::time::SystemTime>,
+}
+
+impl ReceiptWitness {
+    fn from_metadata(metadata: &fs::Metadata) -> Option<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        metadata.is_file().then(|| Self {
+            len: metadata.len(),
+            #[cfg(unix)]
+            identity: (metadata.dev(), metadata.ino()),
+            #[cfg(unix)]
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            #[cfg(unix)]
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+            #[cfg(not(unix))]
+            modified: metadata.modified().ok(),
+            #[cfg(not(unix))]
+            created: metadata.created().ok(),
+        })
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

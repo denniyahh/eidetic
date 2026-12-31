@@ -4,7 +4,8 @@
 //! is followed.
 
 use super::coverage::scope::{
-    DirectoryIdentity, MAX_PROJECT_ROOTS, ProjectRoot, ScopeEvidence, Stability,
+    DirectoryIdentity, DirectoryNamespace, MAX_LABEL_ANCESTORS, MAX_PROJECT_ROOTS, ProjectRoot,
+    ScopeEvidence, Stability,
 };
 use super::host::{FileIssue, Reasons};
 use super::{
@@ -178,7 +179,15 @@ fn evidence(
     work: &mut ScopeWork<'_>,
     reasons: &mut Reasons,
 ) -> Option<ScopeEvidence> {
-    if !cfg!(target_os = "linux") || roots.is_empty() || roots.len() > MAX_PROJECT_ROOTS {
+    if !cfg!(target_os = "linux")
+        || roots.is_empty()
+        || roots.len() > MAX_PROJECT_ROOTS
+        || roots.iter().any(|root| {
+            root.strip_prefix(home).is_ok_and(|relative| {
+                relative.components().take(MAX_LABEL_ANCESTORS + 1).count() > MAX_LABEL_ANCESTORS
+            })
+        })
+    {
         return None;
     }
     match read_evidence(home, roots, work) {
@@ -195,27 +204,60 @@ fn read_evidence(
     roots: &BTreeSet<PathBuf>,
     work: &mut ScopeWork<'_>,
 ) -> Result<ScopeEvidence, CoverageReason> {
-    let mut identity = |path: &Path| {
+    let mut metadata = |path: &Path| {
         work.take()?;
-        let meta = fs::symlink_metadata(path)
-            .map_err(|error| FileIssue::from(error).directory_reason())?;
-        DirectoryIdentity::from_metadata(&meta).ok_or(CoverageReason::ItemsUnreadable)
+        fs::symlink_metadata(path).map_err(|error| FileIssue::from(error).directory_reason())
     };
-    let home_identity = identity(home)?;
+    let home_meta = metadata(home)?;
+    let home_identity =
+        DirectoryIdentity::from_metadata(&home_meta).ok_or(CoverageReason::ItemsUnreadable)?;
     let indexes: BTreeMap<_, _> = roots
         .iter()
         .enumerate()
         .map(|(index, root)| (root.as_path(), index))
         .collect();
     let mut evidence = Vec::with_capacity(roots.len());
+    let mut namespaces = BTreeMap::new();
     for root in roots {
+        let home_label = root.starts_with(home);
+        let label_namespace = if home_label {
+            let mut ancestors = Vec::new();
+            // Adding or removing a manifest below the requested root does
+            // not change the directories that give the root its label.
+            for ancestor in root
+                .ancestors()
+                .skip(1)
+                .take_while(|path| path.starts_with(home))
+            {
+                let witness = match namespaces.entry(ancestor) {
+                    std::collections::btree_map::Entry::Occupied(slot) => *slot.get(),
+                    std::collections::btree_map::Entry::Vacant(slot) => {
+                        let meta = if ancestor == home {
+                            &home_meta
+                        } else {
+                            &metadata(ancestor)?
+                        };
+                        *slot.insert(
+                            DirectoryNamespace::from_metadata(meta)
+                                .ok_or(CoverageReason::ItemsUnreadable)?,
+                        )
+                    }
+                };
+                ancestors.push(witness);
+            }
+            Some(ancestors)
+        } else {
+            None
+        };
         evidence.push(ProjectRoot {
-            identity: identity(root)?,
+            identity: DirectoryIdentity::from_metadata(&metadata(root)?)
+                .ok_or(CoverageReason::ItemsUnreadable)?,
             parent: root
                 .ancestors()
                 .skip(1)
                 .find_map(|ancestor| indexes.get(ancestor).copied()),
-            home_label: root.starts_with(home),
+            home_label,
+            label_namespace,
         });
     }
     Ok(ScopeEvidence::projects(home_identity, evidence))

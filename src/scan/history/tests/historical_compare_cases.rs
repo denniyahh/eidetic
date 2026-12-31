@@ -1,6 +1,6 @@
 use super::*;
 use crate::scan::coverage::scope::{
-    DirectoryIdentity, DirectorySource, ProjectRoot, ProviderKind, Stability,
+    DirectoryIdentity, DirectoryNamespace, DirectorySource, ProjectRoot, ProviderKind, Stability,
 };
 use crate::scan::history::{
     ScopeEvidence,
@@ -25,6 +25,7 @@ fn project_proof(root: &Path) -> ScopeEvidence {
             identity: directory(root),
             parent: None,
             home_label: false,
+            label_namespace: None,
         }],
     )
 }
@@ -165,6 +166,33 @@ fn historical_compare_equal_items_do_not_qualify_different_roots() {
 }
 
 #[test]
+fn historical_compare_old_home_evidence_cannot_establish_label_equality() {
+    let root = publication_fixture();
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    fs::create_dir(&work).unwrap();
+    let proof = ScopeEvidence::projects(
+        directory(&home),
+        vec![ProjectRoot {
+            identity: directory(&work),
+            parent: None,
+            home_label: true,
+            label_namespace: None,
+        }],
+    );
+    let complete = Some(CoverageStatus::Complete);
+    let item = project_item();
+    let before = snapshot(PROJECTS, complete, Some(proof.clone()), vec![item]);
+    let after = snapshot(PROJECTS, complete, Some(proof), Vec::new());
+    let comparison = between(&before, &after).unwrap();
+    assert_eq!(
+        comparison.coverage.last().unwrap().gap,
+        Some(Gap::UnprovenPopulation),
+    );
+    assert!(comparison.changes.is_empty());
+}
+
+#[test]
 fn historical_compare_checks_contract_before_examining_changes() {
     let root = publication_fixture();
     let save = || {
@@ -231,6 +259,49 @@ fn historical_compare_unknown_fields_do_not_create_known_changes() {
 
 proptest! {
     #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+    #[test]
+    fn historical_compare_generated_home_removals_require_unchanged_namespace(
+        seconds in 1_u64..1_000_000,
+        changed in any::<bool>(),
+        complete in any::<bool>(),
+    ) {
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let fixture = publication_fixture();
+        let home = fixture.path().join("home");
+        let root = home.join("work");
+        fs::create_dir(&root).unwrap();
+        let observed_home = fs::File::open(&home).unwrap();
+        let set_generation = |seconds| {
+            observed_home.set_times(fs::FileTimes::new().set_modified(
+                UNIX_EPOCH + Duration::from_secs(seconds)
+            )).unwrap();
+        };
+        let proof = || ScopeEvidence::projects(
+            directory(&home),
+            vec![ProjectRoot {
+                identity: directory(&root),
+                parent: None,
+                home_label: true,
+                label_namespace: Some(vec![
+                    DirectoryNamespace::from_metadata(&observed_home.metadata().unwrap()).unwrap()
+                ]),
+            }],
+        );
+        set_generation(seconds);
+        let before = snapshot(PROJECTS, Some(CoverageStatus::Complete), Some(proof()), vec![project_item()]);
+        if changed {
+            set_generation(seconds + 1);
+        }
+        let status = if complete { CoverageStatus::Complete } else { CoverageStatus::Partial };
+        let after = snapshot(PROJECTS, Some(status), Some(proof()), Vec::new());
+        let comparison = between(&before, &after).unwrap();
+        prop_assert_eq!(
+            comparison.changes.iter().any(|change| change.kind == ChangeKind::Removed),
+            complete && !changed,
+        );
+    }
 
     #[test]
     fn historical_compare_generated_removals_require_matching_population(

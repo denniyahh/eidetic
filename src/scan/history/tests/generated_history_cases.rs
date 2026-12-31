@@ -88,6 +88,7 @@ proptest! {
                 identity: directory(&directory_path),
                 parent: None,
                 home_label: false,
+                label_namespace: None,
             }])
         });
         let first = Observation {

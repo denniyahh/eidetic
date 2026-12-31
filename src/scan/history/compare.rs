@@ -149,8 +149,14 @@ pub(super) fn between<'a>(
             let gap = match (
                 &old,
                 &new,
-                before.evidence.get(&at),
-                after.evidence.get(&at),
+                before
+                    .evidence
+                    .get(&at)
+                    .filter(|proof| proof.proves_labels()),
+                after
+                    .evidence
+                    .get(&at)
+                    .filter(|proof| proof.proves_labels()),
             ) {
                 (None, ..) | (_, None, ..) => Some(Gap::MissingScope),
                 _ if !same_target => Some(Gap::DifferentTarget),

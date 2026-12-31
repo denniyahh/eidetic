@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::Metadata;
 
 pub(crate) const MAX_PROJECT_ROOTS: usize = 128;
+pub(crate) const MAX_LABEL_ANCESTORS: usize = 32;
 const POLICY_VERSION: u16 = 1;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -67,6 +68,50 @@ pub(crate) struct ProjectRoot {
     pub(crate) identity: DirectoryIdentity,
     pub(crate) parent: Option<usize>,
     pub(crate) home_label: bool,
+    // Optional on older retained bodies. An inode alone cannot prove the
+    // same home-relative label after the directory or an ancestor moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) label_namespace: Option<Vec<DirectoryNamespace>>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DirectoryNamespace {
+    identity: DirectoryIdentity,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl DirectoryNamespace {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn from_metadata(metadata: &Metadata) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
+
+        Some(Self {
+            identity: DirectoryIdentity::from_metadata(metadata)?,
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        })
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn from_metadata(_: &Metadata) -> Option<Self> {
+        None
+    }
+
+    fn differs(self, other: Self) -> bool {
+        self.identity.differs(other.identity)
+            || self.modified != other.modified
+            || self.changed != other.changed
+    }
+
+    #[cfg(target_os = "linux")]
+    fn valid(self) -> bool {
+        self.identity.valid()
+            && [self.modified.1, self.changed.1]
+                .into_iter()
+                .all(|nanos| (0..1_000_000_000).contains(&nanos))
+    }
 }
 
 /// The fixed source roles for one kind of provider. Directory observations are
@@ -205,6 +250,16 @@ impl ScopeEvidence {
     }
 
     #[cfg(target_os = "linux")]
+    pub(crate) fn proves_labels(&self) -> bool {
+        match &self.population {
+            Population::Projects { roots, .. } => roots
+                .iter()
+                .all(|root| !root.home_label || root.label_namespace.is_some()),
+            _ => true,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
     pub(crate) fn is_provider(&self, kind: ProviderKind) -> bool {
         matches!(self.population, Population::Provider { provider, .. } if provider == kind)
     }
@@ -219,6 +274,14 @@ impl ScopeEvidence {
                         && (1..=MAX_PROJECT_ROOTS).contains(&roots.len())
                         && roots.iter().enumerate().all(|(index, root)| {
                             root.identity.valid()
+                                && root.label_namespace.as_ref().is_none_or(|ancestors| {
+                                    root.home_label
+                                        && (1..=MAX_LABEL_ANCESTORS).contains(&ancestors.len())
+                                        && ancestors.iter().all(|ancestor| ancestor.valid())
+                                        && ancestors
+                                            .last()
+                                            .is_some_and(|parent| parent.identity == *home)
+                                })
                                 && root.parent.is_none_or(|parent| {
                                     parent < index && roots[parent].home_label == root.home_label
                                 })
@@ -288,6 +351,13 @@ impl ScopeEvidence {
                         a.parent != b.parent
                             || a.home_label != b.home_label
                             || a.identity.differs(b.identity)
+                            || a.label_namespace
+                                .as_ref()
+                                .zip(b.label_namespace.as_ref())
+                                .is_some_and(|(a, b)| {
+                                    a.len() != b.len()
+                                        || a.iter().zip(b).any(|(a, b)| a.differs(*b))
+                                })
                     })
             }
             (

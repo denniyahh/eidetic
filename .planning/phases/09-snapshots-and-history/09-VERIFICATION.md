@@ -164,3 +164,9 @@ The Claude and agy review of [PR #28](https://github.com/denniyahh/eidetic/pull/
 | Future catalog and body formats report incompatibility. | Generated and CLI cases exercise a future version with extra fields and a current version with forbidden fields. |
 
 The exact fix commit passed 29 focused checks and the full locked Linux suite with 1,121 passing tests and two intentional ignores. Formatting, workspace Clippy, dependency use and the pre-push dependency policy checks passed. All six GitHub checks passed, including the [independent history CLI and named property steps](https://github.com/denniyahh/eidetic/actions/runs/52958581646/job/163965553132). The updated PR head is a draft. The external reports describe the earlier reviewed head.
+
+## Merge verification
+
+Issue #30 separated project metadata probes from walked entries. The new regression failed on `bd3bcb4` and passed at `0979279` for shallow roots, deep disjoint roots, shared ancestors, and true overflow. The existing retry properties passed. The original 19,648-entry CLI fixture reported complete coverage at both depths. The reviewed commit passed 1,122 local tests with two intentional ignores and all six [PR checks](https://github.com/denniyahh/eidetic/pull/28/checks).
+
+Claude and agy completed review of `0979279`. [PR #28](https://github.com/denniyahh/eidetic/pull/28) merged at `5ee0cb7` with an identical tree. Follow-up issues #31–#33 cover inherited setgid, session identity, and catalog capacity. The session check used disposable runtime directories. Actual reboot behavior remains unverified.

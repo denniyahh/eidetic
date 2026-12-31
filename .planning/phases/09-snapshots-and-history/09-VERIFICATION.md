@@ -150,3 +150,17 @@ All eight trackable locked decisions are represented in the implementation, test
 The observed runtime is local Linux using disposable fixtures. macOS and Windows evidence consists of compile checks. Hosted CI runtime is pending. Interruption evidence applies to the controlled process and rename scenarios. Power-loss durability depends on the documented filesystem synchronization guarantees.
 
 **Human verification required** None for the scoped Phase 09 criteria.
+
+## Draft PR review follow-up
+
+The Claude and agy review of [PR #28](https://github.com/denniyahh/eidetic/pull/28) covered `97019c1`. The five reproduced findings are tracked in [issue #29](https://github.com/denniyahh/eidetic/issues/29) and fixed at `bd3bcb461bc40f774ff2ac11c9756d23de35ad0e`.
+
+| Invariant | Verification on the fix |
+| --- | --- |
+| A missing item from incomplete coverage can remain uncertain even when the other capture explicitly saw absence. | Generated cases check both comparison directions and suppress an absent-to-missing row if the missing side is complete. |
+| A stable project population retains one latest complete reference across unrelated directory edits. | Generated cases distinguish stable screened labels from moved labels. CLI fixtures cover HOME and nested roots, and the existing relocation controls still withhold removals. |
+| A rejected save leaves history unopened. | An invalid-root CLI fixture checks the exit diagnostic and the absence of a new application state directory. |
+| A normal application parent still protects private history. | A 0755 parent permits empty listing, save and baseline naming. Group-writable and symlink parents and a broad history directory remain refused. |
+| Future catalog and body formats report incompatibility. | Generated and CLI cases exercise a future version with extra fields and a current version with forbidden fields. |
+
+The exact fix commit passed 29 focused checks and the full locked Linux suite with 1,121 passing tests and two intentional ignores. Formatting, workspace Clippy, dependency use and the pre-push dependency policy checks passed. All six GitHub checks passed, including the [independent history CLI and named property steps](https://github.com/denniyahh/eidetic/actions/runs/52958581646/job/163965553132). The updated PR head is a draft. The external reports describe the earlier reviewed head.

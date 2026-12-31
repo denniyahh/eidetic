@@ -6,10 +6,10 @@ current_phase: 10
 current_phase_name: Semantic diffs and profile editing
 status: planning
 stopped_at: Phase 09 complete, ready to plan Phase 10
-last_updated: "2026-12-31T09:22:53.229Z"
+last_updated: "2026-12-31T11:45:13.276Z"
 last_activity: 2026-12-30
 last_activity_desc: Phase 09 complete, transitioned to Phase 10
-state_head: 62dffcaf9a2c6f3cd8067e4e3611c3cad8f4bdf1
+state_head: 3dd7b3bbec897840b5d98f62b2b528a8e418aa1f
 progress:
   total_phases: 9
   completed_phases: 5
@@ -154,6 +154,7 @@ Progress: [████████████████████] 27/27 p
 - [Phase 09]: [auto] Keep Phase 10 and release closeout outside the Phase 09 Code stage — The requested invocation is scoped to Phase 09, and DevFlow still owns its worktree for Validate.
 - [Phase 09]: [auto] Require a first-save reader interleaving test and independent history CLI CI selection in the existing waves — A read spanning bootstrap can falsely report corruption, and the scan-only CI filter misses history acceptance tests.
 - [Phase 09]: [auto] Retry DevFlow Validate on signed local snapshot 8a400c7 — The saved worktree must be clean. The snapshot combines the exact ac874b2 implementation with committed 62dffca workspace planning while preserving the feature branch and its recoverable worktree edits.
+- [Phase 09]: [auto] Use screened relative labels for new project history comparisons — Stable labels and directory identities preserve evidence across unrelated edits while withholding removals when roots move. Existing timestamp witnesses remain readable without a store migration.
 
 ### Quick Tasks Completed
 

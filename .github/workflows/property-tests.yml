@@ -14,7 +14,8 @@ permissions:
 jobs:
   property-tests:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # The property targets alone take 8 to 10 minutes on a hosted runner (#35).
+    timeout-minutes: 20
     env:
       # CLI properties launch the test binary repeatedly. Keep debug assertions and case counts.
       CARGO_PROFILE_TEST_OPT_LEVEL: "1"

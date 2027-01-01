@@ -631,10 +631,21 @@ mod saved_coverage {
         };
         let link = |i, j| json!({"from":endpoint(i),"to":endpoint(j)});
         let mut edges: Vec<Value> = (1..length).map(|i| link(i - 1, i)).collect();
-        let check = |edges: &[Value], expected: &str| {
+        let check = |edges: &[Value], expected: &[Value]| {
             let mapping = json!({"schema_revision":1,"dependencies":edges});
             let report = output_json(mapped(&fixture, &saved, &mapping.to_string()));
-            assert_eq!(report["intent"]["dependencies"][0]["state"], expected);
+            let dependencies = &report["intent"]["dependencies"][0];
+            let state = if expected.is_empty() {
+                "unknown"
+            } else {
+                "known"
+            };
+            assert_eq!(dependencies["state"], state);
+            let shown = dependencies["edges"].as_array().unwrap();
+            assert_eq!(shown.len(), expected.len());
+            for edge in expected {
+                assert!(shown.contains(edge), "missing {edge} in {shown:?}");
+            }
             fixture.run(&[
                 "profiles",
                 "edit",
@@ -656,9 +667,17 @@ mod saved_coverage {
                 "json",
             ])
         };
-        assert!(check(&edges, "known").status.success());
+        // Only k0 belongs to the selected revision on a cross-revision path.
+        let incident = if across { &edges[..1] } else { &edges[..] };
+        assert!(check(&edges, incident).status.success());
+        if across && length == 3 {
+            let incoming = [link(2, 1), link(1, 0)];
+            assert!(check(&incoming, &incoming[1..]).status.success());
+            let both = [link(2, 0), link(0, 1)];
+            assert!(check(&both, &both).status.success());
+        }
         edges.push(link(length - 1, 0));
-        let rejected = check(&edges, "unknown");
+        let rejected = check(&edges, &[]);
         assert_eq!(rejected.stderr, b"profiles.edit.invalid-dependencies\n");
         assert!(rejected.stdout.is_empty());
     }

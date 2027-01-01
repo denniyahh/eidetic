@@ -1,11 +1,13 @@
 //! Local, opt-in observation history. No collector output crosses this boundary
 //! until projection has screened it.
 mod codec;
-mod compare;
+pub(crate) mod compare;
 mod report;
 mod store;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use compare::RetainedReport;
 
 use super::coverage::scope::ScopeEvidence;
 use super::report::{Report, Summary};
@@ -38,7 +40,7 @@ fn decode_document<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, &'
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-enum Target {
+pub(crate) enum Target {
     LocalUnassigned {},
     Declared {
         target_id: String,
@@ -268,22 +270,74 @@ pub(super) fn compare(
     format: ScanFormat,
     output: &mut dyn Write,
 ) -> Result<(), &'static str> {
-    let before_selector = Selector::parse(before)?;
-    let after_selector = Selector::parse(after)?;
-    let reader = store::Reader::open()?;
-    let before_id = before_selector.resolve(&reader.catalog)?;
-    let after_id = after_selector.resolve(&reader.catalog)?;
-    let before = reader.read_capture(before_id)?;
-    let after = if before_id == after_id {
-        None
-    } else {
-        Some(reader.read_capture(after_id)?)
-    };
+    let (before, after, _) = read_pair(before, Some(after))?;
     let rendered = compare::between(&before, after.as_ref().unwrap_or(&before))?.render(format)?;
     output
         .write_all(rendered.as_bytes())
         .and_then(|()| output.flush())
         .map_err(|_| "history.output-error")
+}
+
+/// Opaque membership proof for identifiers from one checked catalog generation.
+pub(crate) struct CaptureIds(std::collections::BTreeSet<String>);
+
+impl CaptureIds {
+    pub(crate) fn load() -> Result<Self, &'static str> {
+        Ok(Self::from_reader(store::Reader::open()?))
+    }
+
+    fn from_reader(reader: store::Reader) -> Self {
+        Self(
+            reader
+                .catalog
+                .captures
+                .into_iter()
+                .map(|capture| capture.id)
+                .collect(),
+        )
+    }
+
+    pub(crate) fn contains(&self, id: &str) -> bool {
+        self.0.contains(id)
+    }
+}
+
+pub(crate) fn read_observations(
+    before: &str,
+    after: Option<&str>,
+) -> Result<(RetainedReport, CaptureIds), &'static str> {
+    let (first, second, reader) = read_pair(before, after)?;
+    let second = after.map(|_| second.as_ref().unwrap_or(&first));
+    Ok((
+        compare::retained(&first, second)?,
+        CaptureIds::from_reader(reader),
+    ))
+}
+
+fn read_pair(
+    before: &str,
+    after: Option<&str>,
+) -> Result<
+    (
+        codec::StoredSnapshot,
+        Option<codec::StoredSnapshot>,
+        store::Reader,
+    ),
+    &'static str,
+> {
+    let before_selector = Selector::parse(before)?;
+    let after_selector = after.map(Selector::parse).transpose()?;
+    let reader = store::Reader::open()?;
+    let before_id = before_selector.resolve(&reader.catalog)?;
+    let after_id = after_selector
+        .map(|selector| selector.resolve(&reader.catalog))
+        .transpose()?;
+    let before = reader.read_capture(before_id)?;
+    let after = after_id
+        .filter(|id| *id != before_id)
+        .map(|id| reader.read_capture(id))
+        .transpose()?;
+    Ok((before, after, reader))
 }
 
 pub(super) fn name_baseline(

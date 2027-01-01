@@ -1,4 +1,4 @@
-use crate::scan::Selector;
+use crate::{profiles::EditOperation, scan::Selector};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
@@ -29,10 +29,46 @@ pub enum Commands {
     Taxonomy(TaxonomyCommands),
     /// Inspect declared profile intent
     Profiles(ProfilesCommands),
+    /// Compare declared intent or saved observations without collecting new data
+    Diff(DiffArgs),
     /// Inventory this machine. Print only unless --save is requested
     Scan(ScanArgs),
     /// Inspect saved local observations
     History(HistoryCommands),
+}
+
+#[derive(Args, Debug)]
+#[command(
+    after_help = "Compare two revision:PROFILE/REVISION selectors or two target:ID selectors with --input. To require an exact target assignment, use target:ID@PROFILE/REVISION. Select a saved observation with id:ID or baseline:NAME. Follow it with another saved selector, desired for historical intent, or revision:PROFILE/REVISION for hypothetical intent. Supply the declaration with --input to resolve saved intent."
+)]
+pub struct DiffArgs {
+    /// First revision, target or saved observation selector
+    #[arg(allow_hyphen_values = true)]
+    pub before: String,
+    /// Second revision, target or saved observation selector
+    #[arg(allow_hyphen_values = true)]
+    pub after: String,
+    #[command(flatten)]
+    pub input: DiffInputs,
+    /// Output format
+    #[arg(long, value_enum, default_value = "text")]
+    pub format: ProfilesFormat,
+}
+
+#[derive(Args, Debug)]
+pub struct DiffInputs {
+    /// Path to the JSON declaration
+    #[arg(long, value_name = "FILE")]
+    pub input: Option<PathBuf>,
+    /// Path to optional JSON mapping evidence for saved observations
+    #[arg(long, value_name = "FILE")]
+    pub mapping: Option<PathBuf>,
+    /// Exact declaration key or observed setting identity from the report
+    #[arg(long, value_name = "SETTING", allow_hyphen_values = true)]
+    pub setting: Option<String>,
+    /// Exact reason code from a factual row or either side's explanation
+    #[arg(long, value_name = "REASON")]
+    pub reason: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -111,6 +147,8 @@ pub struct ProfilesCommands {
 
 #[derive(Subcommand, Debug)]
 pub enum ProfilesAction {
+    /// Preview changing one setting in a fresh profile revision
+    Edit(ProfilesEditArgs),
     /// Resolve the effective intent of an exact profile revision
     #[command(
         after_help = "For identifiers starting with a dash, use the equals form, such as --profile=-team and --revision=-r1."
@@ -165,6 +203,41 @@ pub enum ProfilesAction {
         #[arg(long, value_enum, default_value = "text")]
         format: ProfilesFormat,
     },
+}
+
+#[derive(Args, Debug)]
+pub struct ProfilesEditArgs {
+    /// Path to the JSON declaration
+    #[arg(long)]
+    pub input: PathBuf,
+    /// Path to optional JSON mapping evidence
+    #[arg(long, value_name = "FILE")]
+    pub mapping: Option<PathBuf>,
+    #[arg(long, value_enum)]
+    pub(crate) operation: EditOperation,
+    /// Exact source: revision:PROFILE/REVISION, id:ID or baseline:NAME
+    #[arg(long)]
+    pub from: Option<String>,
+    /// Exact declaration key
+    #[arg(long)]
+    pub key: String,
+    /// Destination profile
+    #[arg(long)]
+    pub profile: String,
+    /// Exact destination revision
+    #[arg(long)]
+    pub revision: String,
+    /// Fresh revision identifier within the destination profile
+    #[arg(long)]
+    pub new_revision: String,
+    /// Exclusively create this new declaration after confirming a preview
+    #[arg(long, value_name = "NEW_FILE", requires = "confirm")]
+    pub save: Option<PathBuf>,
+    /// Review token from a preview of the same proposal
+    #[arg(long, value_name = "TOKEN", requires = "save")]
+    pub confirm: Option<String>,
+    #[arg(long, value_enum, default_value = "text")]
+    pub format: ProfilesFormat,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]

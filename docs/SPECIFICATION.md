@@ -371,6 +371,93 @@ The catalog is limited to 8 MiB, 10,000 captures, and 10,000 baseline names. Eac
 
 A successful command exits 0. A save with partial coverage can succeed, so read its coverage summary to tell which scopes are incomplete. History operation failures exit 2 and use fixed diagnostics such as `history.unsupported`, `history.invalid`, `history.incompatible`, `history.unavailable`, `history.limit`, or `history.busy`. A problem after catalog replacement can return `history.uncertain-commit id:SNAPSHOT_ID` when directory sync fails. After an uncertain save, check that exact capture ID with `eidetic history list` before retrying. After an uncertain standalone baseline command, use `eidetic history list` to check that the requested baseline name maps to that exact capture ID. The capture already existed before the naming operation. An output failure after saving can return `history.saved-output-error id:SNAPSHOT_ID`.
 
+### 2.6. Semantic comparisons and selective edits
+
+`eidetic diff BEFORE AFTER` compares exact declarations or saved evidence offline. The four forms are:
+
+| Comparison | Before and after | Evidence |
+| --- | --- | --- |
+| Revisions | `revision:PROFILE/REVISION revision:PROFILE/REVISION` | `--input FILE` resolves both revisions and their origins. |
+| Target assignments | `target:ID target:ID` | `--input FILE` resolves current assignments. On either side, `target:ID@PROFILE/REVISION` additionally requires the stated pin or returns `diff.pin-mismatch`. |
+| Saved observations | `id:SNAPSHOT_ID baseline:NAME` | Each side accepts either saved selector. The checked history reader resolves both to capture IDs. `--input FILE` optionally supplies their declared intent. |
+| Saved observation and desired intent | `baseline:NAME desired` or `id:SNAPSHOT_ID revision:PROFILE/REVISION` | `desired` uses the exact capture pin. An explicit revision after the saved selector adds a hypothetical explanation and requires `--input FILE`. |
+
+Profile, revision, target and declaration-setting tokens use 1–64 ASCII letters, digits, periods, dashes or underscores. Use equals-form flags for dash-prefixed IDs, for example `--profile=-team`, `--revision=-r1`, `--new-revision=-r2`, `--target=-vm` or `--setting=-compiler`. In a positional selector the prefix is part of the argument, as in `revision:-team/-r1`. Use the history ID and baseline grammar above for saved selectors. Saved comparisons, observed copy and mapping-backed edits are available on Linux. Declaration-only comparisons and edits work without a history store.
+
+An exact historical pin identifies a revision, and the caller supplies its contents with `--input`. The report labels a matching revision `supplied-declaration`. A reused ID alone cannot authenticate past contents. An unassigned capture, absent declaration or missing historical revision yields `historical-intent-unavailable` and leaves retained facts available. A hypothetical revision is labeled separately and does not change the capture, its pin or its historical explanation.
+
+#### Report evidence and filters
+
+Text is the default. `--format json` returns `schema_revision: 1`, resolved before and after references, screened values, rows, coverage, gaps, verdict counts and reason counts. Text and JSON use the same screened result and counts. Declaration rows carry `equal`, `value-changed`, `provenance-changed` or `unknown`, with safe origin and provenance for present, inherited, overridden and omitted settings. Saved reports keep factual verdicts (`equal`, `changed`, `added`, `removed`, `unknown`, `unaligned`) apart from intent verdicts (`intentional`, `drift`, `omitted`, `provisional-substitution`, `unmanaged-addition`, `unknown`). The `intent` object carries explanation sources, reason codes and dependency evidence. For example, `matches-declared-value` supports intentional intent, `contradicts-declared-value` supports drift, and `alternative-correspondence` requires an explicit matching edge. `mapping-ambiguous` and `observation-unavailable` describe unknown explanations.
+
+An addition or removal inferred from absence needs comparable populations and complete relevant coverage on the absent side. Across targets, the report can retain known values while marking alignment gaps such as `different-target`, `different-population`, `unproven-population` and `incomplete-coverage`. Screened or ambiguous fields may be withheld. When checking desired intent, fixed paths need a recorded absence and missing project paths stay unknown. Use `--setting` with a declaration key or quote the complete `observed:…` setting string emitted in a saved report. That string includes the observed target, collector, scope, class, name, slot and field, with declared target identity where applicable. `--reason CODE` matches an exact factual reason or either side's explanation reason. Filtering recomputes row and reason counts while preserving relevant gaps and coverage. Use non-secret inputs and names. Screening withholds unsafe values and identities from reports and adoption, and fixed diagnostics avoid echoing rejected text. Retained and published files still contain reviewed evidence or declarations and should be kept private.
+
+#### Mapping evidence
+
+Supply optional `--mapping mapping.json` on a saved comparison or a Linux edit. Mapping revision 1 accepts a regular JSON object up to 1 MiB, with up to 4,096 edges across `fields`, `alternatives`, `unmanaged` and `dependencies`. Each array is optional and defaults to empty. Use named members with no duplicates or unknown fields. Observation edges bind a checked, bare capture ID, its exact retained target object and the revision being explained. An observed identity names one exact field and includes `slot` explicitly, using `null` when there is no slot. A `fields` edge binds a declaration key to that identity. An `alternatives` edge supplies explicit correspondence between two distinct identities. An `unmanaged` edge supplies management status, with `true` required to explain an unmanaged addition. A dependency `from` endpoint requires the `to` endpoint. Both name exact revision and key pairs in the supplied declaration. Missing, stale or competing edges give no basis to infer intent from a similar name.
+
+A mapping can refer to several captures. A screened-out opaque ID must appear in the checked local catalog before the mapping can be used for editing. A missing provider can justify a substitution or rule out a competing provider only if its identity belongs to a completely observed population. Excluded, partial and unsupported scopes leave the choice unresolved.
+
+Dependencies must be acyclic. If dependency evaluation for a side exceeds 10,000 work units, its dependency evidence is unknown and the factual comparison remains available. Editing rejects cyclic and over-budget mappings.
+
+For this complete example, use a saved capture of a `workstation` assigned to `base/r1`. Supply `intent.json` with `compiler` set to `1.25.1` and `runtime` set to `enabled` in `base/r1`. The capture contains the Mise `go` observation and the Homebrew `example-tool@1.2` observation. Replace each `CAPTURE_ID` with the 24-character `saved.id` from `eidetic scan --save --profile-input intent.json --target workstation --format json`, then compare with `eidetic diff "id:$capture_id" desired --input intent.json --mapping mapping.json --format json` after setting `capture_id` to that ID.
+
+```json
+{
+  "schema_revision": 1,
+  "fields": [{
+    "capture_id": "CAPTURE_ID",
+    "target": {"kind": "declared", "target_id": "workstation", "profile_id": "base", "revision_id": "r1"},
+    "revision": {"profile_id": "base", "revision_id": "r1"},
+    "key": "compiler",
+    "observed": {"target": "this-machine", "collector": "rustup", "scope": "user", "class": "language-runtimes", "name": "go", "slot": null, "field": "versions"}
+  }],
+  "alternatives": [{
+    "capture_id": "CAPTURE_ID",
+    "target": {"kind": "declared", "target_id": "workstation", "profile_id": "base", "revision_id": "r1"},
+    "revision": {"profile_id": "base", "revision_id": "r1"},
+    "key": "compiler",
+    "expected": {"target": "this-machine", "collector": "rustup", "scope": "user", "class": "language-runtimes", "name": "go", "slot": null, "field": "versions"},
+    "alternative": {"target": "this-machine", "collector": "mise", "scope": "user", "class": "language-runtimes", "name": "go", "slot": null, "field": "versions"}
+  }],
+  "unmanaged": [{
+    "capture_id": "CAPTURE_ID",
+    "target": {"kind": "declared", "target_id": "workstation", "profile_id": "base", "revision_id": "r1"},
+    "revision": {"profile_id": "base", "revision_id": "r1"},
+    "observed": {"target": "this-machine", "collector": "homebrew", "scope": "system", "class": "development-tools", "name": "example-tool@1.2", "slot": null, "field": "versions"},
+    "unmanaged": true
+  }],
+  "dependencies": [{
+    "from": {"revision": {"profile_id": "base", "revision_id": "r1"}, "key": "compiler"},
+    "to": {"revision": {"profile_id": "base", "revision_id": "r1"}, "key": "runtime"}
+  }]
+}
+```
+
+#### Edit, review and publish
+
+These previews use the declaration in the README. `copy` uses one safe, explicit value from a revision. `promote` uses a descendant's local value and requires the destination to be its strict ancestor. `revert` drops a local entry so inheritance applies again. `omit` writes an explicit tombstone that suppresses inherited intent. On Linux, `copy --from id:SNAPSHOT_ID` and `copy --from baseline:NAME` use one uniquely mapped safe scalar from the exact saved capture. A provisional alternative or ambiguous field cannot be copied as explicit intent.
+
+```sh
+eidetic profiles edit --input intent.json --operation copy --from revision:development/r2 --key compiler --profile development --revision r1 --new-revision r3
+eidetic profiles edit --input intent.json --operation promote --from revision:vm-dev/r1 --key compiler --profile development --revision r1 --new-revision r3
+eidetic profiles edit --input intent.json --operation revert --key compiler --profile vm-dev --revision r1 --new-revision r2
+eidetic profiles edit --input intent.json --operation omit --key compiler --profile vm-dev --revision r1 --new-revision r2
+```
+
+The preview shows the exact source, destination, fresh successor, parent, selected local and effective values and origins, and existing assignments. It lists conflict paths and hypothetical impact on direct targets, linked descendants and their targets. A conflict has no candidate on that path. Independent copies keep their own pins. With valid dependency edges, requirements or dependents can be `known`. Missing directions are `unknown`. Declarations and the resulting file are limited to 1 MiB. The shared 10,000-unit edit budget covers evaluation work, including entry scans, dependency evidence and path steps. Invalid ancestry, unsafe adoption or exceeded bounds return an error with no candidate output.
+
+Preview is the default and writes nothing. Review the text or `--format json` preview and copy its `review_token` into `token`. Repeat the same proposal with both publication flags, then reopen the fresh file. The full copy example in the README resolves the compiler back to `clang-18` in `development/r3`.
+
+```sh
+eidetic profiles edit --input intent.json --operation copy --from revision:development/r2 --key compiler --profile development --revision r1 --new-revision r3 --save intent-reviewed.json --confirm "$token"
+eidetic profiles resolve --input intent-reviewed.json --profile development --revision r3 --format json
+```
+
+Save stages the exact successor bytes privately in the destination directory and rechecks the token, inputs and staged bytes before exclusive installation. This is a recheck of observed inputs, without locking external declarations, mappings or retained history through installation. Use a fresh filename in an existing real directory. Every parent component must be a real directory. If a system alias such as /home is a symlink, use the resolved path or change into the destination directory and supply a relative filename. An occupied destination, including a link or the input file, is refused. The saved declaration adds one revision and preserves unrelated local entries, parents, old revisions, source, assignments and declared assignment histories. Retained observations and host settings are unaffected. The published JSON has `status: published` and `recheck: after-staging-before-installation`.
+
+Both commands exit 0 for a report, including a preview with conflicts or unknowns. A successful save also exits 0. Invalid selectors, argument pairs, unavailable input, unsafe values, stale reviews and occupied destinations exit 2. Examples include `diff.invalid-selector`, `profiles.edit.stale-review` and `profiles.edit.destination-occupied`. If save returns `profiles.edit.published-directory-sync-error`, `profiles.edit.published-output-error` or `profiles.edit.published-output-flush-error` with exit 2, installation already occurred. Inspect and reopen the destination before considering a retry.
+
 
 ---
 

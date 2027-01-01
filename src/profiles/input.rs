@@ -1,4 +1,5 @@
-use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
+use serde::de::{DeserializeOwned, MapAccess, Visitor, value::MapAccessDeserializer};
+use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -9,8 +10,9 @@ use std::path::Path;
 
 pub(super) const INVALID_INPUT: &str = "profiles.invalid-input";
 const INPUT_LIMIT: u64 = 1024 * 1024;
+const INPUT_TOO_LARGE: &str = "profiles.input-too-large";
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Declaration {
     #[serde(deserialize_with = "named_objects")]
@@ -19,11 +21,15 @@ pub(super) struct Declaration {
     pub targets: Vec<TargetRecord>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TargetRecord {
     pub target_id: String,
-    #[serde(default, deserialize_with = "present_string")]
+    #[serde(
+        default,
+        deserialize_with = "present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub label: Option<String>,
     pub kind: TargetKind,
     #[serde(deserialize_with = "named_object")]
@@ -52,7 +58,7 @@ impl fmt::Display for TargetKind {
     }
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct HistoryRecord {
     pub record_id: String,
@@ -80,12 +86,16 @@ impl fmt::Display for RevisionRef {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ProfileRevision {
     pub profile_id: String,
     pub revision_id: String,
-    #[serde(default, deserialize_with = "optional_named_object")]
+    #[serde(
+        default,
+        deserialize_with = "optional_named_object",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub parent: Option<RevisionRef>,
     #[serde(deserialize_with = "named_objects")]
     pub entries: Vec<LocalEntry>,
@@ -100,17 +110,34 @@ impl ProfileRevision {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(try_from = "LocalEntryInput")]
 pub(super) struct LocalEntry {
     pub key: String,
     pub operation: LocalOperation,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum LocalOperation {
     Set(String),
     Omit,
+}
+
+impl Serialize for LocalEntry {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let value = match &self.operation {
+            LocalOperation::Set(value) => Some(value),
+            LocalOperation::Omit => None,
+        };
+        let mut entry =
+            serializer.serialize_struct("LocalEntry", 2 + usize::from(value.is_some()))?;
+        entry.serialize_field("key", &self.key)?;
+        entry.serialize_field("op", if value.is_some() { "set" } else { "omit" })?;
+        if let Some(value) = value {
+            entry.serialize_field("value", value)?;
+        }
+        entry.end()
+    }
 }
 
 #[derive(Deserialize)]
@@ -152,7 +179,9 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for NamedObject<T> {
     }
 }
 
-fn named_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(input: D) -> Result<T, D::Error> {
+pub(super) fn named_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    input: D,
+) -> Result<T, D::Error> {
     NamedObject::deserialize(input).map(|NamedObject(value)| value)
 }
 
@@ -162,7 +191,7 @@ fn optional_named_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     Option::<NamedObject<T>>::deserialize(input).map(|value| value.map(|NamedObject(inner)| inner))
 }
 
-fn named_objects<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub(super) fn named_objects<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     input: D,
 ) -> Result<Vec<T>, D::Error> {
     Vec::<NamedObject<T>>::deserialize(input)
@@ -208,23 +237,50 @@ pub(super) fn validate_token(token: &str) -> Result<(), &'static str> {
     }
 }
 
-pub(super) fn read_declaration(path: &Path) -> Result<Declaration, &'static str> {
-    if !fs::metadata(path).map_err(|_| INVALID_INPUT)?.is_file() {
-        return Err(INVALID_INPUT);
+#[cfg(target_os = "linux")]
+pub(super) fn read_named_file<T: DeserializeOwned>(
+    path: &Path,
+    invalid: &'static str,
+    too_large: &'static str,
+) -> Result<T, &'static str> {
+    let bytes = read_bytes(path, invalid)?;
+    parse_named_bytes(&bytes, invalid, too_large)
+}
+
+fn read_bytes(path: &Path, invalid: &'static str) -> Result<Vec<u8>, &'static str> {
+    if !fs::metadata(path).map_err(|_| invalid)?.is_file() {
+        return Err(invalid);
     }
-    let file = File::open(path).map_err(|_| INVALID_INPUT)?;
-    if !file.metadata().map_err(|_| INVALID_INPUT)?.is_file() {
-        return Err(INVALID_INPUT);
+    let file = File::open(path).map_err(|_| invalid)?;
+    if !file.metadata().map_err(|_| invalid)?.is_file() {
+        return Err(invalid);
     }
     let mut bytes = Vec::new();
     file.take(INPUT_LIMIT + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| INVALID_INPUT)?;
+        .map_err(|_| invalid)?;
+    Ok(bytes)
+}
+
+fn parse_named_bytes<T: DeserializeOwned>(
+    bytes: &[u8],
+    invalid: &'static str,
+    too_large: &'static str,
+) -> Result<T, &'static str> {
     if bytes.len() as u64 > INPUT_LIMIT {
-        return Err("profiles.input-too-large");
+        return Err(too_large);
     }
-    let NamedObject(declaration): NamedObject<Declaration> =
-        serde_json::from_slice(&bytes).map_err(|_| INVALID_INPUT)?;
+    serde_json::from_slice(bytes)
+        .map(|NamedObject(value)| value)
+        .map_err(|_| invalid)
+}
+
+pub(super) fn read_declaration(path: &Path) -> Result<Declaration, &'static str> {
+    parse_declaration(&read_bytes(path, INVALID_INPUT)?)
+}
+
+pub(super) fn parse_declaration(bytes: &[u8]) -> Result<Declaration, &'static str> {
+    let declaration: Declaration = parse_named_bytes(bytes, INVALID_INPUT, INPUT_TOO_LARGE)?;
     for profile in &declaration.profiles {
         validate_token(&profile.profile_id)?;
         validate_token(&profile.revision_id)?;

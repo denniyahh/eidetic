@@ -16,6 +16,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
+      # CLI properties launch the test binary repeatedly. Keep debug assertions and case counts.
+      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
       PROPTEST_CASES: ${{ github.event_name == 'schedule' && 1024 || 128 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,7 +33,7 @@ jobs:
         run: |
           set -o pipefail
           results="$RUNNER_TEMP/property-tests.log"
-          cargo test --locked --test '*_properties' | tee "$results"
+          cargo test --locked --test '*_properties' -- --test-threads=1 | tee "$results"
           if ! grep -Eq '^test result: ok[.] [1-9][0-9]* passed;' "$results"; then
             echo "::error::No property tests passed"
             exit 1
@@ -127,3 +129,41 @@ jobs:
             echo "::error::No Phase 9 history CLI tests passed"
             exit 1
           fi
+
+  # Keep the feature checks in parallel with the wildcard run within the same time budget.
+  phase10-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+      # The wildcard job already runs the generated properties with the event's case count.
+      PROPTEST_CASES: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'refs/heads/develop' || github.ref }}
+          persist-credentials: false
+      - name: Run Phase 10 selections
+        shell: bash
+        run: |
+          set -e
+          set -o pipefail
+
+          run_selection() {
+            local selection="$1"
+            shift
+            local results="$RUNNER_TEMP/phase10-$selection.log"
+            cargo test --locked "$@" | tee "$results"
+            if ! grep -Eq '^test result: ok[.] [1-9][0-9]* passed;' "$results"; then
+              echo "::error::No Phase 10 tests passed for $selection"
+              exit 1
+            fi
+          }
+
+          run_selection diff-properties --test phase10_properties -- --test-threads=1 property_diff_
+          run_selection edit-properties --test phase10_properties -- --test-threads=1 property_edit_
+          run_selection diff-cli --test e2e_lifecycle -- --test-threads=1 test_diff_cli_
+          run_selection edit-cli --test e2e_lifecycle -- --test-threads=1 test_profiles_edit_cli_
+          run_selection screened-selection --bin eidetic -- --test-threads=1 diff_screened_selection
+          run_selection publication-boundaries --bin eidetic -- --test-threads=1 edit_publication_boundaries
+          run_selection ci-guards --bin eidetic -- --test-threads=1 phase10_ci_guards

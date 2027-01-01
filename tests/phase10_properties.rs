@@ -458,6 +458,152 @@ mod saved_coverage {
             .unwrap()
     }
 
+    fn compare_mapping(fixture: &Fixture, saved: &str, baseline: &str, extra: &[&str]) -> Output {
+        let mut args = vec![
+            "diff",
+            saved,
+            baseline,
+            "--input",
+            "intent.json",
+            "--mapping",
+            "mapping.json",
+        ];
+        args.extend_from_slice(extra);
+        fixture.run(&args)
+    }
+
+    fn copy_observation(fixture: &Fixture, saved: &str) -> Output {
+        fixture.run(&[
+            "profiles",
+            "edit",
+            "--operation",
+            "copy",
+            "--from",
+            saved,
+            "--key",
+            "setting",
+            "--profile",
+            "team",
+            "--revision",
+            "r1",
+            "--new-revision",
+            "next",
+            "--input",
+            "intent.json",
+            "--mapping",
+            "mapping.json",
+            "--format",
+            "json",
+        ])
+    }
+
+    #[test]
+    fn issue36_duplicate_scope_cannot_certify_scalar() {
+        let fixture = store_fixture();
+        let installation = fixture.directory.path().join("flatpak-system");
+        declare_mapping_settings(&fixture);
+        deploy(&installation, APP, "stable");
+        let original = row(APP, "stable", "1.0", "origin");
+        let competing = row(APP, "stable", "2.0", "origin");
+        let mut review_token = None;
+        for (rows, duplicate) in [
+            (original.clone(), false),
+            (original.clone() + &competing, true),
+            (competing + &original, true),
+        ] {
+            let saved = capture(&fixture, &installation, "left", &rows);
+            let edge = mapping_edge(&saved);
+            let report = output_json(mapped(
+                &fixture,
+                &saved,
+                &json!({
+                    "schema_revision":1, "fields":[edge],
+                })
+                .to_string(),
+            ));
+            assert_eq!(
+                system_scope(&report)["before"]["duplicate_identities"],
+                usize::from(duplicate)
+            );
+            let result = explanation(&report, &edge["observed"]);
+            assert_eq!(result["selectable"], !duplicate);
+            let reason = if duplicate {
+                "observation-unavailable"
+            } else {
+                "matches-declared-value"
+            };
+            assert_eq!(result["reason"], reason);
+            let text = compare_mapping(&fixture, &saved, "desired", &[]);
+            assert!(text.status.success());
+            assert!(String::from_utf8(text.stdout).unwrap().contains(reason));
+            let copy = copy_observation(&fixture, &saved);
+            if duplicate {
+                assert_eq!(copy.status.code(), Some(2));
+                assert_eq!(copy.stderr, b"profiles.edit.unselectable\n");
+                assert!(copy.stdout.is_empty());
+                let token: &str = review_token.as_deref().unwrap();
+                let save = fixture.run(&[
+                    "profiles",
+                    "edit",
+                    "--operation",
+                    "copy",
+                    "--from",
+                    &saved,
+                    "--key",
+                    "setting",
+                    "--profile",
+                    "team",
+                    "--revision",
+                    "r1",
+                    "--new-revision",
+                    "next",
+                    "--input",
+                    "intent.json",
+                    "--mapping",
+                    "mapping.json",
+                    "--save",
+                    "rejected.json",
+                    "--confirm",
+                    token,
+                ]);
+                assert_eq!(save.stderr, b"profiles.edit.unselectable\n");
+                assert!(!fixture.directory.path().join("rejected.json").exists());
+            } else {
+                let preview = output_json(copy);
+                assert_eq!(preview["source"]["value"], "1.0");
+                let token = preview["review_token"].as_str().unwrap();
+                review_token = Some(token.to_owned());
+                let save = fixture.run(&[
+                    "profiles",
+                    "edit",
+                    "--operation",
+                    "copy",
+                    "--from",
+                    &saved,
+                    "--key",
+                    "setting",
+                    "--profile",
+                    "team",
+                    "--revision",
+                    "r1",
+                    "--new-revision",
+                    "next",
+                    "--input",
+                    "intent.json",
+                    "--mapping",
+                    "mapping.json",
+                    "--save",
+                    "accepted.json",
+                    "--confirm",
+                    token,
+                    "--format",
+                    "json",
+                ]);
+                assert_eq!(output_json(save)["status"], "published");
+            }
+        }
+    }
+
     #[test]
     fn diff_mapping_parser_bounds_and_shape() {
         let fixture = store_fixture();
@@ -664,7 +810,7 @@ mod saved_coverage {
         #[test]
         fn edit_evidence_uses_the_same_unique_scalar_as_diff(
             number in 2u16..200,
-            variant in 0u8..10,
+            variant in 0u8..11,
         ) {
             let fixture = store_fixture();
             let installation = fixture.directory.path().join("flatpak-system");
@@ -714,6 +860,11 @@ mod saved_coverage {
                 8 => {
                     current = capture(&fixture, &installation, "left", &capture_rows(&version));
                     vec![edge.clone()]
+                }
+                9 => {
+                    let conflicting = capture_rows(&version) + &capture_rows("1.0");
+                    current = capture(&fixture, &installation, "left", &conflicting);
+                    vec![mapping_edge(&current)]
                 }
                 _ => {
                     fixture.write(&json!({"profiles":[

@@ -548,6 +548,16 @@ fn diff_inventory(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
 }
 
 #[test]
+fn test_diff_cli_documented_journey() {
+    let readme = include_str!("../README.md");
+    assert!(
+        readme.contains("eidetic diff revision:development/r1 revision:development/r2")
+            && readme.contains("eidetic profiles edit --input intent.json --operation copy"),
+        "README must include the executable revision comparison and edit preview"
+    );
+}
+
+#[test]
 fn test_diff_cli_filters() {
     let fixture = diff_fixture();
     let mut command = diff_command(fixture.path());

@@ -44,7 +44,8 @@ impl Fixture {
 
     fn run(&self, args: &[&str]) -> Output {
         let root = self.directory.path();
-        Command::new(env!("CARGO_BIN_EXE_eidetic"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_eidetic"));
+        command
             .env_clear()
             .env("HOME", root.join("home"))
             .env("PATH", root.join("no-providers"))
@@ -52,9 +53,11 @@ impl Fixture {
             .env("XDG_STATE_HOME", root.join("state"))
             .current_dir(root)
             .stdin(Stdio::null())
-            .args(args)
-            .output()
-            .unwrap()
+            .args(args);
+        if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+            command.env("LLVM_PROFILE_FILE", profile);
+        }
+        command.output().unwrap()
     }
 }
 

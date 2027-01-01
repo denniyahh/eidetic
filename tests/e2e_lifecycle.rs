@@ -517,6 +517,9 @@ fn diff_command(root: &Path) -> Command {
         .env("XDG_STATE_HOME", root.join("state"))
         .current_dir(root)
         .stdin(Stdio::null());
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
     command
 }
 
@@ -589,7 +592,10 @@ fn test_diff_cli_revision_origins() {
         let output = bounded_fixture_output(command);
         assert!(output.status.success(), "{}", outputs(&output));
         assert!(output.stderr.is_empty());
-        assert_eq!(diff_inventory(root), inventory);
+        assert!(
+            diff_inventory(root) == inventory,
+            "diff changed the fixture"
+        );
         output
     };
     let before = "revision:team/r1";
@@ -722,7 +728,10 @@ fn test_diff_cli_target_assignments() {
     for fragment in ["-vm", "-team/-r1", "laptop", "desk/r2", "set v1", "set v2"] {
         assert!(text.contains(fragment), "missing {fragment} in {text}");
     }
-    assert_eq!(diff_inventory(root), inventory);
+    assert!(
+        diff_inventory(root) == inventory,
+        "diff changed the fixture"
+    );
 
     assert_eq!(
         checked,
@@ -777,7 +786,10 @@ fn test_diff_cli_target_assignments() {
         );
         assert_profiles_error(command.output().unwrap(), "diff.output-error");
     }
-    assert_eq!(diff_inventory(root), inventory);
+    assert!(
+        diff_inventory(root) == inventory,
+        "diff changed the fixture"
+    );
 
     let mut history_control = declaration.clone();
     history_control["targets"][0]["history"][0]["revision"] = before.clone();
@@ -850,7 +862,10 @@ fn test_diff_cli_screens_declaration_and_diagnostics() {
         let output = bounded_fixture_output(command);
         assert!(!String::from_utf8_lossy(&output.stdout).contains(&secret));
         assert!(!String::from_utf8_lossy(&output.stderr).contains(&secret));
-        assert_eq!(diff_inventory(root), inventory);
+        assert!(
+            diff_inventory(root) == inventory,
+            "diff changed the fixture"
+        );
         output
     };
     for (before, after, safe_side, hidden_side) in [

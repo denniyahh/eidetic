@@ -379,8 +379,15 @@ fn explain_observation(
                         && absence
                             .get(&(observed.collector, observed.scope))
                             .is_some_and(|scope| scope.absence_eligible);
-                    let scalar = evidence.select_scalar(key, safe);
-                    row.explain_field(key, intent.entries.get(key), scalar, proven_absent);
+                    let scalar = evidence.unique_scalar(observed, safe);
+                    let selectable = evidence.select_scalar(key, safe).is_some();
+                    row.explain_field(
+                        key,
+                        intent.entries.get(key),
+                        scalar,
+                        proven_absent,
+                        selectable,
+                    );
                 }
                 Binding::ExpectedAlternative(key) | Binding::Alternative(key) => {
                     row.source = EvidenceSource::SuppliedMapping;
@@ -421,6 +428,7 @@ impl Explanation {
         entry: Option<&Fact>,
         scalar: Option<&str>,
         proven_absent: bool,
+        selectable: bool,
     ) {
         self.source = EvidenceSource::SuppliedMapping;
         self.declaration_key = Some(key.into());
@@ -431,7 +439,7 @@ impl Explanation {
                 Some(&detail.origin),
             ),
             Some(Fact::Set { value, detail }) => {
-                self.selectable = scalar.is_some();
+                self.selectable = selectable;
                 let (verdict, reason) = match scalar {
                     Some(observed) if observed == value => (
                         IntentVerdict::Intentional,

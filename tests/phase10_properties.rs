@@ -743,6 +743,54 @@ mod saved_coverage {
     }
 
     #[test]
+    fn issue36_drift_is_independent_of_adoption() {
+        let fixture = store_fixture();
+        let installation = fixture.directory.path().join("flatpak-system");
+        let set = |key| json!({"key":key,"op":"set","value":"1.0"});
+        fixture.write(&json!({
+            "profiles":[revision("team","r1",Value::Null,&[set("setting"),set("from"),set("to")])],
+            "targets":[{"target_id":"left","kind":"vm","assignment":pin("team","r1")}],
+        }));
+        deploy(&installation, APP, "stable");
+        let endpoint = |key| json!({"revision":pin("team","r1"),"key":key});
+        let duplicate = json!({"from":endpoint("from"),"to":endpoint("to")});
+        for (version, invalid_dependencies, reason, selectable) in [
+            ("2.0", false, "contradicts-declared-value", true),
+            ("2.0+vendor", false, "contradicts-declared-value", false),
+            ("2.0:vendor", false, "contradicts-declared-value", false),
+            ("1.0", true, "matches-declared-value", false),
+        ] {
+            let saved = capture(
+                &fixture,
+                &installation,
+                "left",
+                &row(APP, "stable", version, "origin"),
+            );
+            let edge = mapping_edge(&saved);
+            let dependencies = if invalid_dependencies {
+                vec![&duplicate, &duplicate]
+            } else {
+                vec![]
+            };
+            let report = output_json(mapped(
+                &fixture,
+                &saved,
+                &json!({
+                    "schema_revision":1, "fields":[edge], "dependencies":dependencies,
+                })
+                .to_string(),
+            ));
+            let result = explanation(&report, &edge["observed"]);
+            assert_eq!(result["reason"], reason, "{version}");
+            assert_eq!(result["selectable"], selectable, "{version}");
+            assert_eq!(
+                copy_observation(&fixture, &saved).status.success(),
+                selectable
+            );
+        }
+    }
+
+    #[test]
     fn diff_mapping_parser_bounds_and_shape() {
         let fixture = store_fixture();
         let installation = fixture.directory.path().join("flatpak-system");
@@ -1012,7 +1060,12 @@ mod saved_coverage {
                 }
             };
             let report = output_json(mapped(&fixture, &current, &map(fields).to_string()));
-            prop_assert_eq!(&explanation(&report, &edge["observed"])["selectable"], false);
+            let entry = explanation(&report, &edge["observed"]);
+            prop_assert_eq!(&entry["selectable"], false);
+            if matches!(variant, 6 | 7) {
+                prop_assert_eq!(&entry["verdict"], "drift");
+                prop_assert_eq!(&entry["reason"], "contradicts-declared-value");
+            }
             let rejected = apply(&current);
             prop_assert_eq!(rejected.status.code(), Some(2));
             prop_assert!(rejected.stdout.is_empty());

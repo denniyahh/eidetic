@@ -547,7 +547,9 @@ impl<'a> SideEvidence<'a> {
         {
             return Err(());
         }
-        let observed = self.unique_scalar(&edge.alternative, safe);
+        let observed = self
+            .unique_scalar(&edge.alternative, safe)
+            .filter(|value| validate_token(value).is_ok());
         if observed.is_some() && self.is_present(&edge.expected) {
             return Err(());
         }
@@ -605,9 +607,12 @@ impl<'a> SideEvidence<'a> {
             return None;
         }
         self.unique_scalar(identity, safe)
+            .filter(|value| validate_token(value).is_ok())
     }
 
-    fn unique_scalar(
+    /// Read a safe scalar independently of edit eligibility. The caller has
+    /// already checked that the supplied mapping applies to this identity.
+    pub(super) fn unique_scalar(
         &self,
         identity: &ObservedIdentity,
         safe: &impl Fn(&str) -> bool,
@@ -643,7 +648,7 @@ fn scalar<'a>(
         _ => return None,
     };
     let value = value.as_str();
-    (validate_token(value).is_ok() && safe(value)).then_some(value)
+    safe(value).then_some(value)
 }
 
 /// Return the public reason for a value that must be replaced by a withheld fact.

@@ -18033,3 +18033,127 @@ fn test_profiles_edit_cli_copy() {
     assert!(!String::from_utf8_lossy(&output.stderr).contains(&marker));
     assert_profiles_error(output, "profiles.unsafe-input");
 }
+
+fn profiles_edit_help(root: &Path) -> String {
+    let mut command = diff_command(root);
+    command.args(["profiles", "edit", "--help"]);
+    let help = bounded_fixture_output(command);
+    assert!(help.status.success(), "{}", outputs(&help));
+    String::from_utf8(help.stdout).unwrap()
+}
+
+#[test]
+fn test_profiles_edit_cli_revert_omit() {
+    use serde_json::{Value, json};
+
+    let fixture = diff_fixture();
+    let root = fixture.path();
+    let help = profiles_edit_help(root);
+    assert!(
+        help.contains("revert") && help.contains("omit"),
+        "profiles edit help must advertise revert and omit"
+    );
+
+    let base = preview_ref("base", "r1");
+    let child = preview_ref("child", "r1");
+    let successor = preview_ref("child", "next");
+    let declaration = json!({"profiles":[
+        preview_revision("base", "r1", Value::Null, json!([
+            {"key":"compiler","op":"set","value":"clang"}
+        ])),
+        preview_revision("child", "r1", base.clone(), json!([
+            {"key":"unrelated","op":"set","value":"keep"},
+            {"key":"compiler","op":"set","value":"gcc"}
+        ]))
+    ],"targets":[
+        {"target_id":"machine","kind":"vm","assignment":child}
+    ]});
+    write_preview_fixture(root, &declaration);
+    let run = |operation, profile, format, extra: &[&str]| {
+        let inventory = diff_inventory(root);
+        let mut command = profiles_edit_command(root, operation, profile, "r1");
+        command.args(["--format", format]).args(extra);
+        let output = bounded_fixture_output(command);
+        assert!(
+            diff_inventory(root) == inventory,
+            "local edit wrote to the fixture"
+        );
+        output
+    };
+    let reverted = preview_json(run("revert", "child", "json", &[]));
+    let omitted = preview_json(run("omit", "child", "json", &[]));
+    assert_eq!(reverted["before"], omitted["before"]);
+    assert_eq!(
+        reverted["after"],
+        json!({
+            "local":null,
+            "effective":{"state":"set","value":"clang","origin":base}
+        })
+    );
+    assert_eq!(
+        omitted["after"],
+        json!({
+            "local":{"key":"compiler","op":"omit"},
+            "effective":{"state":"omitted","origin":successor}
+        })
+    );
+    assert_eq!(reverted["assignments"][0]["assignment"], child);
+    assert_eq!(omitted["assignments"], reverted["assignments"]);
+    assert_eq!(reverted["source"], Value::Null);
+    let standalone = preview_json(run("revert", "base", "json", &[]));
+    assert_eq!(
+        standalone["after"],
+        json!({"local":null,"effective":{"state":"absent"}})
+    );
+    for (operation, detail) in [
+        (
+            "revert",
+            "local absent | effective set clang (origin base/r1)",
+        ),
+        ("omit", "local omit | effective omitted (origin child/next)"),
+    ] {
+        let output = run(operation, "child", "text", &[]);
+        assert!(output.status.success(), "{}", outputs(&output));
+        assert!(String::from_utf8(output.stdout).unwrap().contains(detail));
+        assert_profiles_error(
+            run(operation, "child", "json", &["--from", "revision:base/r1"]),
+            "profiles.edit.unexpected-source",
+        );
+    }
+
+    let mut changed = declaration;
+    changed["profiles"][1]["entries"][1] = json!({"key":"compiler","op":"omit"});
+    write_preview_fixture(root, &changed);
+    let reverted_tombstone = preview_json(run("revert", "child", "json", &[]));
+    assert_eq!(
+        reverted_tombstone["before"]["effective"]["state"],
+        "omitted"
+    );
+    assert_eq!(reverted_tombstone["after"], reverted["after"]);
+
+    changed["profiles"][1]["entries"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    write_preview_fixture(root, &changed);
+    assert_profiles_error(
+        run("revert", "child", "json", &[]),
+        "profiles.edit.no-local-entry",
+    );
+    assert_eq!(
+        preview_json(run("omit", "child", "json", &[]))["after"],
+        omitted["after"]
+    );
+    assert_profiles_error(
+        run("omit", "unknown", "json", &[]),
+        "profiles.unknown-revision",
+    );
+    assert_profiles_error(
+        run("omit", "child", "json", &["--key", "compiler"]),
+        "profiles.edit.invalid-arguments",
+    );
+
+    changed["profiles"][0]["parent"] = child;
+    write_preview_fixture(root, &changed);
+    assert_profiles_error(run("omit", "child", "json", &[]), "profiles.cycle");
+}

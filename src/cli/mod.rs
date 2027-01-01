@@ -1,4 +1,4 @@
-use crate::scan::Selector;
+use crate::{profiles::EditOperation, scan::Selector};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
@@ -147,6 +147,8 @@ pub struct ProfilesCommands {
 
 #[derive(Subcommand, Debug)]
 pub enum ProfilesAction {
+    /// Preview changing one setting in a fresh profile revision
+    Edit(ProfilesEditArgs),
     /// Resolve the effective intent of an exact profile revision
     #[command(
         after_help = "For identifiers starting with a dash, use the equals form, such as --profile=-team and --revision=-r1."
@@ -201,6 +203,32 @@ pub enum ProfilesAction {
         #[arg(long, value_enum, default_value = "text")]
         format: ProfilesFormat,
     },
+}
+
+#[derive(Args, Debug)]
+pub struct ProfilesEditArgs {
+    /// Path to the JSON declaration
+    #[arg(long)]
+    pub input: PathBuf,
+    #[arg(long, value_enum)]
+    pub(crate) operation: EditOperation,
+    /// Exact source in revision:PROFILE/REVISION form
+    #[arg(long)]
+    pub from: Option<String>,
+    /// Exact declaration key
+    #[arg(long)]
+    pub key: String,
+    /// Destination profile
+    #[arg(long)]
+    pub profile: String,
+    /// Exact destination revision
+    #[arg(long)]
+    pub revision: String,
+    /// Fresh revision identifier within the destination profile
+    #[arg(long)]
+    pub new_revision: String,
+    #[arg(long, value_enum, default_value = "text")]
+    pub format: ProfilesFormat,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]

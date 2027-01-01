@@ -17896,3 +17896,391 @@ fn test_eidetic_command_isolates_global_config() {
     assert_eq!(unshielded.status.code(), Some(2), "{text}");
     assert!(text.contains("eidetic/config.toml"), "{text}");
 }
+
+fn profiles_edit_command(root: &Path, operation: &str, profile: &str, revision: &str) -> Command {
+    let mut command = diff_command(root);
+    command.env("TMPDIR", root).args([
+        "profiles",
+        "edit",
+        "--input",
+        "intent.json",
+        "--operation",
+        operation,
+        "--key",
+        "compiler",
+        "--profile",
+        profile,
+        "--revision",
+        revision,
+        "--new-revision",
+        "next",
+    ]);
+    command
+}
+
+#[test]
+fn test_profiles_edit_cli_copy() {
+    use serde_json::{Value, json};
+
+    let fixture = diff_fixture();
+    let root = fixture.path();
+    let mut help = diff_command(root);
+    help.args(["profiles", "--help"]);
+    let help = bounded_fixture_output(help);
+    assert!(help.status.success(), "{}", outputs(&help));
+    assert!(
+        String::from_utf8_lossy(&help.stdout)
+            .lines()
+            .any(|line| { line.split_whitespace().next() == Some("edit") }),
+        "profiles help must advertise edit"
+    );
+
+    let declaration = json!({"profiles":[
+        preview_revision("base", "r1", Value::Null, json!([
+            {"key":"compiler","op":"set","value":"clang"}
+        ])),
+        preview_revision("source", "r1", preview_ref("base","r1"), json!([])),
+        preview_revision("dest", "r1", preview_ref("base","r1"), json!([
+            {"key":"keep","op":"omit"},
+            {"key":"compiler","op":"set","value":"gcc"}
+        ]))
+    ],"targets":[
+        {"target_id":"machine","kind":"other","assignment":preview_ref("dest","r1"),
+         "history":[{"record_id":"older","revision":preview_ref("base","r1")}]}
+    ]});
+    let run = |format: &str| {
+        let inventory = diff_inventory(root);
+        let output = bounded_fixture_output({
+            let mut command = profiles_edit_command(root, "copy", "dest", "r1");
+            command.args(["--from", "revision:source/r1", "--format", format]);
+            command
+        });
+        assert!(
+            diff_inventory(root) == inventory,
+            "copy wrote to the fixture"
+        );
+        output
+    };
+    write_preview_fixture(root, &declaration);
+    let report = preview_json(run("json"));
+    assert_eq!(report["schema_revision"], 1);
+    assert_eq!(report["source"]["revision"], preview_ref("source", "r1"));
+    assert_eq!(report["source"]["origin"], preview_ref("base", "r1"));
+    assert_eq!(report["destination"], preview_ref("dest", "r1"));
+    assert_eq!(report["successor"], preview_ref("dest", "next"));
+    assert_eq!(report["parent"], preview_ref("base", "r1"));
+    assert_eq!(report["before"]["effective"]["value"], "gcc");
+    assert_eq!(
+        report["before"]["effective"]["origin"],
+        preview_ref("dest", "r1")
+    );
+    assert_eq!(report["after"]["effective"]["value"], "clang");
+    assert_eq!(
+        report["after"]["effective"]["origin"],
+        preview_ref("dest", "next")
+    );
+    assert_eq!(report["after"]["local"]["op"], "set");
+    assert_eq!(
+        report["assignments"],
+        json!([
+            {"target_id":"machine","assignment":preview_ref("dest","r1")}
+        ])
+    );
+    let text = run("text");
+    assert!(text.status.success(), "{}", outputs(&text));
+    let text = String::from_utf8(text.stdout).unwrap();
+    for detail in [
+        "source/r1",
+        "base/r1",
+        "dest/r1",
+        "dest/next",
+        "gcc",
+        "clang",
+        "machine",
+    ] {
+        assert!(text.contains(detail), "{text}");
+    }
+
+    let mut duplicate = declaration.clone();
+    duplicate["profiles"][2]["revision_id"] = json!("next");
+    duplicate["targets"] = json!([]);
+    write_preview_fixture(root, &duplicate);
+    assert_profiles_error(run("json"), "profiles.revision-exists");
+    duplicate["profiles"][1] = duplicate["profiles"][0].clone();
+    write_preview_fixture(root, &duplicate);
+    assert_profiles_error(run("json"), "profiles.duplicate-revision");
+
+    fs::write(root.join("intent.json"), br#"{"profiles":[[]]}"#).unwrap();
+    assert_profiles_error(run("json"), "profiles.invalid-input");
+
+    let mut unselectable = declaration.clone();
+    unselectable["profiles"][0]["entries"][0] = json!({"key":"compiler","op":"omit"});
+    write_preview_fixture(root, &unselectable);
+    assert_profiles_error(run("json"), "profiles.edit.unselectable");
+    unselectable["profiles"][0]["entries"] = json!([]);
+    write_preview_fixture(root, &unselectable);
+    assert_profiles_error(run("json"), "profiles.edit.unselectable");
+
+    let marker = ["ghp_", "Aa0123456789Bb0123456789Cc0123456789"].concat();
+    for path in [
+        "/profiles/0/entries/0/value",
+        "/profiles/2/entries/0/key",
+        "/targets/0/history/0/record_id",
+    ] {
+        let mut unsafe_declaration = declaration.clone();
+        *unsafe_declaration.pointer_mut(path).unwrap() = json!(marker);
+        write_preview_fixture(root, &unsafe_declaration);
+        let output = run("json");
+        assert!(!String::from_utf8_lossy(&output.stderr).contains(&marker));
+        assert_profiles_error(output, "profiles.unsafe-input");
+    }
+    let mut unsafe_label = declaration.clone();
+    unsafe_label["targets"][0]["label"] = json!(marker);
+    write_preview_fixture(root, &unsafe_label);
+    let output = run("json");
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(&marker));
+    assert_profiles_error(output, "profiles.unsafe-input");
+}
+
+fn profiles_edit_help(root: &Path) -> String {
+    let mut command = diff_command(root);
+    command.args(["profiles", "edit", "--help"]);
+    let help = bounded_fixture_output(command);
+    assert!(help.status.success(), "{}", outputs(&help));
+    String::from_utf8(help.stdout).unwrap()
+}
+
+#[test]
+fn test_profiles_edit_cli_revert_omit() {
+    use serde_json::{Value, json};
+
+    let fixture = diff_fixture();
+    let root = fixture.path();
+    let help = profiles_edit_help(root);
+    assert!(
+        help.contains("revert") && help.contains("omit"),
+        "profiles edit help must advertise revert and omit"
+    );
+
+    let base = preview_ref("base", "r1");
+    let child = preview_ref("child", "r1");
+    let successor = preview_ref("child", "next");
+    let declaration = json!({"profiles":[
+        preview_revision("base", "r1", Value::Null, json!([
+            {"key":"compiler","op":"set","value":"clang"}
+        ])),
+        preview_revision("child", "r1", base.clone(), json!([
+            {"key":"unrelated","op":"set","value":"keep"},
+            {"key":"compiler","op":"set","value":"gcc"}
+        ]))
+    ],"targets":[
+        {"target_id":"machine","kind":"vm","assignment":child}
+    ]});
+    write_preview_fixture(root, &declaration);
+    let run = |operation, profile, format, extra: &[&str]| {
+        let inventory = diff_inventory(root);
+        let mut command = profiles_edit_command(root, operation, profile, "r1");
+        command.args(["--format", format]).args(extra);
+        let output = bounded_fixture_output(command);
+        assert!(
+            diff_inventory(root) == inventory,
+            "local edit wrote to the fixture"
+        );
+        output
+    };
+    let reverted = preview_json(run("revert", "child", "json", &[]));
+    let omitted = preview_json(run("omit", "child", "json", &[]));
+    assert_eq!(reverted["before"], omitted["before"]);
+    assert_eq!(
+        reverted["after"],
+        json!({
+            "local":null,
+            "effective":{"state":"set","value":"clang","origin":base}
+        })
+    );
+    assert_eq!(
+        omitted["after"],
+        json!({
+            "local":{"key":"compiler","op":"omit"},
+            "effective":{"state":"omitted","origin":successor}
+        })
+    );
+    assert_eq!(reverted["assignments"][0]["assignment"], child);
+    assert_eq!(omitted["assignments"], reverted["assignments"]);
+    assert_eq!(reverted["source"], Value::Null);
+    let standalone = preview_json(run("revert", "base", "json", &[]));
+    assert_eq!(
+        standalone["after"],
+        json!({"local":null,"effective":{"state":"absent"}})
+    );
+    for (operation, detail) in [
+        (
+            "revert",
+            "local absent | effective set clang (origin base/r1)",
+        ),
+        ("omit", "local omit | effective omitted (origin child/next)"),
+    ] {
+        let output = run(operation, "child", "text", &[]);
+        assert!(output.status.success(), "{}", outputs(&output));
+        assert!(String::from_utf8(output.stdout).unwrap().contains(detail));
+        assert_profiles_error(
+            run(operation, "child", "json", &["--from", "revision:base/r1"]),
+            "profiles.edit.unexpected-source",
+        );
+    }
+
+    let mut changed = declaration;
+    changed["profiles"][1]["entries"][1] = json!({"key":"compiler","op":"omit"});
+    write_preview_fixture(root, &changed);
+    let reverted_tombstone = preview_json(run("revert", "child", "json", &[]));
+    assert_eq!(
+        reverted_tombstone["before"]["effective"]["state"],
+        "omitted"
+    );
+    assert_eq!(reverted_tombstone["after"], reverted["after"]);
+
+    changed["profiles"][1]["entries"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    write_preview_fixture(root, &changed);
+    assert_profiles_error(
+        run("revert", "child", "json", &[]),
+        "profiles.edit.no-local-entry",
+    );
+    assert_eq!(
+        preview_json(run("omit", "child", "json", &[]))["after"],
+        omitted["after"]
+    );
+    assert_profiles_error(
+        run("omit", "unknown", "json", &[]),
+        "profiles.unknown-revision",
+    );
+    assert_profiles_error(
+        run("omit", "child", "json", &["--key", "compiler"]),
+        "profiles.edit.invalid-arguments",
+    );
+
+    changed["profiles"][0]["parent"] = child;
+    write_preview_fixture(root, &changed);
+    assert_profiles_error(run("omit", "child", "json", &[]), "profiles.cycle");
+}
+
+#[test]
+fn test_profiles_edit_cli_promote() {
+    use serde_json::{Value, json};
+
+    let fixture = diff_fixture();
+    let root = fixture.path();
+    let help = profiles_edit_help(root);
+    assert!(
+        help.contains("promote"),
+        "profiles edit help must advertise promote"
+    );
+
+    let ancestor = preview_ref("shared", "r1");
+    let other = preview_ref("shared", "r0");
+    let middle = preview_ref("middle", "r1");
+    let source = preview_ref("leaf", "r1");
+    let copy = preview_ref("copy", "r1");
+    let declaration = json!({"profiles":[
+        preview_revision("leaf", "r1", middle, json!([{"key":"compiler","op":"set","value":"clang"}])),
+        preview_revision("shared", "r0", Value::Null, json!([{"key":"compiler","op":"set","value":"gcc0"}])),
+        preview_revision("shared", "r1", Value::Null, json!([{"key":"compiler","op":"set","value":"gcc1"}])),
+        preview_revision("middle", "r1", ancestor.clone(), json!([])),
+        preview_revision("copy", "r1", Value::Null, json!([{"key":"compiler","op":"set","value":"other"}])),
+        preview_revision("sibling", "r1", ancestor.clone(), json!([]))
+    ],"targets":[
+        {"target_id":"source","kind":"vm","assignment":source},
+        {"target_id":"copy","kind":"vm","assignment":copy}
+    ]});
+    write_preview_fixture(root, &declaration);
+    fs::create_dir_all(root.join("state/eidetic/history")).unwrap();
+    fs::write(
+        root.join("state/eidetic/history/retained"),
+        b"fixture history",
+    )
+    .unwrap();
+
+    let run = |profile, revision, extra: &[&str]| {
+        let inventory = diff_inventory(root);
+        let mut command = profiles_edit_command(root, "promote", profile, revision);
+        command.args(extra);
+        let output = bounded_fixture_output(command);
+        assert!(
+            diff_inventory(root) == inventory,
+            "promotion wrote to the fixture"
+        );
+        output
+    };
+    let json_args = ["--from", "revision:leaf/r1", "--format", "json"];
+    let report = preview_json(run("shared", "r1", &json_args));
+    assert_eq!(report["destination"], ancestor);
+    assert_eq!(
+        report["source"],
+        json!({"revision":source,"origin":source,"value":"clang"})
+    );
+    assert_eq!(report["before"]["effective"]["value"], "gcc1");
+    assert_eq!(
+        report["after"]["effective"],
+        json!({
+            "state":"set","value":"clang","origin":preview_ref("shared","next")
+        })
+    );
+    assert_eq!(
+        report["assignments"],
+        json!([
+            {"target_id":"source","assignment":source},{"target_id":"copy","assignment":copy}
+        ])
+    );
+    let text = run("shared", "r1", &["--from", "revision:leaf/r1"]);
+    assert!(text.status.success(), "{}", outputs(&text));
+    let text = String::from_utf8(text.stdout).unwrap();
+    for detail in [
+        "leaf/r1",
+        "shared/r1",
+        "shared/next",
+        "copy/r1",
+        "clang",
+        "gcc1",
+    ] {
+        assert!(text.contains(detail), "{text}");
+    }
+
+    for (profile, revision) in [
+        ("shared", "r0"),
+        ("leaf", "r1"),
+        ("sibling", "r1"),
+        ("copy", "r1"),
+    ] {
+        assert_profiles_error(
+            run(profile, revision, &json_args),
+            "profiles.edit.not-ancestor",
+        );
+    }
+    assert_profiles_error(run("shared", "r1", &[]), "profiles.edit.source-required");
+    assert_profiles_error(
+        run("shared", "r1", &["--from", "target:private-marker"]),
+        "profiles.edit.invalid-source",
+    );
+    assert_profiles_error(
+        run("shared", "r1", &["--from", "revision:leaf/r1/other"]),
+        "profiles.invalid-input",
+    );
+
+    let mut changed = declaration;
+    changed["profiles"][3]["parent"] = other.clone();
+    write_preview_fixture(root, &changed);
+    assert_profiles_error(
+        run("shared", "r1", &json_args),
+        "profiles.edit.not-ancestor",
+    );
+    assert_eq!(
+        preview_json(run("shared", "r0", &json_args))["destination"],
+        other
+    );
+
+    changed["profiles"][3]["parent"] = preview_ref("shared", "missing");
+    write_preview_fixture(root, &changed);
+    assert_profiles_error(run("shared", "r1", &json_args), "profiles.unknown-revision");
+}

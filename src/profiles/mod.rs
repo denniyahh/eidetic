@@ -1,4 +1,5 @@
 mod diff;
+mod edit;
 mod input;
 mod preview;
 mod resolve;
@@ -12,13 +13,11 @@ use std::fmt::Write as _;
 use std::io::{self, Write as _};
 use std::path::Path;
 
+pub(crate) use edit::EditOperation;
+
 pub(crate) fn run_diff(args: DiffArgs) -> Result<(), &'static str> {
     let sanitizer = crate::sanitizer::Sanitizer::new();
-    let safe = |token: &str| {
-        sanitizer
-            .scan_bytes(token.as_bytes(), Path::new("profiles/diff"))
-            .is_none()
-    };
+    let safe = |token: &str| screen_profile_token(&sanitizer, token, "profiles/diff");
     let report = diff::compare(&args.input, &args.before, &args.after, &safe)?;
     let rendered = match args.format {
         ProfilesFormat::Text => report.render_text(),
@@ -29,6 +28,16 @@ pub(crate) fn run_diff(args: DiffArgs) -> Result<(), &'static str> {
         .write_all(rendered.as_bytes())
         .and_then(|()| stdout.flush())
         .map_err(|_| "diff.output-error")
+}
+
+fn screen_profile_token(
+    sanitizer: &crate::sanitizer::Sanitizer,
+    token: &str,
+    context: &str,
+) -> bool {
+    sanitizer
+        .scan_bytes(token.as_bytes(), Path::new(context))
+        .is_none()
 }
 
 #[cfg(target_os = "linux")]
@@ -84,6 +93,30 @@ pub(crate) fn check_history_pin_tokens(
 
 pub(crate) fn run(action: ProfilesAction) -> Result<(), &'static str> {
     let rendered = match action {
+        ProfilesAction::Edit(args) => {
+            let sanitizer = crate::sanitizer::Sanitizer::new();
+            let safe = |token: &str| screen_profile_token(&sanitizer, token, "profiles/edit");
+            if !safe(&args.input.to_string_lossy()) {
+                return Err("profiles.unsafe-input");
+            }
+            let declaration = input::read_declaration(&args.input)?;
+            let request = edit::EditRequest {
+                operation: args.operation,
+                from: args.from.as_deref(),
+                key: &args.key,
+                profile: &args.profile,
+                revision: &args.revision,
+                new_revision: &args.new_revision,
+            };
+            let edit::ProposedEdit {
+                preview,
+                bytes: _bytes,
+            } = edit::prepare(declaration, &request, &safe)?;
+            match args.format {
+                ProfilesFormat::Text => preview.render_text(),
+                ProfilesFormat::Json => render_json(&preview)?,
+            }
+        }
         ProfilesAction::Resolve {
             input,
             profile,

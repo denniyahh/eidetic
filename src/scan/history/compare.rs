@@ -476,6 +476,10 @@ impl ScopeFacts {
 
 #[derive(Serialize)]
 pub(crate) struct RetainedRow {
+    // Screening can replace the verdict and reason, but must not turn a
+    // split observation into a comparison with the other population.
+    #[serde(skip)]
+    pub(crate) split: bool,
     pub(crate) key: LiveKey,
     pub(crate) source: &'static str,
     pub(crate) field: RetainedField,
@@ -700,6 +704,7 @@ fn push_retained_rows(
     for (field, [old, new]) in facts {
         let mut push = |before, after, verdict, reason| {
             rows.push(RetainedRow {
+                split: unaligned.is_some(),
                 key: key.clone(),
                 source: key.collector.evidence_source(),
                 field,

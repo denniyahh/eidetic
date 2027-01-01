@@ -691,6 +691,15 @@ impl<'a> SideEvidence<'a> {
         {
             return Binding::Ambiguous;
         }
+        // A same-key alternative must name this exact field as its expected
+        // provider. An edge attached to another identity cannot silently
+        // leave the direct field eligible for adoption.
+        if let Some(key) = key
+            && self.alternative_keys.contains_key(key)
+            && !matches!(self.relationships.get(id), Some(Relation::Expected(edge)) if edge.key == key)
+        {
+            return Binding::Ambiguous;
+        }
         match self.relationships.get(id) {
             Some(Relation::Expected(edge) | Relation::Alternative(edge)) => {
                 let expected = id == &edge.expected;

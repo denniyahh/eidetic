@@ -682,6 +682,169 @@ mod saved_coverage {
         assert!(rejected.stdout.is_empty());
     }
 
+    fn check_alternative_key_conflict(variant: u8) {
+        let fixture = store_fixture();
+        declare_mapping_settings(&fixture);
+        let installation = fixture.directory.path().join("flatpak-system");
+        deploy(&installation, APP, "stable");
+        fake_version_output(&fixture, "python3", "Python 3.14.1\n");
+        let saved = capture_providers(
+            &fixture,
+            &row(APP, "stable", "2.0", "origin"),
+            &["python", "flatpak"],
+        );
+        let mut field = mapping_edge(&saved);
+        let flatpak = field["observed"].clone();
+        let python = runtime_identity("python", "python");
+        field["observed"] = python.clone();
+        let mut map = with_alternative(&field, &flatpak);
+        let edge = &mut map["alternatives"][0];
+        match variant {
+            0 => {
+                edge["expected"]["field"] = json!("origin");
+                edge["alternative"]["field"] = json!("origin");
+            }
+            1 => {
+                edge["expected"] = flatpak.clone();
+                edge["expected"]["name"] = json!("org.example.Other");
+            }
+            _ => {
+                edge["expected"] = flatpak.clone();
+                edge["expected"]["slot"] = json!("x86_64/beta");
+            }
+        }
+        let mut unrelated = map.clone();
+        unrelated["alternatives"][0]["key"] = json!("competing");
+        let mut stale = map.clone();
+        stale["alternatives"][0]["revision"] = pin("team", "old");
+        for (input, selectable) in [(unrelated, true), (stale, true), (map, false)] {
+            let report = output_json(mapped(&fixture, &saved, &input.to_string()));
+            let direct = explanation(&report, &python);
+            assert_eq!(direct["selectable"], selectable);
+            let edit = copy_observation(&fixture, &saved);
+            if selectable {
+                assert_eq!(output_json(edit)["source"]["value"], "3.14.1");
+            } else {
+                assert_eq!(direct["reason"], "mapping-ambiguous");
+                assert_eq!(edit.stderr, b"profiles.edit.unselectable\n");
+                assert!(edit.stdout.is_empty());
+            }
+        }
+    }
+
+    fn check_split_filter(reverse: bool) {
+        let fixture = store_fixture();
+        declare_mapping_settings(&fixture);
+        let save = |prefix: &str, versions: &[&str]| {
+            let root = fixture.directory.path().join(prefix);
+            fs::create_dir_all(root.join("Caskroom")).unwrap();
+            for version in versions {
+                let entry = root.join("Cellar/example-tool").join(version);
+                fs::create_dir_all(&entry).unwrap();
+                fs::write(
+                    entry.join("INSTALL_RECEIPT.json"),
+                    r#"{"installed_on_request":true,"source":{"tap":"example/tap"}}"#,
+                )
+                .unwrap();
+            }
+            let mut cmd = fixture.command();
+            cmd.env("HOMEBREW_PREFIX", root).args([
+                "scan",
+                "--include",
+                "homebrew",
+                "--save",
+                "--profile-input",
+                "intent.json",
+                "--target",
+                "left",
+                "--format",
+                "json",
+            ]);
+            output_json(fixture.output(cmd))["saved"]["reference"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let many = save("many", &["1.0", "2.0"]);
+        let one = save("one", &["1.0"]);
+        let mut field = mapping_edge(&one);
+        field["observed"] = json!({"target":"this-machine","collector":"homebrew","scope":"system","class":"development-tools","name":"example-tool","slot":null,"field":"versions"});
+        fs::write(
+            fixture.directory.path().join("mapping.json"),
+            json!({"schema_revision":1,"fields":[field]}).to_string(),
+        )
+        .unwrap();
+        let (before, after, one_side, many_side) = if reverse {
+            (&one, &many, "before", "after")
+        } else {
+            (&many, &one, "after", "before")
+        };
+        for (reason, side, fact_reason) in [
+            ("ambiguous-observation", many_side, "ambiguous-observation"),
+            ("matches-declared-value", one_side, "different-population"),
+        ] {
+            let run = |format| {
+                compare_mapping(
+                    &fixture,
+                    before,
+                    after,
+                    &["--reason", reason, "--format", format],
+                )
+            };
+            let report = output_json(run("json"));
+            assert_eq!(report["rows"].as_array().unwrap().len(), 1);
+            assert_eq!(report["reason_counts"], json!({(fact_reason):1}));
+            let explanations = report["intent"]["observations"].as_array().unwrap();
+            assert_eq!(explanations.len(), 1);
+            assert_eq!(explanations[0]["side"], side);
+            let text = run("text");
+            assert!(text.status.success());
+            let text = String::from_utf8(text.stdout).unwrap();
+            for (label, key) in [
+                ("Reasons: ", "reason_counts"),
+                ("Intent reasons: ", "intent_reason_counts"),
+            ] {
+                let counts: Value = serde_json::from_str(
+                    text.lines()
+                        .find_map(|line| line.strip_prefix(label))
+                        .unwrap(),
+                )
+                .unwrap();
+                assert_eq!(counts, report[key]);
+            }
+        }
+    }
+
+    #[test]
+    fn issue40_conflicting_key_and_split_rows() {
+        for variant in 0..3 {
+            check_alternative_key_conflict(variant);
+        }
+    }
+
+    #[test]
+    fn issue40_same_target_split_filters() {
+        for reverse in [false, true] {
+            check_split_filter(reverse);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: ProptestConfig::default().cases.min(3),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+        #[test]
+        fn property_edit_issue40_alternative_key(variant in 0u8..3) {
+            check_alternative_key_conflict(variant);
+        }
+        #[test]
+        fn property_diff_issue40_population_side(reverse in any::<bool>()) {
+            check_split_filter(reverse);
+        }
+    }
+
     fn check_competing_providers(version: &str, duplicate_first: bool) {
         let fixture = store_fixture();
         declare_mapping_settings(&fixture);

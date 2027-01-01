@@ -458,6 +458,17 @@ impl ObservedCounts {
 }
 
 #[cfg(target_os = "linux")]
+fn covers_side(fact: &RetainedRow, side: ObservationSide) -> bool {
+    // Aligned rows can explain an absence on either side. Split rows
+    // represent just one capture, even if both have the same target ID.
+    !fact.split
+        || match side {
+            ObservationSide::Before | ObservationSide::Hypothetical => fact.before.is_some(),
+            ObservationSide::After => fact.after.is_some(),
+        }
+}
+
+#[cfg(target_os = "linux")]
 impl ObservedReport {
     pub(super) fn new(
         mut facts: RetainedReport,
@@ -493,7 +504,8 @@ impl ObservedReport {
                 let direct_match = filters.setting_matches(Some(&setting), None) && factual_reason;
                 let explanation_match = explanations.get(&setting).is_some_and(|matches| {
                     matches.iter().any(|row| {
-                        filters.explanation_setting_matches(row)
+                        covers_side(&fact, row.side)
+                            && filters.explanation_setting_matches(row)
                             && (factual_reason || filters.reason_matches(row.reason.label()))
                     })
                 });
@@ -509,12 +521,21 @@ impl ObservedReport {
         let matching_facts: BTreeSet<_> = rows
             .iter()
             .filter(|row| filters.reason_matches(row.fact.reason))
-            .map(|row| &row.setting)
+            .flat_map(|row| {
+                [
+                    ObservationSide::Before,
+                    ObservationSide::After,
+                    ObservationSide::Hypothetical,
+                ]
+                .into_iter()
+                .filter(move |&side| covers_side(&row.fact, side))
+                .map(move |side| (&row.setting, side))
+            })
             .collect();
         intent.observations.retain(|row| {
             filters.explanation_setting_matches(row)
                 && (filters.reason_matches(row.reason.label())
-                    || matching_facts.contains(&row.setting))
+                    || matching_facts.contains(&(&row.setting, row.side)))
         });
         intent
             .observations

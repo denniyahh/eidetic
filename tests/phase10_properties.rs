@@ -166,6 +166,15 @@ proptest! {
         prop_assert_eq!(&rows[0]["key"], "omit-only");
         prop_assert_eq!(&rows[0]["before"]["state"], "absent");
         prop_assert_eq!(&rows[0]["after"]["state"], "omitted");
+        for (key, verdict) in [
+            ("same-omission", "equal"),
+            ("override-omission", "provenance-changed"),
+        ] {
+            let row = rows.iter().find(|row| row["key"] == key).unwrap();
+            prop_assert_eq!(&row["before"]["state"], "omitted");
+            prop_assert_eq!(&row["after"]["state"], "omitted");
+            prop_assert_eq!(&row["verdict"], verdict);
+        }
         for (forward, backward) in rows.iter().zip(reversed["rows"].as_array().unwrap()) {
             prop_assert_eq!(&forward["key"], &backward["key"]);
             prop_assert_eq!(&forward["before"], &backward["after"]);

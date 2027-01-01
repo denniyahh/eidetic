@@ -2534,6 +2534,139 @@ fn test_diff_cli_compiler_pins() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn test_diff_cli_relationship_evidence() {
+    use serde_json::{Value, json};
+
+    let fixture = scan_host();
+    let root = fixture.path();
+    let pin = json!({"profile_id":"base","revision_id":"r1"});
+    let target = json!({"kind":"declared","target_id":"workstation",
+        "profile_id":"base","revision_id":"r1"});
+    let mut declaration = history_pin_declaration("base", "r1");
+    declaration["profiles"][0]["entries"] = json!([
+        {"key":"compiler","op":"set","value":"1.25.1"},
+        {"key":"runtime","op":"set","value":"enabled"},
+    ]);
+    write_preview_fixture(root, &declaration);
+    let capture: Value = serde_json::from_str(&scan_stdout(
+        root,
+        &[
+            "--include",
+            "rustup",
+            "--include",
+            "mise",
+            "--include",
+            "homebrew",
+            "--save",
+            "--profile-input",
+            root.join("intent.json").to_str().unwrap(),
+            "--target",
+            "workstation",
+            "--format",
+            "json",
+        ],
+    ))
+    .unwrap();
+    let id = &capture["saved"]["id"];
+    let selector = capture["saved"]["reference"].as_str().unwrap();
+    let expected = diff_runtime_identity("go");
+    let mut alternative = expected.clone();
+    alternative["collector"] = json!("mise");
+    let extra = json!({
+        "target":"this-machine","collector":"homebrew","scope":"system","class":"development-tools",
+        "name":"example-tool@1.2","slot":null,"field":"versions",
+    });
+    let field = json!({"capture_id":id,"target":target,"revision":pin,"key":"compiler","observed":expected});
+    let edge = json!({
+        "capture_id":id,"target":target,"revision":pin,"key":"compiler",
+        "expected":expected,"alternative":alternative,
+    });
+    let management =
+        json!({"capture_id":id,"target":target,"revision":pin,"observed":extra,"unmanaged":true});
+    let dependency =
+        json!({"from":{"revision":pin,"key":"compiler"},"to":{"revision":pin,"key":"runtime"}});
+    let mapping = json!({"schema_revision":1,"fields":[field],"alternatives":[edge],
+        "unmanaged":[management],"dependencies":[dependency]});
+    let store = root.join("state/eidetic/history");
+    let inventory = diff_inventory(&store);
+    let run = |mapping: &Value, format| {
+        fs::write(root.join("mapping.json"), mapping.to_string()).unwrap();
+        observed_diff_with_mapping(root, selector, "desired", format)
+    };
+    let row = |report: &Value, identity: &Value| {
+        report["intent"]["observations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| &row["observed"] == identity)
+            .unwrap()
+            .clone()
+    };
+    let supported = preview_json(run(&mapping, "json"));
+    assert_eq!(
+        row(&supported, &alternative)["verdict"],
+        "provisional-substitution",
+        "applicable provider correspondence must support a provisional substitution"
+    );
+    assert_eq!(row(&supported, &alternative)["selectable"], false);
+    assert_eq!(row(&supported, &extra)["verdict"], "unmanaged-addition");
+    assert_eq!(supported["intent"]["dependencies"][0]["state"], "known");
+    assert_eq!(
+        supported["intent"]["dependencies"][0]["edges"],
+        json!([dependency])
+    );
+    let text = run(&mapping, "text");
+    assert!(text.status.success(), "{}", outputs(&text));
+    let text = String::from_utf8(text.stdout).unwrap();
+    for word in [
+        "provisional-substitution",
+        "unmanaged-addition",
+        "compiler",
+        "runtime",
+    ] {
+        assert!(text.contains(word), "missing {word}");
+    }
+
+    for (section, identity, unrelated) in [
+        ("alternatives", &alternative, &extra),
+        ("unmanaged", &extra, &alternative),
+    ] {
+        let mut absent = mapping.clone();
+        absent[section] = json!([]);
+        let result = preview_json(run(&absent, "json"));
+        assert_eq!(row(&result, identity)["verdict"], "unknown");
+        assert_eq!(row(&result, unrelated), row(&supported, unrelated));
+        assert_eq!(result["rows"], supported["rows"]);
+        assert_eq!(result["coverage"], supported["coverage"]);
+    }
+    let mut false_assertion = mapping.clone();
+    false_assertion["unmanaged"][0]["unmanaged"] = json!(false);
+    let result = preview_json(run(&false_assertion, "json"));
+    assert_eq!(row(&result, &extra)["verdict"], "unknown");
+    let requested = result["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["key"]["name"] == extra["name"] && row["field"] == "requested")
+        .unwrap();
+    assert_eq!(requested["before"]["value"], "by-user");
+
+    for edges in [
+        json!([]),
+        json!([dependency, dependency]),
+        json!([{"from":dependency["from"],"to":{"revision":pin,"key":"missing"}}]),
+    ] {
+        let mut changed = mapping.clone();
+        changed["dependencies"] = edges;
+        let result = preview_json(run(&changed, "json"));
+        assert_eq!(result["intent"]["dependencies"][0]["state"], "unknown");
+        assert_eq!(result["intent"]["dependencies"][0]["edges"], json!([]));
+    }
+    assert_eq!(diff_inventory(&store), inventory);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn test_diff_cli_coverage_recovery() {
     fn projects(report: &serde_json::Value) -> &serde_json::Value {
         report["coverage"]

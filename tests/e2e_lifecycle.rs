@@ -507,6 +507,146 @@ fn write_preview_fixture(root: &Path, declaration: &serde_json::Value) {
     .unwrap();
 }
 
+fn diff_command(root: &Path) -> Command {
+    let mut command = eidetic_command(env!("CARGO_BIN_EXE_eidetic"));
+    command
+        .env_clear()
+        .env("HOME", root.join("home"))
+        .env("PATH", root.join("no-providers"))
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .current_dir(root)
+        .stdin(Stdio::null());
+    command
+}
+
+fn diff_fixture() -> tempfile::TempDir {
+    let root = tempdir().unwrap();
+    for directory in ["home", "no-providers"] {
+        fs::create_dir(root.path().join(directory)).unwrap();
+    }
+    root
+}
+
+fn diff_inventory(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(root).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if entry.file_type().unwrap().is_dir() {
+            files.push((path.clone(), None));
+            files.extend(diff_inventory(&path));
+        } else {
+            files.push((path.clone(), Some(fs::read(path).unwrap())));
+        }
+    }
+    files.sort();
+    files
+}
+
+#[test]
+fn test_diff_cli_revision_origins() {
+    use serde_json::{Value, json};
+
+    let fixture = diff_fixture();
+    let root = fixture.path();
+    let help = diff_command(root).arg("--help").output().unwrap();
+    assert!(help.status.success(), "{}", outputs(&help));
+    assert!(
+        String::from_utf8(help.stdout)
+            .unwrap()
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some("diff")),
+        "successful root help must list the diff command"
+    );
+
+    let team = preview_ref("team", "r1");
+    let vm = preview_ref("vm", "r2");
+    write_preview_fixture(
+        root,
+        &json!({"profiles": [
+            preview_revision("team", "r1", Value::Null, json!([
+                {"key":"same","op":"set","value":"stable"},
+                {"key":"equal-override","op":"set","value":"stable"},
+                {"key":"tool","op":"set","value":"v1"}
+            ])),
+            preview_revision("vm", "r2", team.clone(), json!([
+                {"key":"omission","op":"omit"},
+                {"key":"equal-override","op":"set","value":"stable"},
+                {"key":"tool","op":"set","value":"v2"}
+            ]))
+        ]}),
+    );
+    let inventory = diff_inventory(root);
+    let run = |before, after, format| {
+        let mut command = diff_command(root);
+        command.args(["diff", before, after, "--input", "intent.json"]);
+        if let Some(format) = format {
+            command.args(["--format", format]);
+        }
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{}", outputs(&output));
+        assert!(output.stderr.is_empty());
+        assert_eq!(diff_inventory(root), inventory);
+        output
+    };
+    let before = "revision:team/r1";
+    let after = "revision:vm/r2";
+    let report = preview_json(run(before, after, Some("json")));
+    let reverse = preview_json(run(after, before, Some("json")));
+    assert_eq!(report["schema_revision"], 1);
+    assert_eq!(report["before"]["revision"], team);
+    assert_eq!(report["after"]["revision"], vm);
+    assert_eq!(reverse["before"], report["after"]);
+    assert_eq!(reverse["after"], report["before"]);
+    assert_eq!(report["coverage"], "complete");
+    assert_eq!(report["gaps"], json!([]));
+    assert_eq!(
+        report["counts"],
+        json!({
+            "equal": 1, "value_changed": 2, "provenance_changed": 1, "unknown": 0
+        })
+    );
+    assert_eq!(report["counts"], reverse["counts"]);
+    let rows = report["rows"].as_array().unwrap();
+    for (row, reversed) in rows.iter().zip(reverse["rows"].as_array().unwrap()) {
+        assert_eq!(row["key"], reversed["key"]);
+        assert_eq!(row["before"], reversed["after"]);
+        assert_eq!(row["after"], reversed["before"]);
+        assert_eq!(row["verdict"], reversed["verdict"]);
+    }
+    assert_eq!(rows[0]["key"], "equal-override");
+    assert_eq!(rows[0]["verdict"], "provenance-changed");
+    assert_eq!(rows[0]["before"]["origin"], team);
+    assert_eq!(rows[0]["after"]["origin"], vm);
+    assert_eq!(rows[0]["after"]["provenance"], "local-override");
+    assert_eq!(rows[1]["key"], "omission");
+    assert_eq!(rows[1]["before"], json!({"state":"absent"}));
+    assert_eq!(rows[1]["after"]["state"], "omitted");
+    assert_eq!(rows[1]["after"]["origin"], vm);
+    assert_eq!(rows[2]["after"]["origin"], team);
+    assert_eq!(rows[2]["after"]["provenance"], "inherited");
+    assert_eq!(rows[2]["verdict"], "equal");
+    assert_eq!(rows[3]["verdict"], "value-changed");
+
+    let default_text = run(before, after, None).stdout;
+    assert_eq!(default_text, run(before, after, Some("text")).stdout);
+    let text = String::from_utf8(default_text).unwrap();
+    for fragment in [
+        "team/r1",
+        "vm/r2",
+        "equal-override",
+        "local-override",
+        "inherited",
+        "absent",
+        "omitted",
+        "provenance-changed",
+        "value-changed",
+    ] {
+        assert!(text.contains(fragment), "missing {fragment} in {text}");
+    }
+}
+
 #[test]
 fn test_profiles_preview_three_way() {
     use serde_json::{Value, json};

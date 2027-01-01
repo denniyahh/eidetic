@@ -1046,6 +1046,123 @@ mod saved_coverage {
         }
     }
 
+    fn check_remote_dependency(variant: u8, version: &str) {
+        let fixture = store_fixture();
+        let installation = fixture.directory.path().join("flatpak-system");
+        let set = |key| json!({"key":key,"op":"set","value":"1.0"});
+        fixture.write(&json!({
+            "profiles":[
+                revision("team","r1",Value::Null,&[set("setting"),set("local")]),
+                revision("other","r1",Value::Null,&[set("from"),set("to")]),
+            ],
+            "targets":[{"target_id":"left","kind":"vm","assignment":pin("team","r1")}],
+        }));
+        deploy(&installation, APP, "stable");
+        let saved = capture(
+            &fixture,
+            &installation,
+            "left",
+            &row(APP, "stable", version, "origin"),
+        );
+        let field = mapping_edge(&saved);
+        let endpoint = |profile, key| json!({"revision":pin(profile,"r1"),"key":key});
+        let edge = |from, to| json!({"from":from,"to":to});
+        let local = edge(endpoint("team", "setting"), endpoint("team", "local"));
+        let remote = edge(endpoint("other", "from"), endpoint("other", "to"));
+        let invalid = match variant {
+            0 => remote.clone(),
+            1 => edge(endpoint("other", "from"), endpoint("other", "missing")),
+            2 => edge(endpoint("other", "to"), endpoint("other", "from")),
+            3 => edge(endpoint("other", "to"), endpoint("other", "to")),
+            _ => edge(endpoint("other", "to"), endpoint("missing", "to")),
+        };
+        for selectable in [true, false] {
+            let mut dependencies = vec![&local, &remote];
+            if !selectable {
+                dependencies.push(&invalid);
+            }
+            let report = output_json(mapped(
+                &fixture,
+                &saved,
+                &json!({"schema_revision":1, "fields":[field], "dependencies":dependencies})
+                    .to_string(),
+            ));
+            let result = explanation(&report, &field["observed"]);
+            assert_eq!(result["reason"], "contradicts-declared-value");
+            assert_eq!(
+                result["selectable"], selectable,
+                "dependency variant {variant}"
+            );
+            let before = &report["intent"]["dependencies"][0];
+            assert_eq!(before["side"], "before");
+            assert_eq!(before["state"], "known");
+            assert_eq!(before["edges"], json!([local]));
+            let copy = copy_observation(&fixture, &saved);
+            if selectable {
+                assert_eq!(output_json(copy)["source"]["value"], version);
+            } else {
+                assert_eq!(copy.status.code(), Some(2));
+                assert!(copy.stdout.is_empty());
+                assert_eq!(copy.stderr, b"profiles.edit.invalid-dependencies\n");
+            }
+        }
+    }
+
+    #[test]
+    fn issue37_cr10_unrelated_invalid_dependencies_prevent_copy() {
+        for variant in 0..5 {
+            check_remote_dependency(variant, "2.0");
+        }
+    }
+
+    #[test]
+    fn issue37_cr10_unrelated_dependency_work_limit_preserves_diff() {
+        let fixture = store_fixture();
+        let installation = fixture.directory.path().join("flatpak-system");
+        declare_mapping_settings(&fixture);
+        deploy(&installation, APP, "stable");
+        let saved = capture(
+            &fixture,
+            &installation,
+            "left",
+            &row(APP, "stable", "2.0", "origin"),
+        );
+        let field = mapping_edge(&saved);
+        let endpoint = |key| json!({"revision":pin("other","r1"),"key":key});
+        let dependencies = json!([{"from":endpoint("k0"),"to":endpoint("k1")}]);
+        for entries in [4_900, 5_000] {
+            let mut declaration: Value =
+                serde_json::from_slice(&fs::read(&fixture.input).unwrap()).unwrap();
+            let remote: Vec<_> = (0..entries)
+                .map(|index| json!({"key":format!("k{index}"),"op":"set","value":"1.0"}))
+                .collect();
+            declaration["profiles"].as_array_mut().unwrap().truncate(1);
+            declaration["profiles"]
+                .as_array_mut()
+                .unwrap()
+                .push(revision("other", "r1", Value::Null, &remote));
+            fixture.write(&declaration);
+            let report = output_json(mapped(
+                &fixture,
+                &saved,
+                &json!({"schema_revision":1, "fields":[field], "dependencies":dependencies})
+                    .to_string(),
+            ));
+            let result = explanation(&report, &field["observed"]);
+            let within_limit = entries == 4_900;
+            assert_eq!(result["reason"], "contradicts-declared-value");
+            assert_eq!(result["selectable"], within_limit);
+            let copy = copy_observation(&fixture, &saved);
+            if within_limit {
+                assert_eq!(output_json(copy)["source"]["value"], "2.0");
+            } else {
+                assert_eq!(copy.status.code(), Some(2));
+                assert!(copy.stdout.is_empty());
+                assert_eq!(copy.stderr, b"profiles.preview-too-large\n");
+            }
+        }
+    }
+
     #[test]
     fn issue36_hypothetical_binding_is_not_an_edit_source() {
         let fixture = store_fixture();
@@ -1302,6 +1419,14 @@ mod saved_coverage {
             node in "nodejs[0-9]{1,3}",
         ) {
             check_singleton_probes([&python, &node]);
+        }
+
+        #[test]
+        fn property_edit_dependency_validity_does_not_depend_on_explained_revision(
+            variant in 0u8..5,
+            number in 2u16..200,
+        ) {
+            check_remote_dependency(variant, &format!("{number}.0"));
         }
 
         #[test]

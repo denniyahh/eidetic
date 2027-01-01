@@ -293,6 +293,9 @@ fn compare_observed(
         observations: Vec::new(),
         dependencies: Vec::new(),
     };
+    let dependencies_valid = catalog
+        .as_ref()
+        .is_some_and(|catalog| mapping.dependencies_allow_copy(catalog, screen));
     for side in [
         ObservationSide::Before,
         ObservationSide::After,
@@ -311,7 +314,7 @@ fn compare_observed(
                 pin,
                 &facts,
                 &mapping,
-                &dependencies,
+                dependencies_valid,
                 match side {
                     ObservationSide::Before | ObservationSide::Hypothetical => &intent.before,
                     ObservationSide::After => intent.after.as_ref().expect("after intent exists"),
@@ -333,7 +336,7 @@ fn explain_observation(
     intent: &IntentSide,
     facts: &crate::scan::history::RetainedReport,
     mapping: &Mapping,
-    dependencies: &DependencyEvidence,
+    dependencies_valid: bool,
     historical: &IntentSide,
     safe: &impl Fn(&str) -> bool,
 ) -> Vec<Explanation> {
@@ -345,7 +348,7 @@ fn explain_observation(
     let historically_bound =
         historical.source == "supplied-declaration" && revision == historical.revision.as_ref();
     let evidence = mapping
-        .for_observation(facts, after, revision, dependencies)
+        .for_observation(facts, after, revision, dependencies_valid)
         .expect("intent side has a retained observation");
     let absence: BTreeMap<_, &ScopeFacts> = facts
         .coverage

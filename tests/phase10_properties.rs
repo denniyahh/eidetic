@@ -859,6 +859,66 @@ mod saved_coverage {
     }
 
     #[test]
+    fn issue36_ambiguous_mapping_survives_key_filtering() {
+        let fixture = store_fixture();
+        let installation = fixture.directory.path().join("flatpak-system");
+        declare_mapping_settings(&fixture);
+        deploy(&installation, APP, "stable");
+        let saved = capture(
+            &fixture,
+            &installation,
+            "left",
+            &row(APP, "stable", "2.0", "origin"),
+        );
+        let edge = mapping_edge(&saved);
+        for competing_keys in [false, true] {
+            let mut conflict = edge.clone();
+            if competing_keys {
+                conflict["key"] = json!("competing");
+            } else {
+                conflict["observed"]["field"] = json!("origin");
+            }
+            let unfiltered = output_json(mapped(
+                &fixture,
+                &saved,
+                &json!({
+                    "schema_revision":1,"fields":[edge,conflict],
+                })
+                .to_string(),
+            ));
+            assert_eq!(
+                explanation(&unfiltered, &edge["observed"])["reason"],
+                "mapping-ambiguous"
+            );
+            for (key, expected) in [
+                ("setting", if competing_keys { 1 } else { 2 }),
+                ("competing", usize::from(competing_keys)),
+                ("unrelated", 0),
+            ] {
+                let args = ["--setting", key, "--reason", "mapping-ambiguous"];
+                let mut json_args = args.to_vec();
+                json_args.extend_from_slice(&["--format", "json"]);
+                let report = output_json(compare_mapping(&fixture, &saved, "desired", &json_args));
+                assert_eq!(report["rows"].as_array().unwrap().len(), expected, "{key}");
+                assert_eq!(
+                    report["intent"]["observations"].as_array().unwrap().len(),
+                    expected
+                );
+                assert_eq!(report["counts"]["unaligned"], expected);
+                for row in report["intent"]["observations"].as_array().unwrap() {
+                    assert_eq!(row["reason"], "mapping-ambiguous");
+                    assert!(row.get("declaration_key").is_none());
+                    assert_eq!(row["selectable"], false);
+                }
+                let text = compare_mapping(&fixture, &saved, "desired", &args);
+                assert!(text.status.success());
+                let text = String::from_utf8(text.stdout).unwrap();
+                assert_eq!(text.contains("mapping-ambiguous"), expected > 0);
+            }
+        }
+    }
+
+    #[test]
     fn diff_mapping_parser_bounds_and_shape() {
         let fixture = store_fixture();
         let installation = fixture.directory.path().join("flatpak-system");
@@ -1059,6 +1119,10 @@ mod saved_coverage {
             let result = explanation(&first, observed);
             prop_assert_eq!(&result["selectable"], variant == 0);
             prop_assert_eq!(&result["verdict"], if variant == 0 { "drift" } else { "unknown" });
+            if matches!(variant, 2..=5) {
+                prop_assert_eq!(&result["reason"], "mapping-ambiguous");
+                prop_assert!(result.get("declaration_key").is_none());
+            }
         }
 
         #[test]

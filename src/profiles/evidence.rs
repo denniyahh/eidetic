@@ -322,6 +322,7 @@ impl Mapping {
             fields: BTreeMap::new(),
             keys: BTreeMap::new(),
             relationships: BTreeMap::new(),
+            relationship_keys: BTreeMap::new(),
             alternative_keys: BTreeMap::new(),
             managed: BTreeSet::new(),
             management_counts: BTreeMap::new(),
@@ -333,8 +334,8 @@ impl Mapping {
                 evidence
                     .fields
                     .entry(&edge.observed)
-                    .and_modify(|key| *key = None)
-                    .or_insert(Some(edge.key.as_str()));
+                    .or_default()
+                    .push(&edge.key);
                 evidence
                     .keys
                     .entry(edge.key.as_str())
@@ -351,6 +352,13 @@ impl Mapping {
                     .alternative_keys
                     .entry(edge.key.as_str())
                     .or_default() += 1;
+                for identity in [&edge.expected, &edge.alternative] {
+                    evidence
+                        .relationship_keys
+                        .entry(identity)
+                        .or_default()
+                        .push(&edge.key);
+                }
                 evidence.add(&edge.expected, Relation::Expected(edge));
                 evidence.add(&edge.alternative, Relation::Alternative(edge));
             }
@@ -449,9 +457,10 @@ pub(super) enum Binding<'a> {
 pub(in crate::profiles) struct SideEvidence<'a> {
     observations: BTreeMap<ObservedIdentity, &'a Fact>,
     duplicate_scopes: BTreeSet<(Collector, LiveScope)>,
-    fields: BTreeMap<&'a ObservedIdentity, Option<&'a str>>,
+    fields: BTreeMap<&'a ObservedIdentity, Vec<&'a str>>,
     keys: BTreeMap<&'a str, Option<&'a ObservedIdentity>>,
     relationships: BTreeMap<&'a ObservedIdentity, Relation<'a>>,
+    relationship_keys: BTreeMap<&'a ObservedIdentity, Vec<&'a str>>,
     alternative_keys: BTreeMap<&'a str, usize>,
     managed: BTreeSet<Component<'a>>,
     management_counts: BTreeMap<Component<'a>, usize>,
@@ -511,10 +520,20 @@ impl<'a> SideEvidence<'a> {
         }
     }
 
+    pub(super) fn competing_keys(&self, observation: &ObservedIdentity) -> BTreeSet<String> {
+        self.fields
+            .get(observation)
+            .into_iter()
+            .chain(self.relationship_keys.get(observation))
+            .flatten()
+            .map(|key| (*key).to_owned())
+            .collect()
+    }
+
     fn field_key(&self, observation: &ObservedIdentity) -> Result<Option<&'a str>, ()> {
-        match self.fields.get(observation) {
+        match self.fields.get(observation).map(Vec::as_slice) {
             None => Ok(None),
-            Some(Some(key)) if self.keys[key] == Some(observation) => Ok(Some(key)),
+            Some([key]) if self.keys[key] == Some(observation) => Ok(Some(key)),
             Some(_) => Err(()),
         }
     }
@@ -934,9 +953,10 @@ mod tests {
         let mut evidence = SideEvidence {
             observations: BTreeMap::from([(identity.clone(), &allowed)]),
             duplicate_scopes: BTreeSet::new(),
-            fields: BTreeMap::from([(&identity, Some("compiler"))]),
+            fields: BTreeMap::from([(&identity, vec!["compiler"])]),
             keys: BTreeMap::from([("compiler", Some(&identity))]),
             relationships: BTreeMap::new(),
+            relationship_keys: BTreeMap::new(),
             alternative_keys: BTreeMap::new(),
             managed: BTreeSet::new(),
             management_counts: BTreeMap::new(),
@@ -972,9 +992,10 @@ mod tests {
         let evidence = SideEvidence {
             observations: BTreeMap::from([(identity.clone(), &allowed)]),
             duplicate_scopes: BTreeSet::new(),
-            fields: BTreeMap::from([(&identity, Some("compiler"))]),
+            fields: BTreeMap::from([(&identity, vec!["compiler"])]),
             keys: BTreeMap::from([("compiler", Some(&identity))]),
             relationships: BTreeMap::new(),
+            relationship_keys: BTreeMap::new(),
             alternative_keys: BTreeMap::new(),
             managed: BTreeSet::new(),
             management_counts: BTreeMap::new(),

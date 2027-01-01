@@ -98,6 +98,12 @@ impl Filters {
             .is_none_or(|expected| expected == reason)
     }
 
+    #[cfg(target_os = "linux")]
+    fn explanation_setting_matches(&self, row: &super::Explanation) -> bool {
+        self.setting_matches(Some(&row.setting), row.declaration_key.as_deref())
+            || matches!(&self.setting, Some(Setting::Declared(key)) if row.competing_keys.contains(key))
+    }
+
     fn setting_matches(
         &self,
         #[cfg(target_os = "linux")] observed: Option<&ObservedSetting>,
@@ -487,7 +493,7 @@ impl ObservedReport {
                 let direct_match = filters.setting_matches(Some(&setting), None) && factual_reason;
                 let explanation_match = explanations.get(&setting).is_some_and(|matches| {
                     matches.iter().any(|row| {
-                        filters.setting_matches(Some(&setting), row.declaration_key.as_deref())
+                        filters.explanation_setting_matches(row)
                             && (factual_reason || filters.reason_matches(row.reason.label()))
                     })
                 });
@@ -506,7 +512,7 @@ impl ObservedReport {
             .map(|row| &row.setting)
             .collect();
         intent.observations.retain(|row| {
-            filters.setting_matches(Some(&row.setting), row.declaration_key.as_deref())
+            filters.explanation_setting_matches(row)
                 && (filters.reason_matches(row.reason.label())
                     || matching_facts.contains(&row.setting))
         });
@@ -526,7 +532,13 @@ impl ObservedReport {
                     .observations
                     .iter()
                     .filter(|row| row.side == side)
-                    .filter_map(|row| row.declaration_key.as_deref())
+                    .flat_map(|row| {
+                        row.declaration_key.iter().chain(&row.competing_keys)
+                    })
+                    .filter(|key| {
+                        !matches!(&filters.setting, Some(Setting::Declared(expected)) if *key != expected)
+                    })
+                    .map(String::as_str)
                     .collect();
                 intent_side.entries.retain(|key, _| {
                     referenced.contains(key.as_str())

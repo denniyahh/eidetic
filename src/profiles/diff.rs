@@ -153,6 +153,8 @@ struct Explanation {
     selectable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     declaration_key: Option<String>,
+    #[serde(skip)]
+    competing_keys: BTreeSet<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     origin: Option<RevisionRef>,
 }
@@ -374,6 +376,7 @@ fn explain_observation(
                 reason: IntentReason::HistoricalIntentUnavailable,
                 selectable: false,
                 declaration_key: None,
+                competing_keys: BTreeSet::new(),
                 origin: None,
             };
             if revision.is_none() {
@@ -421,6 +424,7 @@ fn explain_observation(
                 Binding::Ambiguous => {
                     row.source = EvidenceSource::SuppliedMapping;
                     row.reason = IntentReason::MappingAmbiguous;
+                    row.competing_keys = evidence.competing_keys(observed);
                 }
             }
             row

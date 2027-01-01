@@ -1,3 +1,6 @@
+#[path = "edit/impact.rs"]
+mod impact;
+
 use super::input::{
     Declaration, LocalEntry, LocalOperation, RevisionRef, parse_declaration, validate_token,
 };
@@ -5,6 +8,7 @@ use super::resolve::{Catalog, EntryState, ResolveReport, resolve_revision};
 use clap::ValueEnum;
 use serde::Serialize;
 use std::fmt::{self, Write as _};
+use std::path::Path;
 
 const UNSAFE_INPUT: &str = "profiles.unsafe-input";
 
@@ -20,10 +24,57 @@ pub(crate) enum EditOperation {
 pub(super) struct EditRequest<'a> {
     pub operation: EditOperation,
     pub from: Option<&'a str>,
+    pub mapping: Option<&'a Path>,
     pub key: &'a str,
     pub profile: &'a str,
     pub revision: &'a str,
     pub new_revision: &'a str,
+}
+
+impl<'a> EditRequest<'a> {
+    pub(super) fn observation_selector(&self) -> Option<&'a str> {
+        self.from.filter(|selector| {
+            matches!(self.operation, EditOperation::Copy)
+                && (selector.starts_with("id:") || selector.starts_with("baseline:"))
+        })
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Review {
+    pub selection: Option<Selection>,
+    pub dependencies: Dependencies,
+}
+
+#[derive(Default, Serialize)]
+pub(super) struct Dependencies {
+    pub requirements: Vec<Dependency>,
+    pub dependents: Vec<Dependency>,
+}
+
+#[derive(Serialize)]
+pub(super) struct Dependency {
+    pub revision: RevisionRef,
+    pub key: String,
+    pub effective: Effective,
+}
+
+fn evidence_state(endpoints: &[Dependency]) -> &'static str {
+    if endpoints.is_empty() {
+        "unknown"
+    } else {
+        "known"
+    }
+}
+
+impl Dependencies {
+    fn source(&self) -> &'static str {
+        if self.requirements.is_empty() && self.dependents.is_empty() {
+            "unknown"
+        } else {
+            "supplied-mapping"
+        }
+    }
 }
 
 pub(super) struct ProposedEdit {
@@ -43,13 +94,31 @@ pub(super) struct EditPreview {
     before: Setting,
     after: Setting,
     assignments: Vec<Assignment>,
+    dependencies: DependencyPreview,
+    impact: impact::Impact,
 }
 
 #[derive(Serialize)]
-struct Selection {
-    revision: RevisionRef,
-    origin: RevisionRef,
-    value: String,
+pub(super) struct Selection {
+    pub revision: RevisionRef,
+    pub origin: RevisionRef,
+    pub value: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct DependencyPreview {
+    state: &'static str,
+    source: &'static str,
+    requirements_state: &'static str,
+    dependents_state: &'static str,
+    #[serde(flatten)]
+    dependencies: Dependencies,
 }
 
 #[derive(Serialize)]
@@ -64,9 +133,9 @@ struct Setting {
     effective: Effective,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
-enum Effective {
+pub(super) enum Effective {
     Absent,
     Set { value: String, origin: RevisionRef },
     Omitted { origin: RevisionRef },
@@ -76,6 +145,7 @@ pub(super) fn prepare(
     mut declaration: Declaration,
     request: &EditRequest<'_>,
     safe: &impl Fn(&str) -> bool,
+    review: impl FnOnce(&Catalog, &RevisionRef, &mut usize) -> Result<Review, &'static str>,
 ) -> Result<ProposedEdit, &'static str> {
     validate_token(request.key)?;
     let destination = RevisionRef {
@@ -98,19 +168,30 @@ pub(super) fn prepare(
     if catalog.revisions.contains_key(&successor) {
         return Err("profiles.revision-exists");
     }
-    let before = setting(&catalog, &destination, request.key)?;
+    let mut remaining = super::preview::PREVIEW_LIMIT;
+    let base = impact::resolve(&catalog, &destination, &mut remaining)?;
+    let before = setting(&catalog, &base, request.key);
+    let Review {
+        selection,
+        dependencies,
+    } = review(&catalog, &destination, &mut remaining)?;
+    let dependency_source = dependencies.source();
     let (operation, source) = match request.operation {
         EditOperation::Copy | EditOperation::Promote => {
             let selector = request.from.ok_or("profiles.edit.source-required")?;
-            let revision = source_reference(selector)?;
-            revision.validate()?;
-            if !safe_ref(&revision) {
-                return Err(UNSAFE_INPUT);
-            }
-            if matches!(request.operation, EditOperation::Promote) {
-                require_ancestor(&catalog, &revision, &destination)?;
-            }
-            let source = select(&catalog, revision, request.key)?;
+            let source = if let Some(selection) = selection {
+                selection
+            } else {
+                let revision = source_reference(selector)?;
+                revision.validate()?;
+                if !safe_ref(&revision) {
+                    return Err(UNSAFE_INPUT);
+                }
+                if matches!(request.operation, EditOperation::Promote) {
+                    require_ancestor(&catalog, &revision, &destination)?;
+                }
+                select(&catalog, revision, request.key)?
+            };
             (
                 Some(LocalOperation::Set(source.value.clone())),
                 Some(source),
@@ -156,7 +237,9 @@ pub(super) fn prepare(
     declaration.profiles.push(candidate);
     let bytes = serde_json::to_vec(&declaration).map_err(|_| "profiles.output-error")?;
     let checked = Catalog::new(parse_declaration(&bytes)?)?;
-    let after = setting(&checked, &successor, request.key)?;
+    let proposal = impact::resolve(&checked, &successor, &mut remaining)?;
+    let after = setting(&checked, &proposal, request.key);
+    let impact = impact::analyze(&checked, &base, &proposal, request.key, &mut remaining)?;
     Ok(ProposedEdit {
         bytes,
         preview: EditPreview {
@@ -170,6 +253,18 @@ pub(super) fn prepare(
             before,
             after,
             assignments,
+            dependencies: DependencyPreview {
+                state: if dependency_source == "unknown" {
+                    "unknown"
+                } else {
+                    "known"
+                },
+                source: dependency_source,
+                requirements_state: evidence_state(&dependencies.requirements),
+                dependents_state: evidence_state(&dependencies.dependents),
+                dependencies,
+            },
+            impact,
         },
     })
 }
@@ -235,39 +330,42 @@ fn screen_declaration(
 
 /// Select one effective declared set from the fully screened catalog.
 fn select(catalog: &Catalog, revision: RevisionRef, key: &str) -> Result<Selection, &'static str> {
-    match effective(resolve_revision(catalog, &revision)?, key) {
+    match effective(&resolve_revision(catalog, &revision)?, key) {
         Effective::Set { value, origin } => Ok(Selection {
             revision,
             origin,
             value,
+            capture_id: None,
+            target_id: None,
+            evidence: None,
         }),
         _ => Err("profiles.edit.unselectable"),
     }
 }
 
-fn effective(report: ResolveReport, key: &str) -> Effective {
-    let Some(entry) = report.entries.into_iter().find(|entry| entry.key == key) else {
+fn effective(report: &ResolveReport, key: &str) -> Effective {
+    let Some(entry) = report.entries.iter().find(|entry| entry.key == key) else {
         return Effective::Absent;
     };
-    match entry.state {
+    match &entry.state {
         EntryState::Set { value } => Effective::Set {
-            value,
-            origin: entry.origin,
+            value: value.clone(),
+            origin: entry.origin.clone(),
         },
         EntryState::Omitted => Effective::Omitted {
-            origin: entry.origin,
+            origin: entry.origin.clone(),
         },
     }
 }
 
-fn setting(catalog: &Catalog, revision: &RevisionRef, key: &str) -> Result<Setting, &'static str> {
-    let effective = effective(resolve_revision(catalog, revision)?, key);
-    let local = catalog.revisions[revision]
+fn setting(catalog: &Catalog, report: &ResolveReport, key: &str) -> Setting {
+    let effective = effective(report, key);
+    let local = catalog.revisions[&report.revision]
         .entries
         .iter()
         .find(|entry| entry.key == key)
         .cloned();
-    Ok(Setting { local, effective })
+    Setting { local, effective }
 }
 
 impl EditPreview {
@@ -286,12 +384,39 @@ impl EditPreview {
                 source.revision, source.value, source.origin
             );
         }
+        if let Some(source) = &self.source
+            && let (Some(id), Some(target), Some(evidence)) =
+                (&source.capture_id, &source.target_id, source.evidence)
+        {
+            let _ = writeln!(text, "Capture: id:{id} at target {target} ({evidence})");
+        }
         let _ = writeln!(text, "Before: {}", self.before);
         let _ = writeln!(text, "After: {}", self.after);
         text.push_str("Unchanged assignments:\n");
         for target in &self.assignments {
             let _ = writeln!(text, "  {}: {}", target.target_id, target.assignment);
         }
+        let _ = writeln!(
+            text,
+            "Dependencies: {} ({})",
+            self.dependencies.state, self.dependencies.source
+        );
+        for (direction, endpoints) in [
+            ("requires", &self.dependencies.dependencies.requirements),
+            ("required by", &self.dependencies.dependencies.dependents),
+        ] {
+            if endpoints.is_empty() {
+                let _ = writeln!(text, "  {direction}: unknown");
+            }
+            for endpoint in endpoints {
+                let _ = writeln!(
+                    text,
+                    "  {direction} {} {}: {}",
+                    endpoint.revision, endpoint.key, endpoint.effective
+                );
+            }
+        }
+        self.impact.render_text(&mut text);
         text
     }
 }
@@ -305,7 +430,13 @@ impl fmt::Display for Setting {
             None => output.write_str("absent")?,
         }
         output.write_str(" | effective ")?;
-        match &self.effective {
+        self.effective.fmt(output)
+    }
+}
+
+impl fmt::Display for Effective {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
             Effective::Absent => output.write_str("absent"),
             Effective::Set { value, origin } => write!(output, "set {value} (origin {origin})"),
             Effective::Omitted { origin } => write!(output, "omitted (origin {origin})"),
@@ -322,6 +453,7 @@ mod tests {
         EditRequest {
             operation: EditOperation::Copy,
             from: Some("revision:source/r1"),
+            mapping: None,
             key: "compiler",
             profile: "dest",
             revision: "r1",
@@ -349,9 +481,11 @@ mod tests {
             ]
         });
         let declaration = parse_declaration(&serde_json::to_vec(&input).unwrap()).unwrap();
-        let proposal = prepare(declaration, &copy_request(), &|_| true)
-            .ok()
-            .unwrap();
+        let proposal = prepare(declaration, &copy_request(), &|_| true, |_, _, _| {
+            Ok(Review::default())
+        })
+        .ok()
+        .unwrap();
         let output: Value = serde_json::from_slice(&proposal.bytes).unwrap();
         let profiles = output["profiles"].as_array().unwrap();
         assert_eq!(profiles.len(), 3);
@@ -382,10 +516,18 @@ mod tests {
         request.profile = "source";
         let bytes = serde_json::to_vec(&input).unwrap();
         let declaration = parse_declaration(&bytes).unwrap();
-        assert!(prepare(declaration, &request, &|_| true).is_ok());
+        assert!(
+            prepare(declaration, &request, &|_| true, |_, _, _| Ok(
+                Review::default()
+            ))
+            .is_ok()
+        );
         let declaration = parse_declaration(&bytes).unwrap();
         assert_eq!(
-            prepare(declaration, &copy_request(), &|_| true).err(),
+            prepare(declaration, &copy_request(), &|_| true, |_, _, _| Ok(
+                Review::default()
+            ))
+            .err(),
             Some("profiles.input-too-large")
         );
     }

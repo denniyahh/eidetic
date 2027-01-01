@@ -6,7 +6,7 @@ mod resolve;
 
 use crate::cli::{DiffArgs, ProfilesAction, ProfilesFormat};
 use input::RevisionRef;
-use preview::{PreviewReport, preview_updates};
+use preview::{PreviewReport, preview_report};
 use resolve::{Catalog, EntryState, ResolveReport, TargetReport, resolve_revision, resolve_target};
 use serde::Serialize;
 use std::fmt::Write as _;
@@ -96,13 +96,17 @@ pub(crate) fn run(action: ProfilesAction) -> Result<(), &'static str> {
         ProfilesAction::Edit(args) => {
             let sanitizer = crate::sanitizer::Sanitizer::new();
             let safe = |token: &str| screen_profile_token(&sanitizer, token, "profiles/edit");
-            if !safe(&args.input.to_string_lossy()) {
+            if std::iter::once(args.input.as_path())
+                .chain(args.mapping.as_deref())
+                .any(|path| !safe(&path.to_string_lossy()))
+            {
                 return Err("profiles.unsafe-input");
             }
             let declaration = input::read_declaration(&args.input)?;
             let request = edit::EditRequest {
                 operation: args.operation,
                 from: args.from.as_deref(),
+                mapping: args.mapping.as_deref(),
                 key: &args.key,
                 profile: &args.profile,
                 revision: &args.revision,
@@ -111,7 +115,31 @@ pub(crate) fn run(action: ProfilesAction) -> Result<(), &'static str> {
             let edit::ProposedEdit {
                 preview,
                 bytes: _bytes,
-            } = edit::prepare(declaration, &request, &safe)?;
+            } = edit::prepare(
+                declaration,
+                &request,
+                &safe,
+                |catalog, destination, remaining| {
+                    #[cfg(target_os = "linux")]
+                    {
+                        diff::evidence::review_edit(
+                            catalog,
+                            &request,
+                            destination,
+                            &safe,
+                            remaining,
+                        )
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        let _ = (catalog, destination, remaining);
+                        if request.mapping.is_some() || request.observation_selector().is_some() {
+                            return Err("history.unsupported");
+                        }
+                        Ok(edit::Review::default())
+                    }
+                },
+            )?;
             match args.format {
                 ProfilesFormat::Text => preview.render_text(),
                 ProfilesFormat::Json => render_json(&preview)?,
@@ -166,7 +194,7 @@ pub(crate) fn run(action: ProfilesAction) -> Result<(), &'static str> {
             pinned.validate()?;
             proposed.validate()?;
             let catalog = Catalog::new(input::read_declaration(&input)?)?;
-            let report = preview_updates(&catalog, &pinned, &proposed)?;
+            let report = preview_report(&catalog, &pinned, &proposed)?;
             match format {
                 ProfilesFormat::Text => render_preview_text(&report),
                 ProfilesFormat::Json => render_json(&report)?,

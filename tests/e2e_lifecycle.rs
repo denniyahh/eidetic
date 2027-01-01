@@ -18050,6 +18050,163 @@ fn profiles_edit_help(root: &Path) -> String {
     String::from_utf8(help.stdout).unwrap()
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn test_profiles_edit_cli_observation() {
+    use serde_json::{Value, json};
+
+    let fixture = scan_root();
+    let root = fixture.path();
+    let directory = format!("rustup/toolchains/{DIFF_TOOLCHAIN}/bin");
+    scan_fake(
+        root,
+        &directory,
+        "rustc",
+        &scan_print("rustc 1.90.0 (0000000 2026-01-01)"),
+    );
+    let help = profiles_edit_help(root);
+    assert!(
+        help.contains("--mapping") && help.contains("baseline:NAME") && help.contains("id:ID"),
+        "profiles edit help must advertise explicit mapping and stored observation selectors"
+    );
+
+    let pin = preview_ref("base", "r1");
+    let mut declaration = history_pin_declaration("base", "r1");
+    declaration["profiles"][0]["entries"] = json!([
+        {"key":"compiler","op":"set","value":"1.24.0"},
+        {"key":"runtime","op":"set","value":"enabled"}
+    ]);
+    write_preview_fixture(root, &declaration);
+    let capture = save_diff_runtime(root, "workstation");
+    let selector = capture["saved"]["reference"].as_str().unwrap();
+    let baseline = history_baseline(root, "reviewed", selector);
+    assert!(baseline.status.success(), "{}", outputs(&baseline));
+    // The inventory captures files and directories. The scan fixture also
+    // creates a home/bin symlink that points to a directory.
+    fs::remove_file(root.join("private-marker-home/bin")).unwrap();
+    let target = json!({"kind":"declared","target_id":"workstation",
+        "profile_id":"base","revision_id":"r1"});
+    let field = json!({"capture_id":capture["saved"]["id"],"target":target,
+        "revision":pin,"key":"compiler","observed":diff_runtime_identity(DIFF_TOOLCHAIN)});
+    let edge = json!({"from":{"revision":pin,"key":"compiler"},
+        "to":{"revision":pin,"key":"runtime"}});
+    let mapping = json!({"schema_revision":1,"fields":[field],"dependencies":[edge]});
+    let run = |source, mapping: &Value, format| {
+        fs::write(root.join("mapping.json"), mapping.to_string()).unwrap();
+        let inventory = diff_inventory(root);
+        let mut command = profiles_edit_command(root, "copy", "base", "r1");
+        command.args([
+            "--from",
+            source,
+            "--mapping",
+            "mapping.json",
+            "--format",
+            format,
+        ]);
+        let output = bounded_fixture_output(command);
+        assert!(
+            diff_inventory(root) == inventory,
+            "observed preview changed the fixture"
+        );
+        output
+    };
+    let mut missing = profiles_edit_command(root, "copy", "base", "r1");
+    missing.args(["--from", selector, "--format", "json"]);
+    assert_profiles_error(
+        bounded_fixture_output(missing),
+        "profiles.edit.mapping-required",
+    );
+    let report = preview_json(run(selector, &mapping, "json"));
+    assert_eq!(
+        preview_json(run("baseline:reviewed", &mapping, "json")),
+        report
+    );
+    assert_eq!(report["source"]["capture_id"], capture["saved"]["id"]);
+    assert_eq!(report["source"]["value"], "1.90.0");
+    assert_eq!(report["before"]["effective"]["origin"], pin);
+    assert_eq!(
+        report["after"]["effective"]["origin"],
+        preview_ref("base", "next")
+    );
+    assert_eq!(report["dependencies"]["state"], "known");
+    let text = run(selector, &mapping, "text");
+    assert!(text.status.success(), "{}", outputs(&text));
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains(&format!(
+        "Capture: {selector} at target workstation (supplied-mapping)"
+    )));
+    assert!(text.contains("requires base/r1 runtime: set enabled (origin base/r1)"));
+
+    let mut changed = mapping.clone();
+    changed["dependencies"] = json!([]);
+    let unknown = preview_json(run(selector, &changed, "json"));
+    assert_eq!(unknown["dependencies"]["state"], "unknown");
+    assert_eq!(unknown["source"], report["source"]);
+    assert_eq!(unknown["after"], report["after"]);
+
+    let mut wrong_slot = field.clone();
+    wrong_slot["observed"]["slot"] = json!("wrong");
+    for fields in [json!([]), json!([wrong_slot]), json!([field, field])] {
+        let mut changed = mapping.clone();
+        changed["fields"] = fields;
+        let output = run(selector, &changed, "json");
+        assert!(!output.status.success(), "{}", outputs(&output));
+        assert!(output.stdout.is_empty());
+    }
+
+    let install_version = |version: &str| {
+        scan_file(
+            root,
+            &format!("homebrew/Cellar/example-tool/{version}/INSTALL_RECEIPT.json"),
+            r#"{"installed_on_request":true,"source":{"tap":"example/tap"}}"#,
+        );
+    };
+    let capture_brew = || -> Value {
+        serde_json::from_str(&scan_stdout(
+            root,
+            &[
+                "--include",
+                "homebrew",
+                "--save",
+                "--profile-input",
+                root.join("intent.json").to_str().unwrap(),
+                "--target",
+                "workstation",
+                "--format",
+                "json",
+            ],
+        ))
+        .unwrap()
+    };
+    let brew_mapping = |capture: &Value| {
+        let mut mapping = mapping.clone();
+        mapping["fields"][0]["capture_id"] = capture["saved"]["id"].clone();
+        mapping["fields"][0]["observed"] = json!({
+            "target":"this-machine","collector":"homebrew","scope":"system","class":"development-tools",
+            "name":"example-tool","slot":null,"field":"versions",
+        });
+        mapping
+    };
+    install_version("1.2.0");
+    let single = capture_brew();
+    let adopted = preview_json(run(
+        single["saved"]["reference"].as_str().unwrap(),
+        &brew_mapping(&single),
+        "json",
+    ));
+    assert_eq!(adopted["source"]["value"], "1.2.0");
+    install_version("1.3.0");
+    let multiple = capture_brew();
+    assert_profiles_error(
+        run(
+            multiple["saved"]["reference"].as_str().unwrap(),
+            &brew_mapping(&multiple),
+            "json",
+        ),
+        "profiles.edit.unselectable",
+    );
+}
+
 #[test]
 fn test_profiles_edit_cli_revert_omit() {
     use serde_json::{Value, json};
@@ -18283,4 +18440,115 @@ fn test_profiles_edit_cli_promote() {
     changed["profiles"][3]["parent"] = preview_ref("shared", "missing");
     write_preview_fixture(root, &changed);
     assert_profiles_error(run("shared", "r1", &json_args), "profiles.unknown-revision");
+}
+
+#[test]
+fn test_profiles_edit_cli_linked_impact() {
+    use serde_json::{Value, json};
+
+    let fixture = diff_fixture();
+    let root = fixture.path();
+    let shared = preview_ref("shared", "r1");
+    let middle = preview_ref("middle", "r1");
+    let conflict = preview_ref("conflict", "r1");
+    let copy = preview_ref("copy", "r1");
+    let setup = |value| json!([{"key":"compiler","op":"set","value":value}]);
+    let mut declaration = json!({"profiles":[
+        preview_revision("shared", "r1", Value::Null, setup("gcc")),
+        preview_revision("middle", "r1", shared.clone(), json!([])),
+        preview_revision("conflict", "r1", shared.clone(), setup("pcc")),
+        preview_revision("blocked", "r1", conflict.clone(), json!([])),
+        preview_revision("source", "r1", middle.clone(), setup("clang")),
+        preview_revision("grandchild", "r1", middle.clone(), setup("pcc")),
+        preview_revision("copy", "r1", Value::Null, setup("gcc"))
+    ],"targets":[
+        {"target_id":"direct","kind":"vm","assignment":shared},
+        {"target_id":"local","kind":"vm","assignment":conflict},
+        {"target_id":"blocked","kind":"vm","assignment":preview_ref("blocked","r1")},
+        {"target_id":"grandchild","kind":"vm","assignment":preview_ref("grandchild","r1")},
+        {"target_id":"independent","kind":"vm","assignment":copy}
+    ]});
+    let run = |declaration: &Value, format| {
+        write_preview_fixture(root, declaration);
+        let inventory = diff_inventory(root);
+        let mut command = profiles_edit_command(root, "promote", "shared", "r1");
+        command.args(["--from", "revision:source/r1", "--format", format]);
+        let output = bounded_fixture_output(command);
+        assert!(
+            diff_inventory(root) == inventory,
+            "impact preview changed the fixture"
+        );
+        output
+    };
+    let report = preview_json(run(&declaration, "json"));
+    assert!(
+        report["impact"].is_object(),
+        "edit JSON must expose hypothetical linked impact separately from unchanged assignments"
+    );
+    let targets = |report: &Value, id| {
+        report["impact"]["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|target| target["target_id"] == id)
+            .cloned()
+    };
+    assert_eq!(targets(&report, "direct").unwrap()["assignment"], shared);
+    assert_eq!(
+        targets(&report, "local").unwrap()["disposition"],
+        "conflict"
+    );
+    assert_eq!(
+        targets(&report, "blocked").unwrap()["disposition"],
+        "blocked"
+    );
+    let grandchild = targets(&report, "grandchild").unwrap();
+    assert_eq!(grandchild["disposition"], "conflict");
+    assert_eq!(
+        grandchild["path"],
+        json!([shared, middle, preview_ref("grandchild", "r1")])
+    );
+    assert!(grandchild["candidate"].is_null());
+    assert!(targets(&report, "independent").is_none());
+    assert!(
+        report["assignments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|target| target["target_id"] == "independent" && target["assignment"] == copy)
+    );
+    let text = run(&declaration, "text");
+    assert!(text.status.success(), "{}", outputs(&text));
+    let text = String::from_utf8(text.stdout).unwrap();
+    for label in [
+        "Unchanged assignments",
+        "Hypothetical",
+        "conflict",
+        "blocked",
+    ] {
+        assert!(text.contains(label), "missing {label}");
+    }
+
+    declaration["profiles"][5]["entries"] = json!([]);
+    let inherited = preview_json(run(&declaration, "json"));
+    let grandchild = targets(&inherited, "grandchild").unwrap();
+    assert_eq!(grandchild["disposition"], "inherit_proposed");
+    assert_eq!(
+        grandchild["candidate"],
+        json!({
+            "state":"set","value":"clang","origin":preview_ref("shared","next")
+        })
+    );
+    assert_eq!(inherited["assignments"], report["assignments"]);
+
+    let mut parent = middle;
+    for index in 0..145 {
+        let profile = format!("deep-{index}");
+        declaration["profiles"]
+            .as_array_mut()
+            .unwrap()
+            .push(preview_revision(&profile, "r1", parent, json!([])));
+        parent = preview_ref(&profile, "r1");
+    }
+    assert_profiles_error(run(&declaration, "json"), "profiles.preview-too-large");
 }

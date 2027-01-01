@@ -1,6 +1,8 @@
+use super::super::edit::{Dependencies, Dependency, EditRequest, Effective, Review, Selection};
 use super::super::input::{
     LocalOperation, RevisionRef, named_object, named_objects, read_named_file, validate_token,
 };
+use super::super::preview::charge;
 use super::super::resolve::Catalog;
 use crate::records::live::{
     Collector, IdRule, ItemClass, LiveKey, LiveScope, LiveTarget, PresenceKind,
@@ -241,8 +243,8 @@ impl Mapping {
         let token = |text: &str| validate_token(text).is_ok() && screen(text);
         let revision = |pin: &RevisionRef| token(&pin.profile_id) && token(&pin.revision_id);
         let binding = |id: &str, target: &Target, pin: &RevisionRef| {
-            // Capture IDs are random store identifiers. Supplied IDs are only
-            // used for lookup and are never rendered.
+            // Supplied IDs are used only for lookup. Reports use the ID
+            // returned by the checked history reader.
             id.len() == 24
                 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
                 && revision(pin)
@@ -360,39 +362,50 @@ impl Mapping {
         revision: Option<&RevisionRef>,
         safe: &impl Fn(&str) -> bool,
     ) -> Result<DependencyEvidence, &'static str> {
-        let mut edges = BTreeMap::new();
-        let mut invalid = false;
-        let mut checked = BTreeMap::new();
-        let mut work = 10_000usize;
-        if let Some((catalog, revision)) = catalog.zip(revision) {
-            for edge in &self.dependencies {
-                if &edge.from.revision != revision && &edge.to.revision != revision {
-                    continue;
-                }
-                for endpoint in [&edge.from, &edge.to] {
-                    if let std::collections::btree_map::Entry::Vacant(entry) =
-                        checked.entry(endpoint)
-                    {
-                        entry.insert(endpoint.exists(catalog, safe, &mut work)?);
-                    }
-                    invalid |= !checked[endpoint];
-                }
-                invalid |= edge.from == edge.to
-                    || edges.contains_key(&(&edge.to, &edge.from))
-                    || edges.insert((&edge.from, &edge.to), edge).is_some();
+        let Some((catalog, revision)) = catalog.zip(revision) else {
+            return Ok(DependencyEvidence::new(Vec::new(), false));
+        };
+        let checked = self.check_dependencies(
+            catalog,
+            safe,
+            self.dependencies
+                .iter()
+                .filter(|edge| &edge.from.revision == revision || &edge.to.revision == revision),
+            &mut 10_000,
+            false,
+        )?;
+        Ok(checked.evidence())
+    }
+
+    fn check_dependencies<'a>(
+        &'a self,
+        catalog: &Catalog,
+        safe: &impl Fn(&str) -> bool,
+        candidates: impl Iterator<Item = &'a DependencyEdge>,
+        work: &mut usize,
+        edit: bool,
+    ) -> Result<CheckedDependencies<'a>, &'static str> {
+        let mut checked = CheckedDependencies::default();
+        let mut pairs = BTreeSet::new();
+        for edge in candidates {
+            if edit {
+                charge(work, 1)?;
             }
+            for endpoint in [&edge.from, &edge.to] {
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    checked.settings.entry(endpoint)
+                {
+                    let found = endpoint.lookup(catalog, safe, work, edit)?;
+                    entry.insert(found);
+                }
+                checked.invalid |= checked.settings[endpoint].is_none();
+            }
+            checked.invalid |= edge.from == edge.to
+                || pairs.contains(&(&edge.to, &edge.from))
+                || !pairs.insert((&edge.from, &edge.to));
         }
-        let known = !invalid && !edges.is_empty();
-        Ok(DependencyEvidence {
-            state: if known { "known" } else { "unknown" },
-            source: if known { "supplied-mapping" } else { "unknown" },
-            edges: if known {
-                edges.into_values().cloned().collect()
-            } else {
-                Vec::new()
-            },
-            invalid,
-        })
+        checked.edges = pairs;
+        Ok(checked)
     }
 }
 
@@ -622,38 +635,200 @@ pub(in crate::profiles) struct DependencyEvidence {
 }
 
 impl DependencyEvidence {
+    fn new(edges: Vec<DependencyEdge>, invalid: bool) -> Self {
+        let known = !invalid && !edges.is_empty();
+        Self {
+            state: if known { "known" } else { "unknown" },
+            source: if known { "supplied-mapping" } else { "unknown" },
+            edges,
+            invalid,
+        }
+    }
+
     pub(in crate::profiles) fn edges(&self) -> impl Iterator<Item = (&Endpoint, &Endpoint)> {
         self.edges.iter().map(|edge| (&edge.from, &edge.to))
     }
 }
 
+#[derive(Default)]
+struct CheckedDependencies<'a> {
+    edges: BTreeSet<(&'a Endpoint, &'a Endpoint)>,
+    settings: BTreeMap<&'a Endpoint, Option<Effective>>,
+    invalid: bool,
+}
+
+impl CheckedDependencies<'_> {
+    fn evidence(&self) -> DependencyEvidence {
+        let edges = self.edges.iter().map(|&(from, to)| DependencyEdge {
+            from: from.clone(),
+            to: to.clone(),
+        });
+        DependencyEvidence::new(
+            if self.invalid {
+                Vec::new()
+            } else {
+                edges.collect()
+            },
+            self.invalid,
+        )
+    }
+
+    fn related(&self, start: &Endpoint, work: &mut usize) -> Result<Dependencies, &'static str> {
+        let mut requirements = BTreeMap::<_, Vec<_>>::new();
+        let mut dependents = BTreeMap::<_, Vec<_>>::new();
+        for &(from, to) in &self.edges {
+            requirements.entry(from).or_default().push(to);
+            dependents.entry(to).or_default().push(from);
+        }
+        let reachable = |graph: BTreeMap<&Endpoint, Vec<&Endpoint>>,
+                         work: &mut usize|
+         -> Result<Vec<Dependency>, &'static str> {
+            let mut visited = BTreeSet::from([start]);
+            let mut pending = vec![start];
+            while let Some(endpoint) = pending.pop() {
+                for &next in graph.get(endpoint).into_iter().flatten() {
+                    charge(work, 1)?;
+                    if visited.insert(next) {
+                        pending.push(next);
+                    }
+                }
+            }
+            visited.remove(start);
+            Ok(visited
+                .into_iter()
+                .map(|endpoint| Dependency {
+                    revision: endpoint.revision.clone(),
+                    key: endpoint.key.clone(),
+                    effective: self.settings[endpoint]
+                        .as_ref()
+                        .expect("validated endpoint")
+                        .clone(),
+                })
+                .collect())
+        };
+        Ok(Dependencies {
+            requirements: reachable(requirements, work)?,
+            dependents: reachable(dependents, work)?,
+        })
+    }
+}
+
 impl Endpoint {
-    fn exists(
+    fn lookup(
         &self,
         catalog: &Catalog,
         safe: &impl Fn(&str) -> bool,
         work: &mut usize,
-    ) -> Result<bool, &'static str> {
+        edit: bool,
+    ) -> Result<Option<Effective>, &'static str> {
         let mut next = Some(&self.revision);
         while let Some(pin) = next {
             let Some(profile) = catalog.revisions.get(pin) else {
                 break;
             };
-            *work = work
-                .checked_sub(1 + profile.entries.len())
-                .ok_or(TOO_LARGE)?;
+            charge(work, 1 + profile.entries.len())
+                .map_err(|error| if edit { error } else { TOO_LARGE })?;
             if let Some(entry) = profile.entries.iter().find(|entry| entry.key == self.key) {
-                return Ok(safe(&pin.profile_id)
-                    && safe(&pin.revision_id)
-                    && match &entry.operation {
-                        LocalOperation::Set(value) => safe(value),
-                        LocalOperation::Omit => true,
-                    });
+                if !safe(&pin.profile_id) || !safe(&pin.revision_id) {
+                    return Ok(None);
+                }
+                let origin = pin.clone();
+                return Ok(match &entry.operation {
+                    LocalOperation::Set(value) if safe(value) => Some(Effective::Set {
+                        value: value.clone(),
+                        origin,
+                    }),
+                    LocalOperation::Omit => Some(Effective::Omitted { origin }),
+                    _ => None,
+                });
             }
             next = profile.parent.as_ref();
         }
-        Ok(false)
+        Ok(None)
     }
+}
+
+pub(in crate::profiles) fn review_edit(
+    catalog: &Catalog,
+    request: &EditRequest<'_>,
+    destination: &RevisionRef,
+    safe: &impl Fn(&str) -> bool,
+    work: &mut usize,
+) -> Result<Review, &'static str> {
+    let selector = request.observation_selector();
+    let Some(path) = request.mapping else {
+        return if selector.is_some() {
+            Err("profiles.edit.mapping-required")
+        } else {
+            Ok(Review::default())
+        };
+    };
+    let mapping = Mapping::read(path, safe)?;
+    let checked =
+        mapping.check_dependencies(catalog, safe, mapping.dependencies.iter(), work, true)?;
+    if checked.invalid {
+        return Err("profiles.edit.invalid-dependencies");
+    }
+    let key = request.key.to_owned();
+    let dependencies = checked.related(
+        &Endpoint {
+            revision: destination.clone(),
+            key: key.clone(),
+        },
+        work,
+    )?;
+    let selection = if let Some(selector) = selector {
+        let report = crate::scan::history::read_observations(selector, None)?;
+        let capture = &report.before;
+        let Target::Declared {
+            target_id,
+            profile_id,
+            revision_id,
+        } = capture.target.as_ref()
+        else {
+            return Err("profiles.edit.unselectable");
+        };
+        let revision = RevisionRef {
+            profile_id: profile_id.clone(),
+            revision_id: revision_id.clone(),
+        };
+        let endpoint = Endpoint {
+            revision: revision.clone(),
+            key,
+        };
+        let Some(Effective::Set { origin, .. }) = endpoint.lookup(catalog, safe, work, true)?
+        else {
+            return Err("profiles.edit.unselectable");
+        };
+        let evidence = mapping
+            .for_observation(&report, false, Some(&revision), &checked.evidence())
+            .ok_or("profiles.edit.unselectable")?;
+        let value = evidence
+            .select_scalar(request.key, safe)
+            .ok_or("profiles.edit.unselectable")?;
+        if ![target_id, profile_id, revision_id]
+            .into_iter()
+            .all(|token| safe(token))
+        {
+            return Err("profiles.edit.unselectable");
+        }
+        // The history reader validates the store-generated ID against its
+        // catalog. It is an opaque identifier, which can look like a secret.
+        Some(Selection {
+            revision,
+            origin,
+            value: value.into(),
+            capture_id: Some(capture.id.to_string()),
+            target_id: Some(target_id.clone()),
+            evidence: Some("supplied-mapping"),
+        })
+    } else {
+        None
+    };
+    Ok(Review {
+        selection,
+        dependencies,
+    })
 }
 
 #[cfg(test)]

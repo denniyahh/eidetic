@@ -210,9 +210,12 @@ pub struct ProfilesEditArgs {
     /// Path to the JSON declaration
     #[arg(long)]
     pub input: PathBuf,
+    /// Path to optional JSON mapping evidence
+    #[arg(long, value_name = "FILE")]
+    pub mapping: Option<PathBuf>,
     #[arg(long, value_enum)]
     pub(crate) operation: EditOperation,
-    /// Exact source in revision:PROFILE/REVISION form
+    /// Exact source: revision:PROFILE/REVISION, id:ID or baseline:NAME
     #[arg(long)]
     pub from: Option<String>,
     /// Exact declaration key

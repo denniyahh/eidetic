@@ -29,10 +29,26 @@ pub enum Commands {
     Taxonomy(TaxonomyCommands),
     /// Inspect declared profile intent
     Profiles(ProfilesCommands),
+    /// Compare declared intent without collecting new data
+    Diff(DiffArgs),
     /// Inventory this machine. Print only unless --save is requested
     Scan(ScanArgs),
     /// Inspect saved local observations
     History(HistoryCommands),
+}
+
+#[derive(Args, Debug)]
+pub struct DiffArgs {
+    /// First exact revision (revision:PROFILE/REVISION)
+    pub before: String,
+    /// Second exact revision (revision:PROFILE/REVISION)
+    pub after: String,
+    /// Path to the JSON declaration
+    #[arg(long, value_name = "FILE")]
+    pub input: PathBuf,
+    /// Output format
+    #[arg(long, value_enum, default_value = "text")]
+    pub format: ProfilesFormat,
 }
 
 #[derive(Args, Debug)]

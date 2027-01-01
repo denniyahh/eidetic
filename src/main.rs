@@ -66,8 +66,40 @@ fn missing_proposal_remote(pr: bool, remote: Option<&str>) -> bool {
     pr && remote.is_none_or(str::is_empty)
 }
 
+fn parse_cli() -> cli::Cli {
+    let mut arguments = std::env::args_os().skip(1);
+    let first = arguments.next();
+    let command = if first.as_deref().is_some_and(|arg| arg == "help") {
+        arguments.next()
+    } else {
+        first
+    };
+    let private_args = match command.as_deref() {
+        Some(arg) if arg == "diff" => Some("diff.invalid-arguments"),
+        Some(arg)
+            if arg == "profiles"
+                && arguments.next().as_deref().is_some_and(|arg| arg == "edit") =>
+        {
+            Some("profiles.edit.invalid-arguments")
+        }
+        _ => None,
+    };
+    match cli::Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            if let Some(diagnostic) = private_args
+                && error.use_stderr()
+            {
+                eprintln!("{diagnostic}");
+                std::process::exit(EXIT_HARD_FAILURE);
+            }
+            error.exit()
+        }
+    }
+}
+
 fn main() {
-    let args = cli::Cli::parse();
+    let args = parse_cli();
 
     match args.command {
         cli::Commands::History(command) => {
@@ -78,6 +110,12 @@ fn main() {
         }
         cli::Commands::Profiles(command) => {
             if let Err(error) = profiles::run(command.action) {
+                eprintln!("{error}");
+                std::process::exit(EXIT_HARD_FAILURE);
+            }
+        }
+        cli::Commands::Diff(args) => {
+            if let Err(error) = profiles::run_diff(args) {
                 eprintln!("{error}");
                 std::process::exit(EXIT_HARD_FAILURE);
             }

@@ -1,14 +1,35 @@
+mod diff;
 mod input;
 mod preview;
 mod resolve;
 
-use crate::cli::{ProfilesAction, ProfilesFormat};
+use crate::cli::{DiffArgs, ProfilesAction, ProfilesFormat};
 use input::RevisionRef;
 use preview::{PreviewReport, preview_updates};
 use resolve::{Catalog, EntryState, ResolveReport, TargetReport, resolve_revision, resolve_target};
 use serde::Serialize;
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
+use std::path::Path;
+
+pub(crate) fn run_diff(args: DiffArgs) -> Result<(), &'static str> {
+    let sanitizer = crate::sanitizer::Sanitizer::new();
+    let safe = |token: &str| {
+        sanitizer
+            .scan_bytes(token.as_bytes(), Path::new("profiles/diff"))
+            .is_none()
+    };
+    let report = diff::compare(&args.input, &args.before, &args.after, &safe)?;
+    let rendered = match args.format {
+        ProfilesFormat::Text => report.render_text(),
+        ProfilesFormat::Json => render_json(&report).map_err(|_| "diff.output-error")?,
+    };
+    let mut stdout = io::stdout().lock();
+    stdout
+        .write_all(rendered.as_bytes())
+        .and_then(|()| stdout.flush())
+        .map_err(|_| "diff.output-error")
+}
 
 #[cfg(target_os = "linux")]
 pub(crate) struct HistoryPin {

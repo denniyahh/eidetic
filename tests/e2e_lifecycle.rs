@@ -18013,6 +18013,14 @@ fn test_profiles_edit_cli_copy() {
     fs::write(root.join("intent.json"), br#"{"profiles":[[]]}"#).unwrap();
     assert_profiles_error(run("json"), "profiles.invalid-input");
 
+    let mut unselectable = declaration.clone();
+    unselectable["profiles"][0]["entries"][0] = json!({"key":"compiler","op":"omit"});
+    write_preview_fixture(root, &unselectable);
+    assert_profiles_error(run("json"), "profiles.edit.unselectable");
+    unselectable["profiles"][0]["entries"] = json!([]);
+    write_preview_fixture(root, &unselectable);
+    assert_profiles_error(run("json"), "profiles.edit.unselectable");
+
     let marker = ["ghp_", "Aa0123456789Bb0123456789Cc0123456789"].concat();
     for path in [
         "/profiles/0/entries/0/value",
@@ -18254,6 +18262,10 @@ fn test_profiles_edit_cli_promote() {
     assert_profiles_error(
         run("shared", "r1", &["--from", "target:private-marker"]),
         "profiles.edit.invalid-source",
+    );
+    assert_profiles_error(
+        run("shared", "r1", &["--from", "revision:leaf/r1/other"]),
+        "profiles.invalid-input",
     );
 
     let mut changed = declaration;

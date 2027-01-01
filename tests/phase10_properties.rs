@@ -1071,3 +1071,85 @@ proptest! {
         prop_assert_eq!(prepared_edit(&input, &request).err(), Some("profiles.cycle"));
     }
 }
+
+proptest! {
+    #[test]
+    fn edit_ancestry_promotion_follows_exact_pin_path(
+        depth in 2usize..10,
+        ancestor in any::<usize>(),
+        source_value in any::<u16>(),
+        reverse in any::<bool>(),
+        label in any::<bool>(),
+    ) {
+        use edit::{EditOperation, EditRequest};
+
+        let names: Vec<_> = (0..=depth).map(|index| format!("level-{index}")).collect();
+        let ancestor = ancestor % depth;
+        let selected = json!({"key":"compiler","op":"set","value":format!("v{source_value}")});
+        let mut profiles = vec![
+            json!({"profile_id":"independent","revision_id":"r1","entries":[
+                {"key":"compiler","op":"set","value":"independent"}]})
+        ];
+        for (index, name) in names.iter().enumerate() {
+            let entries = if index == depth {
+                vec![selected.clone()]
+            } else {
+                vec![json!({"key":"keep","op":"omit"})]
+            };
+            for id in ["r1", "r0"] {
+                let mut item = json!({"profile_id":name,"revision_id":id,"entries":entries});
+                if index > 0 {
+                    item["parent"] = pin(&names[index - 1], "r1");
+                }
+                profiles.push(item);
+            }
+        }
+        if reverse {
+            profiles.reverse();
+        }
+        let from = format!("revision:{}/r1", names[depth]);
+        let mut request = EditRequest {
+            operation: EditOperation::Promote, from: Some(&from), key: "compiler",
+            profile: &names[ancestor], revision: "r1", new_revision: "next",
+        };
+        let input = edit_declaration(profiles, pin("independent", "r1"), pin(&names[depth], "r1"), label);
+        let check = |input: &Value, request: &EditRequest<'_>| {
+            let (candidate, preview) = prepared_edit(input, request).unwrap();
+            let mut expected = input.clone();
+            let profile = expected["profiles"].as_array_mut().unwrap();
+            let mut successor = profile.iter().find(|item| {
+                item["profile_id"] == request.profile && item["revision_id"] == request.revision
+            }).unwrap().clone();
+            successor["revision_id"] = json!("next");
+            successor["entries"].as_array_mut().unwrap().push(selected.clone());
+            profile.push(successor);
+            prop_assert_eq!(candidate, expected);
+            prop_assert_eq!(&preview["source"]["origin"], &pin(&names[depth], "r1"));
+            prop_assert_eq!(&preview["after"]["effective"], &json!({
+                "state":"set","value":selected["value"],"origin":pin(request.profile, "next")
+            }));
+            Ok(())
+        };
+
+        check(&input, &request)?;
+        request.revision = "r0";
+        prop_assert_eq!(prepared_edit(&input, &request).err(), Some("profiles.edit.not-ancestor"));
+
+        // Switch one edge to an existing sibling revision of the same profile.
+        // The independent model is a chain of r1 pins with exactly one substitution.
+        let mut relinked = input;
+        let child = relinked["profiles"].as_array_mut().unwrap().iter_mut().find(|item| {
+            item["profile_id"] == names[ancestor + 1] && item["revision_id"] == "r1"
+        }).unwrap();
+        child["parent"] = pin(&names[ancestor], "r0");
+        check(&relinked, &request)?;
+        request.revision = "r1";
+        prop_assert_eq!(prepared_edit(&relinked, &request).err(), Some("profiles.edit.not-ancestor"));
+
+        let child = relinked["profiles"].as_array_mut().unwrap().iter_mut().find(|item| {
+            item["profile_id"] == names[ancestor + 1] && item["revision_id"] == "r1"
+        }).unwrap();
+        child["parent"] = pin(&names[depth], "r1");
+        prop_assert_eq!(prepared_edit(&relinked, &request).err(), Some("profiles.cycle"));
+    }
+}

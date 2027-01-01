@@ -14,6 +14,7 @@ pub(crate) enum EditOperation {
     Copy,
     Revert,
     Omit,
+    Promote,
 }
 
 pub(super) struct EditRequest<'a> {
@@ -99,12 +100,15 @@ pub(super) fn prepare(
     }
     let before = setting(&catalog, &destination, request.key)?;
     let (operation, source) = match request.operation {
-        EditOperation::Copy => {
+        EditOperation::Copy | EditOperation::Promote => {
             let selector = request.from.ok_or("profiles.edit.source-required")?;
             let revision = source_reference(selector)?;
             revision.validate()?;
             if !safe_ref(&revision) {
                 return Err(UNSAFE_INPUT);
+            }
+            if matches!(request.operation, EditOperation::Promote) {
+                require_ancestor(&catalog, &revision, &destination)?;
             }
             let source = select(&catalog, revision, request.key)?;
             (
@@ -179,6 +183,18 @@ fn source_reference(selector: &str) -> Result<RevisionRef, &'static str> {
         profile_id: profile.into(),
         revision_id: revision.into(),
     })
+}
+
+fn require_ancestor(
+    catalog: &Catalog,
+    source: &RevisionRef,
+    destination: &RevisionRef,
+) -> Result<(), &'static str> {
+    let path = catalog.ancestry(source)?;
+    if !path[1..].contains(&destination) {
+        return Err("profiles.edit.not-ancestor");
+    }
+    Ok(())
 }
 
 fn safe_revision(reference: &RevisionRef, safe: &impl Fn(&str) -> bool) -> bool {
@@ -370,6 +386,19 @@ mod tests {
         let declaration = parse_declaration(&bytes).unwrap();
         assert_eq!(
             prepare(declaration, &copy_request(), &|_| true).err(),
+            Some("profiles.input-too-large")
+        );
+    }
+
+    #[test]
+    fn edit_candidate_parser_accepts_exact_byte_limit() {
+        let limit = 1024 * 1024;
+        let mut bytes = br#"{"profiles":[]}"#.to_vec();
+        bytes.resize(limit, b' ');
+        assert!(parse_declaration(&bytes).is_ok());
+        bytes.push(b' ');
+        assert_eq!(
+            parse_declaration(&bytes).err(),
             Some("profiles.input-too-large")
         );
     }

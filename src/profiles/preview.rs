@@ -1,10 +1,10 @@
 use super::input::{LocalOperation, RevisionRef};
-use super::resolve::{Catalog, EffectiveEntry, EntryState, resolve_revision};
+use super::resolve::{Catalog, EffectiveEntry, EntryState, ResolveReport, resolve_revision};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-const PREVIEW_LIMIT: usize = 10_000;
+pub(super) const PREVIEW_LIMIT: usize = 10_000;
 
 #[derive(Serialize)]
 pub(super) struct PreviewReport<'a> {
@@ -39,7 +39,7 @@ pub(super) struct PreviewEntry {
     pub reason: &'static str,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub(super) enum PreviewState {
     Absent,
@@ -48,7 +48,7 @@ pub(super) enum PreviewState {
 }
 
 impl PreviewState {
-    fn effective(entry: Option<&&EffectiveEntry>) -> Self {
+    pub(super) fn effective(entry: Option<&EffectiveEntry>) -> Self {
         match entry {
             None => Self::Absent,
             Some(entry) => match &entry.state {
@@ -63,7 +63,7 @@ impl PreviewState {
         }
     }
 
-    fn local(operation: Option<&&LocalOperation>, child: &RevisionRef) -> Self {
+    pub(super) fn local(operation: Option<&LocalOperation>, child: &RevisionRef) -> Self {
         match operation {
             None => Self::Absent,
             Some(LocalOperation::Omit) => Self::Omitted {
@@ -73,6 +73,14 @@ impl PreviewState {
                 value: value.clone(),
                 origin: child.clone(),
             },
+        }
+    }
+
+    pub(super) fn same_intent(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Absent, Self::Absent) | (Self::Omitted { .. }, Self::Omitted { .. }) => true,
+            (Self::Set { value, .. }, Self::Set { value: other, .. }) => value == other,
+            _ => false,
         }
     }
 
@@ -126,19 +134,24 @@ impl PreviewDisposition {
     }
 }
 
-fn compare(
+pub(super) fn compare(
     key: &str,
     base: PreviewState,
     proposed: PreviewState,
     local: PreviewState,
+    mode: Comparison,
 ) -> PreviewEntry {
     use PreviewDisposition::*;
-    let changed = base.value() != proposed.value();
+    let same = |left: &PreviewState, right: &PreviewState| match mode {
+        Comparison::Legacy => left.value() == right.value(),
+        Comparison::FullState => left.same_intent(right),
+    };
+    let changed = !same(&base, &proposed);
     let (disposition, candidate) = match (&local, changed) {
         (PreviewState::Absent, false) => (InheritedUnchanged, Some(proposed.clone())),
         (PreviewState::Absent, true) => (InheritProposed, Some(proposed.clone())),
         (_, false) => (RetainLocal, Some(local.clone())),
-        (_, true) if local.value() == proposed.value() => (Agreement, Some(local.clone())),
+        (_, true) if same(&local, &proposed) => (Agreement, Some(local.clone())),
         (_, true) => (Conflict, None),
     };
     PreviewEntry {
@@ -152,14 +165,20 @@ fn compare(
     }
 }
 
-fn charge(remaining: &mut usize, units: usize) -> Result<(), &'static str> {
+#[derive(Clone, Copy)]
+pub(super) enum Comparison {
+    Legacy,
+    FullState,
+}
+
+pub(super) fn charge(remaining: &mut usize, units: usize) -> Result<(), &'static str> {
     *remaining = remaining
         .checked_sub(units)
         .ok_or("profiles.preview-too-large")?;
     Ok(())
 }
 
-pub(super) fn preview_updates<'a>(
+pub(super) fn preview_report<'a>(
     catalog: &'a Catalog,
     pinned: &'a RevisionRef,
     proposed: &'a RevisionRef,
@@ -194,6 +213,25 @@ pub(super) fn preview_updates<'a>(
 
     let base = resolve_revision(catalog, pinned)?;
     let proposal = resolve_revision(catalog, proposed)?;
+    let mut remaining = PREVIEW_LIMIT;
+    report.children = preview_updates(
+        children.into_iter(),
+        &base,
+        &proposal,
+        Comparison::Legacy,
+        &mut remaining,
+    )?;
+    add_target_impact(catalog, &mut report.children, &mut remaining)?;
+    Ok(report)
+}
+
+pub(super) fn preview_updates<'a>(
+    children: impl Iterator<Item = (&'a RevisionRef, &'a super::input::ProfileRevision)>,
+    base: &ResolveReport,
+    proposal: &ResolveReport,
+    mode: Comparison,
+    remaining: &mut usize,
+) -> Result<Vec<ChildPreview<'a>>, &'static str> {
     let base: BTreeMap<_, _> = base
         .entries
         .iter()
@@ -205,7 +243,7 @@ pub(super) fn preview_updates<'a>(
         .map(|entry| (entry.key.as_str(), entry))
         .collect();
     let parent_keys: BTreeSet<_> = base.keys().chain(proposal.keys()).copied().collect();
-    let mut remaining = PREVIEW_LIMIT;
+    let mut previews = Vec::new();
     for (child, revision) in children {
         let local: BTreeMap<_, _> = revision
             .entries
@@ -216,28 +254,38 @@ pub(super) fn preview_updates<'a>(
             .keys()
             .filter(|key| !parent_keys.contains(*key))
             .count();
-        charge(&mut remaining, parent_keys.len())?;
-        charge(&mut remaining, extras)?;
+        charge(remaining, parent_keys.len())?;
+        charge(remaining, extras)?;
         let local_keys: BTreeSet<_> = local.keys().copied().collect();
         let entries = parent_keys
             .union(&local_keys)
             .map(|key| {
                 compare(
                     key,
-                    PreviewState::effective(base.get(key)),
-                    PreviewState::effective(proposal.get(key)),
-                    PreviewState::local(local.get(key), child),
+                    PreviewState::effective(base.get(key).copied()),
+                    PreviewState::effective(proposal.get(key).copied()),
+                    PreviewState::local(local.get(key).copied(), child),
+                    mode,
                 )
             })
             .collect();
-        report.children.push(ChildPreview {
+        previews.push(ChildPreview {
             child,
             entries,
             affected_targets: Vec::new(),
         });
     }
-    add_target_impact(catalog, &mut report.children, &mut remaining)?;
-    Ok(report)
+    Ok(previews)
+}
+
+pub(super) fn descendant_index(catalog: &Catalog) -> BTreeMap<&RevisionRef, Vec<&RevisionRef>> {
+    let mut descendants = BTreeMap::<_, Vec<_>>::new();
+    for (revision, profile) in &catalog.revisions {
+        if let Some(parent) = &profile.parent {
+            descendants.entry(parent).or_default().push(revision);
+        }
+    }
+    descendants
 }
 
 fn add_target_impact<'a>(
@@ -248,12 +296,7 @@ fn add_target_impact<'a>(
     if catalog.targets.is_empty() {
         return Ok(());
     }
-    let mut descendants = BTreeMap::<_, Vec<_>>::new();
-    for (revision, profile) in &catalog.revisions {
-        if let Some(parent) = &profile.parent {
-            descendants.entry(parent).or_default().push(revision);
-        }
-    }
+    let descendants = descendant_index(catalog);
 
     // Each selected child has the same immediate parent, so the ancestry
     // validation guarantees their descendant trees are disjoint.

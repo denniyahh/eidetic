@@ -18081,6 +18081,9 @@ fn test_profiles_edit_cli_observation() {
     let selector = capture["saved"]["reference"].as_str().unwrap();
     let baseline = history_baseline(root, "reviewed", selector);
     assert!(baseline.status.success(), "{}", outputs(&baseline));
+    // The inventory captures files and directories. The scan fixture also
+    // creates a home/bin symlink that points to a directory.
+    fs::remove_file(root.join("private-marker-home/bin")).unwrap();
     let target = json!({"kind":"declared","target_id":"workstation",
         "profile_id":"base","revision_id":"r1"});
     let field = json!({"capture_id":capture["saved"]["id"],"target":target,
@@ -18150,6 +18153,58 @@ fn test_profiles_edit_cli_observation() {
         assert!(!output.status.success(), "{}", outputs(&output));
         assert!(output.stdout.is_empty());
     }
+
+    let install_version = |version: &str| {
+        scan_file(
+            root,
+            &format!("homebrew/Cellar/example-tool/{version}/INSTALL_RECEIPT.json"),
+            r#"{"installed_on_request":true,"source":{"tap":"example/tap"}}"#,
+        );
+    };
+    let capture_brew = || -> Value {
+        serde_json::from_str(&scan_stdout(
+            root,
+            &[
+                "--include",
+                "homebrew",
+                "--save",
+                "--profile-input",
+                root.join("intent.json").to_str().unwrap(),
+                "--target",
+                "workstation",
+                "--format",
+                "json",
+            ],
+        ))
+        .unwrap()
+    };
+    let brew_mapping = |capture: &Value| {
+        let mut mapping = mapping.clone();
+        mapping["fields"][0]["capture_id"] = capture["saved"]["id"].clone();
+        mapping["fields"][0]["observed"] = json!({
+            "target":"this-machine","collector":"homebrew","scope":"system","class":"development-tools",
+            "name":"example-tool","slot":null,"field":"versions",
+        });
+        mapping
+    };
+    install_version("1.2.0");
+    let single = capture_brew();
+    let adopted = preview_json(run(
+        single["saved"]["reference"].as_str().unwrap(),
+        &brew_mapping(&single),
+        "json",
+    ));
+    assert_eq!(adopted["source"]["value"], "1.2.0");
+    install_version("1.3.0");
+    let multiple = capture_brew();
+    assert_profiles_error(
+        run(
+            multiple["saved"]["reference"].as_str().unwrap(),
+            &brew_mapping(&multiple),
+            "json",
+        ),
+        "profiles.edit.unselectable",
+    );
 }
 
 #[test]
@@ -18485,4 +18540,15 @@ fn test_profiles_edit_cli_linked_impact() {
         })
     );
     assert_eq!(inherited["assignments"], report["assignments"]);
+
+    let mut parent = middle;
+    for index in 0..145 {
+        let profile = format!("deep-{index}");
+        declaration["profiles"]
+            .as_array_mut()
+            .unwrap()
+            .push(preview_revision(&profile, "r1", parent, json!([])));
+        parent = preview_ref(&profile, "r1");
+    }
+    assert_profiles_error(run(&declaration, "json"), "profiles.preview-too-large");
 }

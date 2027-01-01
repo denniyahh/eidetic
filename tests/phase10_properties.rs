@@ -624,6 +624,136 @@ mod saved_coverage {
         }
 
         #[test]
+        fn edit_evidence_uses_the_same_unique_scalar_as_diff(
+            number in 2u16..200,
+            variant in 0u8..10,
+        ) {
+            let fixture = store_fixture();
+            let installation = fixture.directory.path().join("flatpak-system");
+            declare_mapping_settings(&fixture);
+            deploy(&installation, APP, "stable");
+            let version = format!("{number}.0");
+            let capture_rows = |version: &str| row(APP, "stable", version, "origin");
+            let good = capture(&fixture, &installation, "left", &capture_rows(&version));
+            let apply = |selector: &str| fixture.run(&[
+                "profiles", "edit", "--operation", "copy", "--from", selector, "--key", "setting",
+                "--profile", "team", "--revision", "r1", "--new-revision", "next",
+                "--input", "intent.json", "--mapping", "mapping.json", "--format", "json",
+            ]);
+            let edge = mapping_edge(&good);
+            let map = |fields: Vec<Value>| json!({"schema_revision":1, "fields":fields});
+            let control = map(vec![edge.clone()]);
+            let report = output_json(mapped(&fixture, &good, &control.to_string()));
+            prop_assert_eq!(&explanation(&report, &edge["observed"])["selectable"], true);
+            prop_assert_eq!(&output_json(apply(&good))["source"]["value"], &version);
+
+            let mut current = good.clone();
+            let mut changed = edge.clone();
+            let fields = match variant {
+                0 => vec![],
+                1 => vec![edge.clone(), edge.clone()],
+                2 => {
+                    changed["key"] = json!("competing");
+                    vec![edge.clone(), changed]
+                }
+                3 => {
+                    changed["observed"]["slot"] = json!("x86_64");
+                    vec![changed]
+                }
+                4 => {
+                    changed["target"]["target_id"] = json!("right");
+                    vec![changed]
+                }
+                5 => {
+                    changed["revision"] = pin("team", "old");
+                    vec![changed]
+                }
+                6 | 7 => {
+                    let suffix = if variant == 6 { "+vendor" } else { ":vendor" };
+                    current = capture(&fixture, &installation, "left", &capture_rows(&format!("{version}{suffix}")));
+                    vec![mapping_edge(&current)]
+                }
+                8 => {
+                    current = capture(&fixture, &installation, "left", &capture_rows(&version));
+                    vec![edge.clone()]
+                }
+                _ => {
+                    fixture.write(&json!({"profiles":[
+                        revision("team","r1",Value::Null,&[json!({"key":"setting","op":"omit"})])
+                    ]}));
+                    vec![edge.clone()]
+                }
+            };
+            let report = output_json(mapped(&fixture, &current, &map(fields).to_string()));
+            prop_assert_eq!(&explanation(&report, &edge["observed"])["selectable"], false);
+            let rejected = apply(&current);
+            prop_assert_eq!(rejected.status.code(), Some(2));
+            prop_assert!(rejected.stdout.is_empty());
+        }
+
+        #[test]
+        fn edit_evidence_dependency_paths_are_directed_and_require_a_witness(
+            number in 2u16..200,
+            variant in 0u8..5,
+        ) {
+            let fixture = store_fixture();
+            let value = format!("{number}.0");
+            let set = |key| json!({"key":key,"op":"set","value":value});
+            let root = pin("team", "r1");
+            let child = pin("child", "r1");
+            let profiles = json!({"profiles":[
+                revision("team", "r1", Value::Null, &[set("root"),set("leaf")]),
+                revision("child", "r1", root.clone(), &[set("middle"),set("peer")]),
+            ]});
+            fixture.write(&profiles);
+            let endpoint = |key| json!({"revision":child,"key":key});
+            let edge = |from, to| json!({"from":endpoint(from),"to":endpoint(to)});
+            let bridge = edge("root", "middle");
+            let edges = vec![bridge.clone(), edge("middle", "leaf"), edge("middle", "peer"), edge("peer", "leaf")];
+            let run = |edges| {
+                fs::write(fixture.directory.path().join("mapping.json"), json!({"schema_revision":1,"dependencies":edges}).to_string()).unwrap();
+                fixture.run(&[
+                    "profiles", "edit", "--operation", "omit", "--key", "middle", "--profile", "child",
+                    "--revision", "r1", "--new-revision", "next", "--input", "intent.json",
+                    "--mapping", "mapping.json", "--format", "json",
+                ])
+            };
+            let report = output_json(run(edges.clone()));
+            let dependencies = &report["dependencies"];
+            let dependency = |key, origin| json!({"revision":child,"key":key,
+                "effective":{"state":"set","origin":origin,"value":value}});
+            prop_assert_eq!(&dependencies["requirements"], &json!([
+                dependency("leaf", root.clone()), dependency("peer", child.clone())
+            ]));
+            prop_assert_eq!(&dependencies["dependents"], &json!([dependency("root", root.clone())]));
+            prop_assert_eq!(&dependencies["dependents_state"], "known");
+            match variant {
+                0 => {
+                    let report = output_json(run(edges[1..].to_vec()));
+                    prop_assert_eq!(&report["dependencies"]["dependents"], &json!([]));
+                    prop_assert_eq!(&report["dependencies"]["dependents_state"], "unknown");
+                    prop_assert_eq!(&report["dependencies"]["requirements"], &dependencies["requirements"]);
+                }
+                1 => {
+                    let report = output_json(run(vec![edges[3].clone()]));
+                    prop_assert_eq!(&report["dependencies"]["state"], "unknown");
+                }
+                _ => {
+                    let mut edges = edges;
+                    edges.push(match variant {
+                        2 => bridge,
+                        3 => edge("middle", "root"),
+                        _ => edge("middle", "missing"),
+                    });
+                    let rejected = run(edges);
+                    prop_assert_eq!(rejected.status.code(), Some(2));
+                    prop_assert!(rejected.stdout.is_empty());
+                    prop_assert_eq!(rejected.stderr.as_slice(), b"profiles.edit.invalid-dependencies\n");
+                }
+            }
+        }
+
+        #[test]
         fn diff_mapping_screened_dependency_key(suffix in 0u8..10) {
             let fixture = store_fixture();
             let installation = fixture.directory.path().join("flatpak-system");
@@ -950,6 +1080,12 @@ mod edit;
 #[path = "../src/profiles/input.rs"]
 #[allow(dead_code, reason = "the properties supply in-memory declarations")]
 mod input;
+#[path = "../src/profiles/preview.rs"]
+#[allow(
+    dead_code,
+    reason = "the legacy CLI renderer is exercised in e2e_lifecycle"
+)]
+mod preview;
 #[path = "../src/profiles/resolve.rs"]
 #[allow(dead_code, reason = "the properties exercise revision resolution")]
 mod resolve;
@@ -959,7 +1095,9 @@ fn prepared_edit(
     request: &edit::EditRequest<'_>,
 ) -> Result<(Value, Value), &'static str> {
     let input = input::parse_declaration(&serde_json::to_vec(declaration).unwrap())?;
-    let proposed = edit::prepare(input, request, &|_| true)?;
+    let proposed = edit::prepare(input, request, &|_| true, |_, _, _| {
+        Ok(edit::Review::default())
+    })?;
     let candidate = serde_json::from_slice(&proposed.bytes).unwrap();
     let preview = serde_json::to_value(proposed.preview).unwrap();
     Ok((candidate, preview))
@@ -1013,7 +1151,7 @@ proptest! {
 
         for operation in [EditOperation::Revert, EditOperation::Omit] {
             let request = EditRequest {
-                operation, from: None, key: "compiler", profile: "child",
+                operation, from: None, mapping: None, key: "compiler", profile: "child",
                 revision: "r1", new_revision: "next",
             };
             let actual = prepared_edit(&input, &request);
@@ -1062,7 +1200,7 @@ proptest! {
         }
         let id = format!("r{depth}");
         let request = edit::EditRequest {
-            operation: edit::EditOperation::Omit, from: None, key: "compiler",
+            operation: edit::EditOperation::Omit, from: None, mapping: None, key: "compiler",
             profile: "base", revision: &id, new_revision: "next",
         };
         let mut input = json!({"profiles":profiles,"targets":[]});
@@ -1109,7 +1247,7 @@ proptest! {
         }
         let from = format!("revision:{}/r1", names[depth]);
         let mut request = EditRequest {
-            operation: EditOperation::Promote, from: Some(&from), key: "compiler",
+            operation: EditOperation::Promote, from: Some(&from), mapping: None, key: "compiler",
             profile: &names[ancestor], revision: "r1", new_revision: "next",
         };
         let input = edit_declaration(profiles, pin("independent", "r1"), pin(&names[depth], "r1"), label);
@@ -1151,5 +1289,163 @@ proptest! {
         }).unwrap();
         child["parent"] = pin(&names[depth], "r1");
         prop_assert_eq!(prepared_edit(&relinked, &request).err(), Some("profiles.cycle"));
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+    #[test]
+    fn edit_impact_branches_distinguish_omission_and_absence(
+        depth in 1usize..10,
+        matching_override in any::<bool>(),
+        reverse in any::<bool>(),
+    ) {
+        let root = pin("root", "r1");
+        let next = pin("root", "next");
+        let independent = pin("independent", "r1");
+        let omitted = json!({"key":"compiler","op":"omit"});
+        let set = json!({"key":"compiler","op":"set","value":"local"});
+        let mut profiles = vec![
+            revision("root", "r1", Value::Null, &[]),
+            revision("independent", "r1", Value::Null, std::slice::from_ref(&omitted)),
+            revision("conflict", "r1", root.clone(), &[if matching_override { omitted.clone() } else { set }]),
+            revision("deeper", "r1", pin("conflict", "r1"), &[]),
+        ];
+        let mut inherited = root.clone();
+        for index in 0..depth {
+            let name = format!("level-{index}");
+            profiles.push(revision(&name, "r1", inherited, &[]));
+            inherited = pin(&name, "r1");
+        }
+        for profile in &mut profiles {
+            if profile["parent"].is_null() {
+                profile.as_object_mut().unwrap().remove("parent");
+            }
+        }
+        if reverse {
+            profiles.reverse();
+        }
+        let target = |id, assignment| json!({
+            "target_id":id,"kind":"vm","assignment":assignment,
+            "history":[{"record_id":"original","revision":assignment}],
+        });
+        let mut declaration = json!({"profiles":profiles,"targets":[
+            target("direct", root.clone()), target("independent", independent),
+            target("inherited", inherited.clone()), target("deeper", pin("deeper","r1")),
+        ]});
+        let request = edit::EditRequest {
+            operation: edit::EditOperation::Omit, from: None, mapping: None, key: "compiler",
+            profile: "root", revision: "r1", new_revision: "next",
+        };
+        let (candidate, preview) = prepared_edit(&declaration, &request).unwrap();
+        prop_assert_eq!(&candidate["targets"], &declaration["targets"]);
+        prop_assert_eq!(&candidate["profiles"].as_array().unwrap()[..profiles.len()], profiles.as_slice());
+        let targets = preview["impact"]["targets"].as_array().unwrap();
+        prop_assert_eq!(targets.len(), 3);
+        let target = |id| targets.iter().find(|target| target["target_id"] == id).unwrap();
+        for affected in [target("direct"), target("inherited")] {
+            prop_assert_eq!(&affected["current"], &json!({"state":"absent"}));
+            prop_assert_eq!(&affected["candidate"], &json!({"state":"omitted","origin":next}));
+            prop_assert_eq!(&affected["origin_only"], false);
+        }
+        prop_assert_eq!(&target("inherited")["assignment"], &inherited);
+        prop_assert_eq!(target("inherited")["path"].as_array().unwrap().len(), depth + 1);
+        let deeper = target("deeper");
+        if matching_override {
+            prop_assert_eq!(&deeper["candidate"], &json!({"state":"omitted","origin":pin("conflict","r1")}));
+        } else {
+            prop_assert_eq!(&deeper["disposition"], "blocked");
+            prop_assert!(deeper["candidate"].is_null());
+        }
+        let child = declaration["profiles"].as_array_mut().unwrap().iter_mut()
+            .find(|profile| profile["profile_id"] == "conflict").unwrap();
+        child["parent"] = pin("deeper", "r1");
+        prop_assert_eq!(prepared_edit(&declaration, &request).err(), Some("profiles.cycle"));
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 8, failure_persistence: None, ..ProptestConfig::default() })]
+
+    #[test]
+    fn edit_impact_origin_only_changes_follow_inheritance(suffix in any::<u16>()) {
+        let value = json!({"key":"compiler","op":"set","value":format!("v{suffix}")});
+        let set = std::slice::from_ref(&value);
+        let root = pin("root","r1");
+        let declaration = json!({"profiles":[
+            revision("root","r1",Value::Null,set),
+            revision("source","r1",Value::Null,set),
+            revision("inherited","r1",root.clone(),&[]),
+            revision("local","r1",root,set),
+        ]});
+        let request = edit::EditRequest {
+            operation: edit::EditOperation::Copy, from: Some("revision:source/r1"), mapping: None,
+            key: "compiler", profile: "root", revision: "r1", new_revision: "next",
+        };
+        let (_, preview) = prepared_edit(&declaration, &request).unwrap();
+        let descendants = preview["impact"]["descendants"].as_array().unwrap();
+        prop_assert_eq!(&descendants[0]["origin_only"], true);
+        prop_assert_eq!(&descendants[0]["current"]["origin"], &pin("root","r1"));
+        prop_assert_eq!(&descendants[0]["candidate"]["origin"], &pin("root","next"));
+        prop_assert_eq!(&descendants[1]["origin_only"], false);
+        prop_assert_eq!(&descendants[1]["disposition"], "retain_local");
+        prop_assert_eq!(&descendants[1]["current"], &descendants[1]["candidate"]);
+    }
+
+    #[test]
+    fn edit_impact_charges_wide_children_before_allocating_reports(
+        width in 85usize..=95,
+    ) {
+        let per_child = 9_995 / width;
+        let root = pin("root", "r1");
+        let entries: Vec<_> = (0..per_child-3).map(|index| {
+            json!({"key":format!("other-{index}"),"op":"omit"})
+        }).collect();
+        let mut profiles = vec![revision("root","r1",Value::Null,&[])];
+        profiles.extend((0..width).map(|index| {
+            revision(&format!("child-{index}"),"r1",root.clone(),&entries)
+        }));
+        let used = 3 + width * per_child;
+        let targets: Vec<_> = (0..10_000-used).map(|index| {
+            json!({"target_id":format!("direct-{index}"),"kind":"vm","assignment":root})
+        }).collect();
+        let mut declaration = json!({"profiles":profiles,"targets":targets});
+        let request = edit::EditRequest {
+            operation: edit::EditOperation::Omit, from: None, mapping: None, key: "compiler",
+            profile: "root", revision: "r1", new_revision: "next",
+        };
+        prop_assert!(prepared_edit(&declaration, &request).is_ok());
+        declaration["profiles"][1]["entries"].as_array_mut().unwrap().push(json!({
+            "key":"overflow","op":"omit"
+        }));
+        prop_assert_eq!(prepared_edit(&declaration, &request).err(), Some("profiles.preview-too-large"));
+    }
+
+    #[test]
+    fn edit_impact_charges_deep_paths_before_copying_them(depth in 134usize..=139) {
+        let mut profiles = vec![revision("root", "r1", Value::Null, &[])];
+        let mut parent = pin("root", "r1");
+        for index in 0..depth {
+            let name = format!("level-{index}");
+            profiles.push(revision(&name, "r1", parent, &[]));
+            parent = pin(&name, "r1");
+        }
+        // Roots cost three units, the immediate child's effective entry costs
+        // one, and each descendant path counts its root and every link.
+        let used = 4 + (2..=depth + 1).sum::<usize>();
+        let direct_targets: Vec<_> = (0..10_000usize.saturating_sub(used))
+            .map(|index| json!({"target_id":format!("direct-{index}"),"kind":"vm","assignment":pin("root","r1")}))
+            .collect();
+        let mut declaration = json!({"profiles":profiles,"targets":direct_targets});
+        let request = edit::EditRequest {
+            operation: edit::EditOperation::Omit, from: None, mapping: None, key: "compiler",
+            profile: "root", revision: "r1", new_revision: "next",
+        };
+        prop_assert!(prepared_edit(&declaration, &request).is_ok());
+        declaration["targets"].as_array_mut().unwrap().push(json!({
+            "target_id":"overflow","kind":"vm","assignment":pin("root","r1")
+        }));
+        prop_assert_eq!(prepared_edit(&declaration, &request).err(), Some("profiles.preview-too-large"));
     }
 }

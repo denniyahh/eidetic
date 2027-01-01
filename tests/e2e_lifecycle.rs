@@ -507,6 +507,502 @@ fn write_preview_fixture(root: &Path, declaration: &serde_json::Value) {
     .unwrap();
 }
 
+fn diff_command(root: &Path) -> Command {
+    let mut command = eidetic_command(env!("CARGO_BIN_EXE_eidetic"));
+    command
+        .env_clear()
+        .env("HOME", root.join("home"))
+        .env("PATH", root.join("no-providers"))
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .current_dir(root)
+        .stdin(Stdio::null());
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
+    command
+}
+
+fn diff_fixture() -> tempfile::TempDir {
+    let root = tempdir().unwrap();
+    for directory in ["home", "no-providers"] {
+        fs::create_dir(root.path().join(directory)).unwrap();
+    }
+    root
+}
+
+fn diff_inventory(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(root).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if entry.file_type().unwrap().is_dir() {
+            files.push((path.clone(), None));
+            files.extend(diff_inventory(&path));
+        } else {
+            files.push((path.clone(), Some(fs::read(path).unwrap())));
+        }
+    }
+    files.sort();
+    files
+}
+
+#[test]
+fn test_diff_cli_revision_origins() {
+    use serde_json::{Value, json};
+
+    let fixture = diff_fixture();
+    let root = fixture.path();
+    let mut help_command = diff_command(root);
+    help_command.arg("--help");
+    let help = bounded_fixture_output(help_command);
+    assert!(help.status.success(), "{}", outputs(&help));
+    assert!(
+        String::from_utf8(help.stdout)
+            .unwrap()
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some("diff")),
+        "successful root help must list the diff command"
+    );
+
+    let team = preview_ref("team", "r1");
+    let vm = preview_ref("vm", "r2");
+    write_preview_fixture(
+        root,
+        &json!({"profiles": [
+            preview_revision("team", "r1", Value::Null, json!([
+                {"key":"same","op":"set","value":"stable"},
+                {"key":"equal-override","op":"set","value":"stable"},
+                {"key":"tool","op":"set","value":"v1"}
+            ])),
+            preview_revision("vm", "r2", team.clone(), json!([
+                {"key":"omission","op":"omit"},
+                {"key":"equal-override","op":"set","value":"stable"},
+                {"key":"tool","op":"set","value":"v2"}
+            ]))
+        ]}),
+    );
+    let inventory = diff_inventory(root);
+    let run = |before, after, format| {
+        let mut command = diff_command(root);
+        command.args(["diff", before, after, "--input", "intent.json"]);
+        if let Some(format) = format {
+            command.args(["--format", format]);
+        }
+        let output = bounded_fixture_output(command);
+        assert!(output.status.success(), "{}", outputs(&output));
+        assert!(output.stderr.is_empty());
+        assert!(
+            diff_inventory(root) == inventory,
+            "diff changed the fixture"
+        );
+        output
+    };
+    let before = "revision:team/r1";
+    let after = "revision:vm/r2";
+    let report = preview_json(run(before, after, Some("json")));
+    let reverse = preview_json(run(after, before, Some("json")));
+    assert_eq!(report["schema_revision"], 1);
+    assert_eq!(report["before"]["revision"], team);
+    assert_eq!(report["after"]["revision"], vm);
+    assert_eq!(reverse["before"], report["after"]);
+    assert_eq!(reverse["after"], report["before"]);
+    assert_eq!(report["coverage"], "complete");
+    assert_eq!(report["gaps"], json!([]));
+    assert_eq!(
+        report["counts"],
+        json!({
+            "equal": 1, "value_changed": 2, "provenance_changed": 1, "unknown": 0
+        })
+    );
+    assert_eq!(report["counts"], reverse["counts"]);
+    let rows = report["rows"].as_array().unwrap();
+    for (row, reversed) in rows.iter().zip(reverse["rows"].as_array().unwrap()) {
+        assert_eq!(row["key"], reversed["key"]);
+        assert_eq!(row["before"], reversed["after"]);
+        assert_eq!(row["after"], reversed["before"]);
+        assert_eq!(row["verdict"], reversed["verdict"]);
+    }
+    assert_eq!(rows[0]["key"], "equal-override");
+    assert_eq!(rows[0]["verdict"], "provenance-changed");
+    assert_eq!(rows[0]["before"]["origin"], team);
+    assert_eq!(rows[0]["after"]["origin"], vm);
+    assert_eq!(rows[0]["after"]["provenance"], "local-override");
+    assert_eq!(rows[1]["key"], "omission");
+    assert_eq!(rows[1]["before"], json!({"state":"absent"}));
+    assert_eq!(rows[1]["after"]["state"], "omitted");
+    assert_eq!(rows[1]["after"]["origin"], vm);
+    assert_eq!(rows[2]["after"]["origin"], team);
+    assert_eq!(rows[2]["after"]["provenance"], "inherited");
+    assert_eq!(rows[2]["verdict"], "equal");
+    assert_eq!(rows[3]["verdict"], "value-changed");
+
+    let default_text = run(before, after, None).stdout;
+    assert_eq!(default_text, run(before, after, Some("text")).stdout);
+    let text = String::from_utf8(default_text).unwrap();
+    for fragment in [
+        "team/r1",
+        "vm/r2",
+        "equal-override",
+        "local-override",
+        "inherited",
+        "absent",
+        "omitted",
+        "provenance-changed",
+        "value-changed",
+    ] {
+        assert!(text.contains(fragment), "missing {fragment} in {text}");
+    }
+}
+
+#[test]
+fn test_diff_cli_target_assignments() {
+    use serde_json::{Value, json};
+
+    let fixture = diff_fixture();
+    let root = fixture.path();
+    let run = |args: &[&str]| {
+        let mut command = diff_command(root);
+        command.args(args);
+        bounded_fixture_output(command)
+    };
+    let help = run(&["diff", "--help"]);
+    assert!(help.status.success(), "{}", outputs(&help));
+    assert!(
+        String::from_utf8(help.stdout)
+            .unwrap()
+            .contains("target:ID"),
+        "successful diff help must list exact target selectors"
+    );
+
+    #[cfg(unix)]
+    for name in ["rpm-ostree", "flatpak", "brew", "rustup", "git"] {
+        use std::os::unix::fs::PermissionsExt;
+        let trap = root.join("no-providers").join(name);
+        fs::write(&trap, "#!/bin/sh\n: > provider-called\nexit 1\n").unwrap();
+        fs::set_permissions(trap, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let before = preview_ref("-team", "-r1");
+    let after = preview_ref("desk", "r2");
+    let declaration = json!({
+        "profiles": [
+            preview_revision("-team", "-r1", Value::Null, json!([
+                {"key":"tool","op":"set","value":"v1"}
+            ])),
+            preview_revision("desk", "r2", before.clone(), json!([
+                {"key":"tool","op":"set","value":"v2"}
+            ]))
+        ],
+        "targets": [
+            {"target_id":"-vm","kind":"vm","assignment":before,
+             "history":[{"record_id":"last-vm","revision":after}]},
+            {"target_id":"laptop","kind":"workstation","assignment":after,
+             "history":[{"record_id":"last-laptop","revision":before}]}
+        ],
+    });
+    write_preview_fixture(root, &declaration);
+    let inventory = diff_inventory(root);
+    let compare = |left, right, format| {
+        run(&[
+            "diff",
+            left,
+            right,
+            "--input",
+            "intent.json",
+            "--format",
+            format,
+        ])
+    };
+    let checked = preview_json(compare("target:-vm", "target:laptop", "json"));
+    assert_eq!(checked["before"]["target_id"], "-vm");
+    assert_eq!(checked["before"]["revision"], before);
+    assert_eq!(checked["after"]["target_id"], "laptop");
+    assert_eq!(checked["after"]["revision"], after);
+    assert_eq!(checked["rows"][0]["before"]["value"], "v1");
+    assert_eq!(checked["rows"][0]["after"]["value"], "v2");
+    assert_eq!(checked["before"]["source"], "target-assignment");
+    let text = compare("target:-vm", "target:laptop", "text");
+    assert!(text.status.success(), "{}", outputs(&text));
+    assert!(text.stderr.is_empty());
+    let text = String::from_utf8(text.stdout).unwrap();
+    for fragment in ["-vm", "-team/-r1", "laptop", "desk/r2", "set v1", "set v2"] {
+        assert!(text.contains(fragment), "missing {fragment} in {text}");
+    }
+    assert!(
+        diff_inventory(root) == inventory,
+        "diff changed the fixture"
+    );
+
+    assert_eq!(
+        checked,
+        preview_json(compare(
+            "target:-vm@-team/-r1",
+            "target:laptop@desk/r2",
+            "json"
+        ))
+    );
+    assert_profiles_error(
+        compare("target:-vm@desk/r2", "target:laptop", "json"),
+        "diff.pin-mismatch",
+    );
+    assert_profiles_error(
+        compare("target:-vm", "target:laptop@-team/-r1", "json"),
+        "diff.pin-mismatch",
+    );
+    for (left, right, error) in [
+        ("target:missing", "target:laptop", "profiles.unknown-target"),
+        ("target:-vm", "revision:desk/r2", "diff.mixed-selectors"),
+        ("revision:desk/r2", "target:-vm", "diff.mixed-selectors"),
+        ("target:-vm@bad", "target:laptop", "diff.invalid-selector"),
+        ("target:-vm@", "target:laptop", "diff.invalid-selector"),
+        (
+            "target:-vm@desk/r2/extra",
+            "target:laptop",
+            "diff.invalid-selector",
+        ),
+        (
+            "revision:desk/missing",
+            "revision:desk/r2",
+            "profiles.unknown-revision",
+        ),
+    ] {
+        assert_profiles_error(compare(left, right, "json"), error);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut command = diff_command(root);
+        command.args([
+            "diff",
+            "target:-vm",
+            "target:laptop",
+            "--input",
+            "intent.json",
+        ]);
+        command.stdout(
+            fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap(),
+        );
+        assert_profiles_error(command.output().unwrap(), "diff.output-error");
+    }
+    assert!(
+        diff_inventory(root) == inventory,
+        "diff changed the fixture"
+    );
+
+    let mut history_control = declaration.clone();
+    history_control["targets"][0]["history"][0]["revision"] = before.clone();
+    history_control["targets"][1]["history"][0]["revision"] = after.clone();
+    write_preview_fixture(root, &history_control);
+    assert_eq!(
+        checked,
+        preview_json(compare("target:-vm", "target:laptop", "json"))
+    );
+    let mut duplicate = declaration.clone();
+    duplicate["targets"]
+        .as_array_mut()
+        .unwrap()
+        .push(declaration["targets"][0].clone());
+    write_preview_fixture(root, &duplicate);
+    assert_profiles_error(
+        compare("target:-vm", "target:laptop", "json"),
+        "profiles.duplicate-target",
+    );
+    let mut cycle = declaration.clone();
+    cycle["profiles"][0]["parent"] = after;
+    write_preview_fixture(root, &cycle);
+    assert_profiles_error(
+        compare("target:-vm", "target:laptop", "json"),
+        "profiles.cycle",
+    );
+    fs::write(root.join("intent.json"), "{malformed").unwrap();
+    assert_profiles_error(
+        compare("target:-vm", "target:laptop", "json"),
+        "profiles.invalid-input",
+    );
+    assert!(!root.join("state").exists());
+    assert!(!root.join("provider-called").exists());
+}
+
+#[test]
+fn test_diff_cli_screens_declaration_and_diagnostics() {
+    use serde_json::{Value, json};
+
+    let fixture = diff_fixture();
+    let root = fixture.path();
+    let secret = ["ghp_", "Aa0123456789Bb0123456789Cc0123456789"].concat();
+    assert_eq!(secret.len(), 40);
+    let declaration = json!({"profiles":[
+        preview_revision(&secret, "r1", Value::Null, json!([
+            {"key":"private-origin","op":"set","value":"ordinary"}
+        ])),
+        preview_revision("safe", "r1", preview_ref(&secret, "r1"), json!([
+            {"key":"private-value","op":"set","value":secret},
+            {"key":secret,"op":"set","value":"ordinary"}
+        ])),
+        preview_revision("safe", "r2", Value::Null, json!([
+            {"key":"private-value","op":"set","value":"ordinary"}
+        ]))
+    ],"targets":[
+        {"target_id":secret,"kind":"other","assignment":preview_ref("safe","r1")},
+        {"target_id":"ordinary","kind":"other","assignment":preview_ref(&secret,"r1")},
+        {"target_id":"safe","kind":"other","assignment":preview_ref("safe","r2")}
+    ]});
+    write_preview_fixture(root, &declaration);
+    let inventory = diff_inventory(root);
+    assert!(
+        fs::read_to_string(root.join("intent.json"))
+            .unwrap()
+            .contains(&secret)
+    );
+    let run = |args: &[&str]| {
+        let mut command = diff_command(root);
+        command.args(args);
+        let output = bounded_fixture_output(command);
+        assert!(!String::from_utf8_lossy(&output.stdout).contains(&secret));
+        assert!(!String::from_utf8_lossy(&output.stderr).contains(&secret));
+        assert!(
+            diff_inventory(root) == inventory,
+            "diff changed the fixture"
+        );
+        output
+    };
+    for (before, after, safe_side, hidden_side) in [
+        ("revision:safe/r2", "revision:safe/r1", "before", "after"),
+        ("revision:safe/r1", "revision:safe/r2", "after", "before"),
+    ] {
+        let report = preview_json(run(&[
+            "diff",
+            before,
+            after,
+            "--input",
+            "intent.json",
+            "--format",
+            "json",
+        ]));
+        assert_eq!(report["coverage"], "partial");
+        assert_eq!(
+            report["gaps"],
+            json!(["identity-withheld", "origin-withheld", "value-withheld"])
+        );
+        assert_eq!(
+            report["counts"],
+            json!({"equal":0,"value_changed":0,"provenance_changed":0,"unknown":2})
+        );
+        let rows = report["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["key"], "private-origin");
+        assert_eq!(rows[0][hidden_side], json!({"state":"withheld"}));
+        assert_eq!(rows[1]["key"], "private-value");
+        assert_eq!(rows[1]["verdict"], "unknown");
+        assert_eq!(rows[1][hidden_side]["state"], "withheld");
+        assert!(rows[1][hidden_side].get("value").is_none());
+        assert_eq!(rows[1][safe_side]["value"], "ordinary");
+        let text = run(&["diff", before, after, "--input", "intent.json"]);
+        assert!(text.status.success(), "{}", outputs(&text));
+        assert!(String::from_utf8_lossy(&text.stdout).contains("value-withheld"));
+    }
+
+    let invalid_flag = format!("--{secret}");
+    let invalid_revision = format!("revision:{secret}/r1");
+    let invalid_target = format!("target:{secret}");
+    let invalid_expected = format!("target:safe@safe/{secret}");
+    for (args, diagnostic) in [
+        (
+            vec![
+                "diff",
+                "revision:safe/r1",
+                "revision:safe/r2",
+                "--input",
+                "intent.json",
+                &invalid_flag,
+            ],
+            "diff.invalid-arguments",
+        ),
+        (
+            vec![
+                "diff",
+                "revision:safe/r1",
+                "revision:safe/r2",
+                "--input",
+                "intent.json",
+                "--format",
+                &secret,
+            ],
+            "diff.invalid-arguments",
+        ),
+        (
+            vec!["profiles", "edit", &invalid_flag],
+            "profiles.edit.invalid-arguments",
+        ),
+        (
+            vec![
+                "diff",
+                &invalid_revision,
+                "revision:safe/r2",
+                "--input",
+                "intent.json",
+            ],
+            "diff.invalid-selector",
+        ),
+        (
+            vec![
+                "diff",
+                "revision:safe/r2",
+                &invalid_revision,
+                "--input",
+                "intent.json",
+            ],
+            "diff.invalid-selector",
+        ),
+        (
+            vec![
+                "diff",
+                &invalid_target,
+                "target:safe",
+                "--input",
+                "intent.json",
+            ],
+            "diff.invalid-selector",
+        ),
+        (
+            vec![
+                "diff",
+                "target:safe",
+                &invalid_expected,
+                "--input",
+                "intent.json",
+            ],
+            "diff.invalid-selector",
+        ),
+        (
+            vec![
+                "diff",
+                "target:safe",
+                "target:ordinary",
+                "--input",
+                "intent.json",
+            ],
+            "diff.assignment-withheld",
+        ),
+    ] {
+        assert_profiles_error(run(&args), diagnostic);
+    }
+    let legacy_error = run(&["profiles", "resolve", "--ordinary-invalid-flag"]);
+    assert_eq!(legacy_error.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&legacy_error.stderr).contains("--ordinary-invalid-flag"));
+    for args in [
+        &["--version"][..],
+        &["help", "diff"][..],
+        &["diff", "--help"][..],
+    ] {
+        let output = run(args);
+        assert!(output.status.success(), "{}", outputs(&output));
+        assert!(!output.stdout.is_empty() && output.stderr.is_empty());
+    }
+}
+
 #[test]
 fn test_profiles_preview_three_way() {
     use serde_json::{Value, json};
@@ -6475,7 +6971,6 @@ fn test_sync_local_push_coordinates_on_template_root() {
     }
 }
 
-#[cfg(unix)]
 fn bounded_fixture_output(mut command: Command) -> Output {
     use std::time::{Duration, Instant};
     let stdout = tempfile::NamedTempFile::new().unwrap();

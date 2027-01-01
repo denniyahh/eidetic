@@ -16,19 +16,15 @@ pub(super) fn compare(
     screen: &impl Fn(&str) -> bool,
 ) -> Result<DiffReport, &'static str> {
     if [before, after].into_iter().any(saved_selector) {
-        if [before, after]
-            .into_iter()
-            .any(|selector| selector.starts_with("revision:") || selector.starts_with("target:"))
+        if before.starts_with("revision:")
+            || before.starts_with("target:")
+            || after.starts_with("target:")
         {
             return Err("diff.mixed-selectors");
         }
         #[cfg(target_os = "linux")]
         {
-            if path.is_some() {
-                return Err("diff.unexpected-input");
-            }
-            return crate::scan::history::read_observations(before, Some(after))
-                .map(DiffReport::Observed);
+            return compare_observed(path, before, after, screen).map(DiffReport::Observed);
         }
         #[cfg(not(target_os = "linux"))]
         return Err("history.unsupported");
@@ -55,7 +51,7 @@ fn saved_selector(selector: &str) -> bool {
 pub(super) enum DiffReport {
     Declared(DeclaredReport),
     #[cfg(target_os = "linux")]
-    Observed(crate::scan::history::RetainedReport),
+    Observed(ObservedReport),
 }
 
 impl DiffReport {
@@ -66,6 +62,138 @@ impl DiffReport {
             Self::Observed(report) => report.render_text(),
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Serialize)]
+pub(super) struct ObservedReport {
+    #[serde(flatten)]
+    facts: crate::scan::history::RetainedReport,
+    intent: ObservedIntent,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Serialize)]
+struct ObservedIntent {
+    before: IntentSide,
+    after: Option<IntentSide>,
+    hypothetical: Option<IntentSide>,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Serialize)]
+struct IntentSide {
+    source: &'static str,
+    revision: Option<RevisionRef>,
+    entries: BTreeMap<String, Fact>,
+    gaps: BTreeSet<&'static str>,
+}
+
+#[cfg(target_os = "linux")]
+impl ObservedReport {
+    fn render_text(&self) -> String {
+        let mut text = self.facts.render_text();
+        for (side, intent) in [
+            ("Before", Some(&self.intent.before)),
+            ("After", self.intent.after.as_ref()),
+            ("Hypothetical", self.intent.hypothetical.as_ref()),
+        ] {
+            let Some(intent) = intent else { continue };
+            if let Some(revision) = &intent.revision {
+                let _ = writeln!(text, "{side} intent: {revision} ({})", intent.source);
+            } else {
+                let _ = writeln!(text, "{side} intent: {}", intent.source);
+            }
+            for (key, fact) in &intent.entries {
+                let _ = writeln!(text, "  {key}: {fact}");
+            }
+            for gap in &intent.gaps {
+                let _ = writeln!(text, "  Gap: {gap}");
+            }
+        }
+        text
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn compare_observed(
+    path: &Option<PathBuf>,
+    before: &str,
+    after: &str,
+    screen: &impl Fn(&str) -> bool,
+) -> Result<ObservedReport, &'static str> {
+    use crate::scan::history::read_observations;
+
+    let safe = |token: &str| validate_token(token).is_ok() && screen(token);
+    let alternate = after
+        .strip_prefix("revision:")
+        .map(|pin| parse_pin(pin, &safe))
+        .transpose()?;
+    let second = (after != "desired" && alternate.is_none()).then_some(after);
+    let facts = read_observations(before, second)?;
+    let catalog = path
+        .as_deref()
+        .map(|path| Catalog::new(read_declaration(path)?))
+        .transpose()?;
+    let historical = |observation: &crate::scan::history::compare::Observation<'_>| {
+        use crate::scan::history::Target;
+
+        let revision = match observation.target.as_ref() {
+            Target::Declared {
+                profile_id,
+                revision_id,
+                ..
+            } => Some(RevisionRef {
+                profile_id: profile_id.clone(),
+                revision_id: revision_id.clone(),
+            }),
+            Target::LocalUnassigned {} => None,
+        };
+        let matched = catalog
+            .as_ref()
+            .zip(revision.as_ref())
+            .filter(|(catalog, pin)| catalog.revisions.contains_key(*pin));
+        if let Some((catalog, pin)) = matched {
+            resolved_intent(catalog, pin, "supplied-declaration", &safe)
+        } else {
+            Ok(IntentSide {
+                source: "unknown",
+                revision,
+                entries: BTreeMap::new(),
+                gaps: BTreeSet::new(),
+            })
+        }
+    };
+    let intent = ObservedIntent {
+        before: historical(&facts.before)?,
+        after: facts.after.as_ref().map(historical).transpose()?,
+        hypothetical: alternate
+            .as_ref()
+            .map(|pin| {
+                let catalog = catalog.as_ref().ok_or("diff.input-required")?;
+                resolved_intent(catalog, pin, "hypothetical", &safe)
+            })
+            .transpose()?,
+    };
+    Ok(ObservedReport { facts, intent })
+}
+
+#[cfg(target_os = "linux")]
+fn resolved_intent(
+    catalog: &Catalog,
+    pin: &RevisionRef,
+    source: &'static str,
+    safe: &impl Fn(&str) -> bool,
+) -> Result<IntentSide, &'static str> {
+    let report = resolve_revision(catalog, pin)?;
+    let mut gaps = BTreeSet::new();
+    let entries = screened_entries(catalog, &report, safe, &mut gaps)?;
+    Ok(IntentSide {
+        source,
+        revision: Some(pin.clone()),
+        entries,
+        gaps,
+    })
 }
 
 enum Selector<'a> {
@@ -219,24 +347,8 @@ impl DeclaredReport {
         let mut facts = BTreeMap::<String, [Fact; 2]>::new();
         let mut gaps = BTreeSet::new();
         for (index, report) in [&before.intent, &after.intent].into_iter().enumerate() {
-            let ancestry = catalog.ancestry(&report.revision)?;
-            let ancestor_keys: BTreeSet<_> = ancestry
-                .into_iter()
-                .skip(1)
-                .flat_map(|pin| {
-                    catalog.revisions[pin]
-                        .entries
-                        .iter()
-                        .map(|entry| &entry.key)
-                })
-                .collect();
-            for entry in &report.entries {
-                if !safe(&entry.key) {
-                    gaps.insert("identity-withheld");
-                    continue;
-                }
-                let fact = screen_entry(entry, &report.revision, &ancestor_keys, safe, &mut gaps);
-                facts.entry(entry.key.clone()).or_default()[index] = fact;
+            for (key, fact) in screened_entries(catalog, report, safe, &mut gaps)? {
+                facts.entry(key).or_default()[index] = fact;
             }
         }
 
@@ -292,6 +404,35 @@ impl DeclaredReport {
         );
         text
     }
+}
+
+fn screened_entries(
+    catalog: &Catalog,
+    report: &ResolveReport,
+    safe: &impl Fn(&str) -> bool,
+    gaps: &mut BTreeSet<&'static str>,
+) -> Result<BTreeMap<String, Fact>, &'static str> {
+    let ancestor_keys: BTreeSet<_> = catalog
+        .ancestry(&report.revision)?
+        .into_iter()
+        .skip(1)
+        .flat_map(|pin| {
+            catalog.revisions[pin]
+                .entries
+                .iter()
+                .map(|entry| &entry.key)
+        })
+        .collect();
+    let mut facts = BTreeMap::new();
+    for entry in &report.entries {
+        if !safe(&entry.key) {
+            gaps.insert("identity-withheld");
+            continue;
+        }
+        let fact = screen_entry(entry, &report.revision, &ancestor_keys, safe, gaps);
+        facts.insert(entry.key.clone(), fact);
+    }
+    Ok(facts)
 }
 
 fn screen_entry(

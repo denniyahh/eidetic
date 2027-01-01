@@ -39,7 +39,7 @@ pub enum Commands {
 
 #[derive(Args, Debug)]
 #[command(
-    after_help = "Compare two revision:PROFILE/REVISION selectors or two target:ID selectors with --input. To require an exact target assignment, use target:ID@PROFILE/REVISION. Compare two saved observations using id:ID or baseline:NAME without --input."
+    after_help = "Compare two revision:PROFILE/REVISION selectors or two target:ID selectors with --input. To require an exact target assignment, use target:ID@PROFILE/REVISION. Select a saved observation with id:ID or baseline:NAME. Follow it with another saved selector, desired for historical intent, or revision:PROFILE/REVISION for hypothetical intent. Supply the declaration with --input to resolve saved intent."
 )]
 pub struct DiffArgs {
     /// First revision, target or saved observation selector

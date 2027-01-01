@@ -1,10 +1,11 @@
-# Development tools for this repository. The scanner versions are pinned so an
-# upgrade cannot change scan results silently; bump them here on purpose.
+# Development tools for this repository. The versions are pinned so an upgrade
+# cannot change scan or test results silently; bump them here on purpose.
 # First use on a machine: `mise trust && mise install && mise run install-hooks`.
 
 [tools]
 gitleaks = "8.30.1"
 cargo-deny = "0.20.2"
+cargo-nextest = "0.9.155"
 
 [tasks.supply-chain]
 description = "Dependency policy: advisories, bans, licenses, sources (deny.toml)"

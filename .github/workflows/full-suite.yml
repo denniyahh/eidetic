@@ -1,0 +1,58 @@
+# The lint checks and every test except the *_properties targets, which
+# property-tests.yml runs in full. That workflow selects only some of the other
+# tests, so this one catches a regression outside its selections (#41).
+name: full-suite
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Report Rust toolchain
+        run: |
+          rustc --version
+          cargo clippy --version
+          cargo fmt --version
+      - name: Check formatting
+        run: cargo fmt --check
+      - name: Run clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # CLI tests launch the test binary repeatedly. Keep debug assertions.
+      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+      # Property tests inside src/sync, src/sanitizer, src/audit and src/init.rs run only here.
+      PROPTEST_CASES: "128"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7a4e45a543138629540c9a1616d08632b893e492 # v5.0.1
+        with:
+          version: 2026.10.3
+          install_args: cargo-nextest
+      - name: Report Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
+      # nextest gives each test its own process. Under a parallel `cargo test`, history
+      # tests can fail with history.busy (#38). nextest also fails when no test runs.
+      - name: Run every test outside the property targets
+        run: |
+          "$(mise which cargo-nextest)" nextest run --locked --no-fail-fast \
+            -E 'not binary(/_properties$/)'

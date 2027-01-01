@@ -1398,36 +1398,50 @@ mod saved_coverage {
         assert_eq!(report["counts"]["removed"], 0);
     }
 
+    fn run_issue37_property<S: Strategy>(strategy: S, check: impl Fn(S::Value)) {
+        let mut config = ProptestConfig::default();
+        // The proptest! macro reapplies PROPTEST_CASES. Cap these CLI tests
+        // after reading the environment so the CI budget also holds at night.
+        config.cases = config.cases.min(12);
+        config.failure_persistence = None;
+        proptest::test_runner::TestRunner::new(config)
+            .run(&strategy, |case| {
+                check(case);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn property_diff_alternative_conflicts_cannot_enable_copy() {
+        run_issue37_property((2u16..200, any::<bool>()), |(number, duplicate_first)| {
+            check_competing_providers(&format!("{number}.0"), duplicate_first);
+        });
+    }
+
+    #[test]
+    fn property_diff_singleton_probes_do_not_enumerate_names() {
+        run_issue37_property(
+            ("python[0-9]{1,3}", "nodejs[0-9]{1,3}"),
+            |(python, node)| {
+                check_singleton_probes([&python, &node]);
+            },
+        );
+    }
+
+    #[test]
+    fn property_edit_dependency_validity_does_not_depend_on_explained_revision() {
+        run_issue37_property((0u8..5, 2u16..200), |(variant, number)| {
+            check_remote_dependency(variant, &format!("{number}.0"));
+        });
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig {
             cases: ProptestConfig::default().cases.min(12),
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
-
-        #[test]
-        fn property_diff_alternative_conflicts_cannot_enable_copy(
-            number in 2u16..200,
-            duplicate_first in any::<bool>(),
-        ) {
-            check_competing_providers(&format!("{number}.0"), duplicate_first);
-        }
-
-        #[test]
-        fn property_diff_singleton_probes_do_not_enumerate_names(
-            python in "python[0-9]{1,3}",
-            node in "nodejs[0-9]{1,3}",
-        ) {
-            check_singleton_probes([&python, &node]);
-        }
-
-        #[test]
-        fn property_edit_dependency_validity_does_not_depend_on_explained_revision(
-            variant in 0u8..5,
-            number in 2u16..200,
-        ) {
-            check_remote_dependency(variant, &format!("{number}.0"));
-        }
 
         #[test]
         fn property_diff_pin_exact_profile_and_supplied_contents(

@@ -1,5 +1,7 @@
 use super::input::{RevisionRef, read_declaration, validate_token};
-use super::resolve::{Catalog, EffectiveEntry, EntryState, ResolveReport, resolve_revision};
+use super::resolve::{
+    Catalog, EffectiveEntry, EntryState, ResolveReport, resolve_revision, resolve_target,
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
@@ -14,22 +16,79 @@ pub(super) fn compare(
     screen: &impl Fn(&str) -> bool,
 ) -> Result<DiffReport, &'static str> {
     let safe = |token: &str| validate_token(token).is_ok() && screen(token);
-    let before = revision_selector(before, &safe)?;
-    let after = revision_selector(after, &safe)?;
+    let before = Selector::parse(before, &safe)?;
+    let after = Selector::parse(after, &safe)?;
+    if std::mem::discriminant(&before) != std::mem::discriminant(&after) {
+        return Err("diff.mixed-selectors");
+    }
     let catalog = Catalog::new(read_declaration(path)?)?;
-    let before = resolve_revision(&catalog, &before)?;
-    let after = resolve_revision(&catalog, &after)?;
+    let before = before.resolve(&catalog, &safe)?;
+    let after = after.resolve(&catalog, &safe)?;
     DiffReport::new(&catalog, [before, after], &safe)
 }
 
-fn revision_selector(
-    selector: &str,
-    safe: &impl Fn(&str) -> bool,
-) -> Result<RevisionRef, &'static str> {
-    let (profile, revision) = selector
-        .strip_prefix("revision:")
-        .and_then(|pin| pin.split_once('/'))
-        .ok_or(INVALID_SELECTOR)?;
+enum Selector<'a> {
+    Revision(RevisionRef),
+    Target {
+        id: &'a str,
+        expected: Option<RevisionRef>,
+    },
+}
+
+impl<'a> Selector<'a> {
+    fn parse(selector: &'a str, safe: &impl Fn(&str) -> bool) -> Result<Self, &'static str> {
+        if let Some(pin) = selector.strip_prefix("revision:") {
+            return parse_pin(pin, safe).map(Self::Revision);
+        }
+        let target = selector.strip_prefix("target:").ok_or(INVALID_SELECTOR)?;
+        let (id, pin) = target
+            .split_once('@')
+            .map_or((target, None), |(id, pin)| (id, Some(pin)));
+        if !safe(id) {
+            return Err(INVALID_SELECTOR);
+        }
+        let expected = pin.map(|pin| parse_pin(pin, safe)).transpose()?;
+        Ok(Self::Target { id, expected })
+    }
+
+    fn resolve(
+        self,
+        catalog: &Catalog,
+        safe: &impl Fn(&str) -> bool,
+    ) -> Result<ResolvedSide, &'static str> {
+        match self {
+            Self::Revision(pin) => Ok(ResolvedSide {
+                intent: resolve_revision(catalog, &pin)?,
+                side: Side {
+                    revision: pin,
+                    source: "profile-revision",
+                    target_id: None,
+                },
+            }),
+            Self::Target { id, expected } => {
+                let report = resolve_target(catalog, id)?;
+                let assignment = report.assignment;
+                if !safe_revision(assignment, safe) {
+                    return Err("diff.assignment-withheld");
+                }
+                if expected.as_ref().is_some_and(|pin| pin != assignment) {
+                    return Err("diff.pin-mismatch");
+                }
+                Ok(ResolvedSide {
+                    intent: report.intent,
+                    side: Side {
+                        revision: assignment.clone(),
+                        source: "target-assignment",
+                        target_id: Some(id.into()),
+                    },
+                })
+            }
+        }
+    }
+}
+
+fn parse_pin(pin: &str, safe: &impl Fn(&str) -> bool) -> Result<RevisionRef, &'static str> {
+    let (profile, revision) = pin.split_once('/').ok_or(INVALID_SELECTOR)?;
     if !safe(profile) || !safe(revision) {
         return Err(INVALID_SELECTOR);
     }
@@ -37,6 +96,15 @@ fn revision_selector(
         profile_id: profile.into(),
         revision_id: revision.into(),
     })
+}
+
+fn safe_revision(revision: &RevisionRef, safe: &impl Fn(&str) -> bool) -> bool {
+    safe(&revision.profile_id) && safe(&revision.revision_id)
+}
+
+struct ResolvedSide {
+    side: Side,
+    intent: ResolveReport,
 }
 
 #[derive(Serialize)]
@@ -54,6 +122,8 @@ pub(super) struct DiffReport {
 struct Side {
     revision: RevisionRef,
     source: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -102,12 +172,12 @@ struct Detail {
 impl DiffReport {
     fn new(
         catalog: &Catalog,
-        [before, after]: [ResolveReport; 2],
+        [before, after]: [ResolvedSide; 2],
         safe: &impl Fn(&str) -> bool,
     ) -> Result<Self, &'static str> {
         let mut facts = BTreeMap::<String, [Fact; 2]>::new();
         let mut gaps = BTreeSet::new();
-        for (index, report) in [&before, &after].into_iter().enumerate() {
+        for (index, report) in [&before.intent, &after.intent].into_iter().enumerate() {
             let ancestry = catalog.ancestry(&report.revision)?;
             let ancestor_keys: BTreeSet<_> = ancestry
                 .into_iter()
@@ -143,14 +213,10 @@ impl DiffReport {
                 }
             })
             .collect();
-        let [before, after] = [before, after].map(|report| Side {
-            revision: report.revision,
-            source: "profile-revision",
-        });
         Ok(Self {
             schema_revision: 1,
-            before,
-            after,
+            before: before.side,
+            after: after.side,
             rows,
             coverage: if gaps.is_empty() {
                 "complete"
@@ -194,7 +260,7 @@ fn screen_entry(
     safe: &impl Fn(&str) -> bool,
     gaps: &mut BTreeSet<&'static str>,
 ) -> Fact {
-    if !safe(&entry.origin.profile_id) || !safe(&entry.origin.revision_id) {
+    if !safe_revision(&entry.origin, safe) {
         gaps.insert("origin-withheld");
         return Fact::Withheld { detail: None };
     }
@@ -240,7 +306,7 @@ fn compare_facts(before: &Fact, after: &Fact, counts: &mut Counts) -> (&'static 
             },
         ) if left == right => Some(a.origin == b.origin),
         (Fact::Omitted { detail: a }, Fact::Omitted { detail: b }) => Some(a.origin == b.origin),
-        (Fact::Absent, Fact::Absent) => Some(true),
+        // Every row starts with an entry on at least one side.
         _ => None,
     };
     match matched {
@@ -261,6 +327,9 @@ fn compare_facts(before: &Fact, after: &Fact, counts: &mut Counts) -> (&'static 
 
 impl fmt::Display for Side {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(id) = &self.target_id {
+            write!(output, "target {id} assigned ")?;
+        }
         write!(output, "{} ({})", self.revision, self.source)
     }
 }

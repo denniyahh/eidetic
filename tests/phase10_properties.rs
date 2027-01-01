@@ -110,13 +110,18 @@ proptest! {
         let fixture = Fixture::new();
         let base = pin("team", "r1");
         let child = pin("vm", "r2");
-        let mut original = vec![json!({"key":"same-override","op":"set","value":"stable"})];
+        let mut original = vec![
+            json!({"key":"same-override","op":"set","value":"stable"}),
+            json!({"key":"same-omission","op":"omit"}),
+            json!({"key":"override-omission","op":"omit"}),
+        ];
         let mut overrides = vec![
             original[0].clone(),
+            original[2].clone(),
             json!({"key":"omit-only","op":"omit"}),
         ];
         let mut shuffle = std::collections::BTreeMap::new();
-        let mut provenance_changes = 1;
+        let mut provenance_changes = 2;
         for (&id, &(value, override_here, rank)) in &generated {
             let key = format!("setting-{id:02}");
             let setting = json!({"key":key,"op":"set","value":format!("v{value}")});
@@ -151,9 +156,9 @@ proptest! {
         prop_assert_eq!(&report["counts"], &reversed["counts"]);
         prop_assert_eq!(&report["counts"]["value_changed"], &1);
         prop_assert_eq!(&report["counts"]["provenance_changed"], &provenance_changes);
-        prop_assert_eq!(&report["counts"]["equal"], &(generated.len() + 1 - provenance_changes));
+        prop_assert_eq!(&report["counts"]["equal"], &(generated.len() + 3 - provenance_changes));
         let rows = report["rows"].as_array().unwrap();
-        prop_assert_eq!(rows.len(), generated.len() + 2);
+        prop_assert_eq!(rows.len(), generated.len() + 4);
         prop_assert!(rows.windows(2).all(|pair| pair[0]["key"].as_str() < pair[1]["key"].as_str()));
         prop_assert_eq!(&rows[0]["key"], "omit-only");
         prop_assert_eq!(&rows[0]["before"]["state"], "absent");

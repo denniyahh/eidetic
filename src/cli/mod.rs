@@ -38,10 +38,13 @@ pub enum Commands {
 }
 
 #[derive(Args, Debug)]
+#[command(
+    after_help = "Compare two revision:PROFILE/REVISION selectors or two target:ID selectors. To require an exact target assignment, use target:ID@PROFILE/REVISION."
+)]
 pub struct DiffArgs {
-    /// First exact revision (revision:PROFILE/REVISION)
+    /// First revision or target selector
     pub before: String,
-    /// Second exact revision (revision:PROFILE/REVISION)
+    /// Second revision or target selector
     pub after: String,
     /// Path to the JSON declaration
     #[arg(long, value_name = "FILE")]

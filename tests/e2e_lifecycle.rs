@@ -550,7 +550,9 @@ fn test_diff_cli_revision_origins() {
 
     let fixture = diff_fixture();
     let root = fixture.path();
-    let help = diff_command(root).arg("--help").output().unwrap();
+    let mut help_command = diff_command(root);
+    help_command.arg("--help");
+    let help = bounded_fixture_output(help_command);
     assert!(help.status.success(), "{}", outputs(&help));
     assert!(
         String::from_utf8(help.stdout)
@@ -584,7 +586,7 @@ fn test_diff_cli_revision_origins() {
         if let Some(format) = format {
             command.args(["--format", format]);
         }
-        let output = command.output().unwrap();
+        let output = bounded_fixture_output(command);
         assert!(output.status.success(), "{}", outputs(&output));
         assert!(output.stderr.is_empty());
         assert_eq!(diff_inventory(root), inventory);
@@ -831,7 +833,9 @@ fn test_diff_cli_screens_declaration_and_diagnostics() {
             {"key":"private-value","op":"set","value":"ordinary"}
         ]))
     ],"targets":[
-        {"target_id":secret,"kind":"other","assignment":preview_ref("safe","r1")}
+        {"target_id":secret,"kind":"other","assignment":preview_ref("safe","r1")},
+        {"target_id":"ordinary","kind":"other","assignment":preview_ref(&secret,"r1")},
+        {"target_id":"safe","kind":"other","assignment":preview_ref("safe","r2")}
     ]});
     write_preview_fixture(root, &declaration);
     let inventory = diff_inventory(root);
@@ -888,6 +892,7 @@ fn test_diff_cli_screens_declaration_and_diagnostics() {
     let invalid_flag = format!("--{secret}");
     let invalid_revision = format!("revision:{secret}/r1");
     let invalid_target = format!("target:{secret}");
+    let invalid_expected = format!("target:safe@safe/{secret}");
     for (args, diagnostic) in [
         (
             vec![
@@ -945,6 +950,26 @@ fn test_diff_cli_screens_declaration_and_diagnostics() {
                 "intent.json",
             ],
             "diff.invalid-selector",
+        ),
+        (
+            vec![
+                "diff",
+                "target:safe",
+                &invalid_expected,
+                "--input",
+                "intent.json",
+            ],
+            "diff.invalid-selector",
+        ),
+        (
+            vec![
+                "diff",
+                "target:safe",
+                "target:ordinary",
+                "--input",
+                "intent.json",
+            ],
+            "diff.assignment-withheld",
         ),
     ] {
         assert_profiles_error(run(&args), diagnostic);

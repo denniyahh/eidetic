@@ -3,10 +3,9 @@ mod edit;
 mod input;
 mod preview;
 mod resolve;
-#[cfg(test)]
 mod save;
 
-use crate::cli::{DiffArgs, ProfilesAction, ProfilesFormat};
+use crate::cli::{DiffArgs, ProfilesAction, ProfilesEditArgs, ProfilesFormat};
 use input::RevisionRef;
 use preview::{PreviewReport, preview_report};
 use resolve::{Catalog, EntryState, ResolveReport, TargetReport, resolve_revision, resolve_target};
@@ -95,33 +94,7 @@ pub(crate) fn check_history_pin_tokens(
 
 pub(crate) fn run(action: ProfilesAction) -> Result<(), &'static str> {
     let rendered = match action {
-        ProfilesAction::Edit(args) => {
-            let sanitizer = crate::sanitizer::Sanitizer::new();
-            let safe = |token: &str| screen_profile_token(&sanitizer, token, "profiles/edit");
-            if std::iter::once(args.input.as_path())
-                .chain(args.mapping.as_deref())
-                .any(|path| !safe(&path.to_string_lossy()))
-            {
-                return Err("profiles.unsafe-input");
-            }
-            let request = edit::EditRequest {
-                operation: args.operation,
-                from: args.from.as_deref(),
-                mapping: args.mapping.as_deref(),
-                key: &args.key,
-                profile: &args.profile,
-                revision: &args.revision,
-                new_revision: &args.new_revision,
-            };
-            let edit::ProposedEdit {
-                preview,
-                bytes: _bytes,
-            } = prepare_edit(&args.input, &request, &safe)?;
-            match args.format {
-                ProfilesFormat::Text => preview.render_text(),
-                ProfilesFormat::Json => render_json(&preview)?,
-            }
-        }
+        ProfilesAction::Edit(args) => return run_edit(args),
         ProfilesAction::Resolve {
             input,
             profile,
@@ -182,6 +155,78 @@ pub(crate) fn run(action: ProfilesAction) -> Result<(), &'static str> {
         .lock()
         .write_all(rendered.as_bytes())
         .map_err(|_| "profiles.output-error")
+}
+
+fn run_edit(args: ProfilesEditArgs) -> Result<(), &'static str> {
+    let sanitizer = crate::sanitizer::Sanitizer::new();
+    let safe = |token: &str| screen_profile_token(&sanitizer, token, "profiles/edit");
+    if std::iter::once(args.input.as_path())
+        .chain(args.mapping.as_deref())
+        .chain(args.save.as_deref())
+        .any(|path| !safe(&path.to_string_lossy()))
+    {
+        return Err("profiles.unsafe-input");
+    }
+    let request = edit::EditRequest {
+        operation: args.operation,
+        from: args.from.as_deref(),
+        mapping: args.mapping.as_deref(),
+        key: &args.key,
+        profile: &args.profile,
+        revision: &args.revision,
+        new_revision: &args.new_revision,
+    };
+    let reload = || prepare_edit(&args.input, &request, &safe);
+    let (proposal, published) = match (args.save.as_deref(), args.confirm.as_deref()) {
+        (Some(path), Some(token)) => (save::confirm(path, token, reload)?, true),
+        (None, None) => (reload()?, false),
+        _ => return Err("profiles.edit.confirmation-required"),
+    };
+    let preview = &proposal.preview;
+    let rendered = match (published, args.format) {
+        (false, ProfilesFormat::Text) => preview.render_text(),
+        (false, ProfilesFormat::Json) => render_json(preview)?,
+        (true, ProfilesFormat::Text) => format!(
+            "Saved new declaration. Inputs rechecked after staging, immediately before installation.\n{}",
+            preview.render_text()
+        ),
+        (true, ProfilesFormat::Json) => render_json(&SavedEdit {
+            status: "published",
+            recheck: "after-staging-before-installation",
+            preview,
+        })
+        .map_err(|_| "profiles.edit.published-output-error")?,
+    };
+    write_edit_output(io::stdout().lock(), rendered.as_bytes(), published)
+}
+
+#[derive(Serialize)]
+struct SavedEdit<'a> {
+    status: &'static str,
+    recheck: &'static str,
+    #[serde(flatten)]
+    preview: &'a edit::EditPreview,
+}
+
+fn write_edit_output(
+    mut writer: impl io::Write,
+    bytes: &[u8],
+    published: bool,
+) -> Result<(), &'static str> {
+    writer.write_all(bytes).map_err(|_| {
+        if published {
+            "profiles.edit.published-output-error"
+        } else {
+            "profiles.output-error"
+        }
+    })?;
+    writer.flush().map_err(|_| {
+        if published {
+            "profiles.edit.published-output-flush-error"
+        } else {
+            "profiles.output-error"
+        }
+    })
 }
 
 fn prepare_edit(
@@ -295,21 +340,43 @@ fn render_text(report: &ResolveReport) -> String {
     text
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use edit::{EditOperation, EditRequest};
-    use serde_json::json;
-    use std::fs;
 
+    #[test]
+    fn edit_publication_boundaries_report_flush_failure_after_save() {
+        struct FlushFailure(Vec<u8>);
+        impl io::Write for FlushFailure {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                io::Write::write(&mut self.0, bytes)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::other("test flush failure"))
+            }
+        }
+        let mut writer = FlushFailure(Vec::new());
+        assert_eq!(
+            write_edit_output(&mut writer, b"saved", true),
+            Err("profiles.edit.published-output-flush-error")
+        );
+        assert_eq!(writer.0, b"saved");
+        assert_eq!(
+            write_edit_output(&mut writer, b"preview", false),
+            Err("profiles.output-error")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
     const INPUT: &[u8] = br#"{"profiles":[
         {"profile_id":"base","revision_id":"r1","entries":[{"key":"compiler","op":"set","value":"clang"}]},
         {"profile_id":"leaf","revision_id":"r1","entries":[{"key":"keep","op":"omit"}]}
     ]}"#;
 
-    fn request(mapping: Option<&Path>) -> EditRequest<'_> {
-        EditRequest {
-            operation: EditOperation::Copy,
+    #[cfg(target_os = "linux")]
+    fn request(mapping: Option<&Path>) -> edit::EditRequest<'_> {
+        edit::EditRequest {
+            operation: edit::EditOperation::Copy,
             from: Some("revision:base/r1"),
             mapping,
             key: "compiler",
@@ -322,6 +389,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn edit_confirm_binds_complete_mapping() {
+        use serde_json::json;
+        use std::fs;
+
         let directory = tempfile::tempdir().unwrap();
         let input = directory.path().join("input.json");
         let mapping = directory.path().join("mapping.json");

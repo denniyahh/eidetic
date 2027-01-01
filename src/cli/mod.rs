@@ -230,6 +230,12 @@ pub struct ProfilesEditArgs {
     /// Fresh revision identifier within the destination profile
     #[arg(long)]
     pub new_revision: String,
+    /// Exclusively create this new declaration after confirming a preview
+    #[arg(long, value_name = "NEW_FILE", requires = "confirm")]
+    pub save: Option<PathBuf>,
+    /// Review token from a preview of the same proposal
+    #[arg(long, value_name = "TOKEN", requires = "save")]
+    pub confirm: Option<String>,
     #[arg(long, value_enum, default_value = "text")]
     pub format: ProfilesFormat,
 }

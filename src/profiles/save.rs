@@ -16,6 +16,20 @@ const PUBLISHED_SYNC_FAILED: &str = "profiles.edit.published-directory-sync-erro
 
 fn fresh_path(path: &Path) -> Result<PathBuf, &'static str> {
     let name = path.file_name().ok_or(INVALID_DESTINATION)?;
+    // Path::file_name normalizes away a trailing separator or "/.".
+    let tail = path
+        .as_os_str()
+        .as_encoded_bytes()
+        .rsplit(|&byte| std::path::is_separator(char::from(byte)))
+        .next()
+        .ok_or(INVALID_DESTINATION)?;
+    if matches!(tail, b"" | b"." | b"..") {
+        return Err(INVALID_DESTINATION);
+    }
+    #[cfg(windows)]
+    if tail.contains(&b':') || tail.ends_with(b".") || tail.ends_with(b" ") {
+        return Err(INVALID_DESTINATION);
+    }
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -122,10 +136,7 @@ fn confirm_at(
     file.take(proposal.bytes.len() as u64 + 1)
         .read_to_end(&mut staged)
         .map_err(|_| STAGE_FAILED)?;
-    if token != rechecked.preview.review_token
-        || proposal.bytes != rechecked.bytes
-        || staged != rechecked.bytes
-    {
+    if token != rechecked.preview.review_token || staged != rechecked.bytes {
         return Err(STALE);
     }
     if fresh_path(destination)? != fresh {
@@ -273,11 +284,32 @@ mod tests {
         }
         let tampered = confirm_at(&destination, token, reload, |point, stage| {
             if point == Boundary::AfterStage {
-                fs::write(stage, b"incomplete")?;
+                fs::OpenOptions::new()
+                    .append(true)
+                    .open(stage)?
+                    .write_all(b"x")?;
             }
             Ok(())
         });
         assert_eq!(tampered.err(), Some(STALE));
+        assert!(!destination.exists());
+        assert_clean();
+
+        let reads = std::cell::Cell::new(0);
+        let changed_binding = || {
+            reads.set(reads.get() + 1);
+            edit::prepare(read_declaration(&input)?, &request, &|_| true, |_, _, _| {
+                Ok(Review {
+                    mapping_binding: (reads.get() == 2).then(|| "{}".into()),
+                    ..Review::default()
+                })
+            })
+        };
+        assert_eq!(
+            confirm(&destination, token, changed_binding).err(),
+            Some(STALE)
+        );
+        assert_eq!(reads.get(), 2);
         assert!(!destination.exists());
         assert_clean();
 
@@ -322,6 +354,12 @@ mod tests {
             fresh_path(&root.join("missing/child")).err(),
             Some(INVALID_DESTINATION)
         );
+        for invalid in ["new/", "new/.", "new/.."] {
+            assert_eq!(
+                fresh_path(&root.join(invalid)).err(),
+                Some(INVALID_DESTINATION)
+            );
+        }
 
         #[cfg(unix)]
         {
@@ -379,5 +417,21 @@ mod tests {
         write_candidate(&mut complete, b"sample").unwrap();
         assert_eq!(complete.written, b"sample");
         assert!(complete.flushed);
+    }
+
+    #[test]
+    fn edit_publication_boundaries_reject_malformed_tokens_before_reload() {
+        for token in [
+            format!("v1-{}", "a".repeat(63)),
+            format!("v1-{}", "A".repeat(64)),
+            format!("v1-{}", "g".repeat(64)),
+            format!("v2-{}", "a".repeat(64)),
+        ] {
+            let reload = || panic!("malformed tokens must be refused before reloading inputs");
+            assert_eq!(
+                confirm(Path::new("not-used"), &token, reload).err(),
+                Some(INVALID_TOKEN)
+            );
+        }
     }
 }

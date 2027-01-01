@@ -57,16 +57,16 @@ findings:
     title: "The CI guard test runs every failure case but checks a random subset"
 open: 0
 total: 13
-recorded: 2027-01-01T10:33:08.599Z
+recorded: 2027-01-01T10:59:22.306Z
 ---
 
 # Phase 10: Code Review Disposition
 
 | Finding | Severity | Disposition | Source |
 |---------|----------|-------------|--------|
-| CR-08 | critical | fixed | 10-REVIEW-FIX.md |
-| CR-09 | critical | fixed | 10-REVIEW-FIX.md |
-| CR-10 | critical | fixed | 10-REVIEW-FIX.md |
+| CR-08 | critical | fixed | 10-REVIEW-FIX.md (not in the current review) |
+| CR-09 | critical | fixed | 10-REVIEW-FIX.md (not in the current review) |
+| CR-10 | critical | fixed | 10-REVIEW-FIX.md (not in the current review) |
 | CR-01 | critical | fixed | 10-REVIEW-FIX.md (not in the current review) |
 | CR-02 | critical | fixed | 10-REVIEW-FIX.md (not in the current review) |
 | CR-03 | critical | fixed | 10-REVIEW-FIX.md (not in the current review) |

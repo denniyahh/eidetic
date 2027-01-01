@@ -14,7 +14,7 @@ permissions:
 jobs:
   property-tests:
     runs-on: ubuntu-24.04
-    # The property targets alone take 8 to 10 minutes on a hosted runner (#35).
+    # The wildcard step has taken 8 to 10 minutes on hosted runners. See also #35.
     timeout-minutes: 20
     env:
       # CLI properties launch the test binary repeatedly. Keep debug assertions and case counts.
@@ -131,7 +131,7 @@ jobs:
             exit 1
           fi
 
-  # Keep the feature checks in parallel with the wildcard run within the same time budget.
+  # Keep the feature checks in parallel with the wildcard run.
   phase10-tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

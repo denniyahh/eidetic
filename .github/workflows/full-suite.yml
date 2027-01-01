@@ -1,5 +1,5 @@
-# The lint checks and every test except the *_properties targets, which
-# property-tests.yml runs in full. That workflow selects only some of the other
+# The lint checks and every non-ignored test except the *_properties targets,
+# which property-tests.yml runs. That workflow selects only some of the other
 # tests, so this one catches a regression outside its selections (#41).
 name: full-suite
 
@@ -36,8 +36,10 @@ jobs:
     env:
       # CLI tests launch the test binary repeatedly. Keep debug assertions.
       CARGO_PROFILE_TEST_OPT_LEVEL: "1"
-      # Property tests inside src/sync, src/sanitizer, src/audit and src/init.rs run only here.
-      PROPTEST_CASES: "128"
+      # Property tests inside src/sync, src/sanitizer and src/audit run only here.
+      PROPTEST_CASES: "256"
+      # Pinned here, not in mise.toml, where every mise task would install it.
+      NEXTEST: aqua:nextest-rs/nextest/cargo-nextest@0.9.155
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,14 +47,26 @@ jobs:
       - uses: jdx/mise-action@7a4e45a543138629540c9a1616d08632b893e492 # v5.0.1
         with:
           version: 2026.10.3
-          install_args: aqua:nextest-rs/nextest/cargo-nextest
+          install_args: ${{ env.NEXTEST }}
       - name: Report Rust toolchain
         run: |
           rustc --version
           cargo --version
+      # The run below passes as long as any test runs, so check that no group is empty.
+      - name: Check that every test group has tests
+        run: |
+          for group in 'binary(naming)' 'binary(e2e_lifecycle)' 'test(/^sync::/)' \
+            'test(/^sanitizer::/)' 'test(/^audit::/)' 'test(/^init::/)' \
+            'test(/^template::/)' 'test(/^manifest::/)'; do
+            tests=$(mise exec "$NEXTEST" -- cargo-nextest nextest list --locked -E "$group")
+            if [ -z "$tests" ]; then
+              echo "::error::No tests match $group"
+              exit 1
+            fi
+          done
       # nextest gives each test its own process. Under a parallel `cargo test`, history
-      # tests can fail with history.busy (#38). nextest also fails when no test runs.
+      # tests can fail with history.busy (#38).
       - name: Run every test outside the property targets
         run: |
-          "$(mise which cargo-nextest)" nextest run --locked --no-fail-fast \
+          mise exec "$NEXTEST" -- cargo-nextest nextest run --locked --no-fail-fast \
             -E 'not binary(/_properties$/)'

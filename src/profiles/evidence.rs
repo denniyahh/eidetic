@@ -116,7 +116,7 @@ enum FieldWire {
 }
 
 impl ObservedIdentity {
-    fn new(key: &LiveKey, field: RetainedField) -> Self {
+    pub(super) fn new(key: &LiveKey, field: RetainedField) -> Self {
         Self {
             target: key.target,
             collector: key.collector,
@@ -128,7 +128,7 @@ impl ObservedIdentity {
         }
     }
 
-    fn valid(&self, screen: &impl Fn(&str) -> bool) -> bool {
+    pub(super) fn valid(&self, screen: &impl Fn(&str) -> bool) -> bool {
         use Collector::*;
         use ItemClass::*;
         use LiveScope::*;

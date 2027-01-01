@@ -563,6 +563,170 @@ fn test_diff_cli_filters() {
         help.contains("--reason <REASON>"),
         "diff help must advertise the exact reason filter"
     );
+    use serde_json::{Value, json};
+    write_preview_fixture(
+        fixture.path(),
+        &json!({
+            "profiles":[
+                preview_revision("safe", "r1", Value::Null, json!([
+                    {"key":"compiler","op":"set","value":"version-1"}
+                ])),
+                preview_revision("safe", "r2", preview_ref("safe","r1"), json!([
+                    {"key":"compiler","op":"set","value":"version-2"},
+                    {"key":"compiler-alt","op":"omit"}
+                ]))
+            ], "targets":[]
+        }),
+    );
+    let run = |format, filters: &[&str]| {
+        let mut command = diff_command(fixture.path());
+        command
+            .args([
+                "diff",
+                "revision:safe/r1",
+                "revision:safe/r2",
+                "--input",
+                "intent.json",
+                "--format",
+                format,
+            ])
+            .args(filters);
+        bounded_fixture_output(command)
+    };
+    let filtered = preview_json(run(
+        "json",
+        &[
+            "--setting",
+            "compiler",
+            "--reason",
+            "different-declared-state",
+        ],
+    ));
+    assert_eq!(filtered["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["rows"][0]["key"], "compiler");
+    assert_eq!(filtered["counts"]["value_changed"], 1);
+    let text = run(
+        "text",
+        &[
+            "--setting",
+            "compiler",
+            "--reason",
+            "different-declared-state",
+        ],
+    );
+    assert!(text.status.success(), "{}", outputs(&text));
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("1 value-changed"));
+    assert!(text.contains("origin safe/r1") && text.contains("origin safe/r2"));
+    assert!(!text.contains("compiler-alt"));
+    let empty = preview_json(run(
+        "json",
+        &["--setting", "compiler", "--reason", "different-origin"],
+    ));
+    assert_eq!(empty["rows"], json!([]));
+    assert_eq!(empty["before"], filtered["before"]);
+
+    #[cfg(target_os = "linux")]
+    assert_diff_observed_filters();
+}
+
+#[cfg(target_os = "linux")]
+fn assert_diff_observed_filters() {
+    use serde_json::{Value, json};
+
+    let fixture = scan_host();
+    let root = fixture.path();
+    fs::create_dir_all(root.join("flatpak-config/installations.d")).unwrap();
+    scan_file(
+        root,
+        "flatpak-system/app/org.example.Editor/x86_64/beta/active",
+        "",
+    );
+    let capture = |version: &str, origin: &str| {
+        let listing = format!(
+            "org.example.Editor\t{version}\tstable\tx86_64\t{origin}\norg.example.Editor\t1.0\tbeta\tx86_64\texample-remote"
+        );
+        scan_fake(root, "stub_bin", "flatpak", &scan_print(&listing));
+        let saved: Value = serde_json::from_str(&scan_stdout(
+            root,
+            &[
+                "--include",
+                "flatpak",
+                "--exclude",
+                "flatpak/user",
+                "--save",
+                "--format",
+                "json",
+            ],
+        ))
+        .unwrap();
+        saved["saved"]["reference"].as_str().unwrap().to_owned()
+    };
+    let before = capture("1.0", "example-remote");
+    let after = capture("2.0", "");
+    let store = root.join("state/eidetic/history");
+    let inventory = diff_inventory(&store);
+    let run = |format, filters: &[&str]| {
+        let mut command = diff_command(root);
+        command
+            .args(["diff", &before, &after, "--format", format])
+            .args(filters);
+        let output = bounded_fixture_output(command);
+        assert!(output.status.success(), "{}", outputs(&output));
+        assert!(output.stderr.is_empty());
+        assert_eq!(diff_inventory(&store), inventory);
+        output
+    };
+    let unfiltered = preview_json(run("json", &[]));
+    let rows = unfiltered["rows"].as_array().unwrap();
+    let find = |slot: &str, field: &str| {
+        rows.iter()
+            .find(|row| row["key"]["slot"] == slot && row["field"] == field)
+            .unwrap()
+    };
+    let stable = find("x86_64/stable", "versions");
+    let beta = find("x86_64/beta", "versions");
+    let unknown = find("x86_64/stable", "origin");
+    assert_eq!(stable["verdict"], "changed");
+    assert_eq!(beta["verdict"], "equal");
+    assert_eq!(unknown["verdict"], "unknown");
+    let setting = stable["setting"].as_str().unwrap();
+    assert_ne!(stable["setting"], beta["setting"]);
+    for filters in [
+        vec!["--setting", setting],
+        vec!["--reason", "known-values-differ"],
+        vec!["--setting", setting, "--reason", "known-values-differ"],
+    ] {
+        let selected = preview_json(run("json", &filters));
+        assert_eq!(selected["rows"], json!([stable]));
+        assert_eq!(
+            selected["counts"],
+            json!({"equal":0,"changed":1,"added":0,"removed":0,"unknown":0,"unaligned":0})
+        );
+        assert_eq!(selected["reason_counts"], json!({"known-values-differ":1}));
+        assert_eq!(selected["coverage"], unfiltered["coverage"]);
+        let text = String::from_utf8(run("text", &filters).stdout).unwrap();
+        assert!(text.contains("1 changed"));
+        assert!(text.contains(setting));
+        assert!(!text.contains("x86_64/beta"));
+        assert!(text.contains(r#"["2.0"]"#));
+    }
+    let filters = ["--setting", setting, "--reason", "same-value"];
+    let empty = preview_json(run("json", &filters));
+    assert_eq!(empty["rows"], json!([]));
+    assert_eq!(empty["before"], unfiltered["before"]);
+    assert_eq!(empty["after"], unfiltered["after"]);
+    assert_eq!(empty["coverage"], unfiltered["coverage"]);
+    assert!(
+        empty["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|scope| !scope["gap"].is_null())
+    );
+    let text = String::from_utf8(run("text", &filters).stdout).unwrap();
+    assert!(text.contains("0 changed"));
+    assert!(text.contains("Gap:"));
 }
 
 #[test]

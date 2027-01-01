@@ -63,6 +63,12 @@ pub struct DiffInputs {
     /// Path to optional JSON mapping evidence for saved observations
     #[arg(long, value_name = "FILE")]
     pub mapping: Option<PathBuf>,
+    /// Exact declaration key or observed setting identity from the report
+    #[arg(long, value_name = "SETTING")]
+    pub setting: Option<String>,
+    /// Exact reason code from a factual row or either side's explanation
+    #[arg(long, value_name = "REASON")]
+    pub reason: Option<String>,
 }
 
 #[derive(Args, Debug)]

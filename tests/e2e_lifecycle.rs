@@ -18102,6 +18102,16 @@ fn profiles_edit_help(root: &Path) -> String {
     String::from_utf8(help.stdout).unwrap()
 }
 
+#[test]
+fn test_profiles_edit_cli_save_reopen() {
+    let fixture = diff_fixture();
+    let help = profiles_edit_help(fixture.path());
+    assert!(
+        help.contains("--save") && help.contains("--confirm"),
+        "profiles edit help must advertise both --save and --confirm"
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn test_profiles_edit_cli_observation() {

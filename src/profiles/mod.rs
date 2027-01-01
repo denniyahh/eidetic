@@ -1,3 +1,6 @@
+#[cfg(all(test, target_os = "linux"))]
+#[path = "tests.rs"]
+mod ci_tests;
 mod diff;
 mod edit;
 mod input;
@@ -343,6 +346,12 @@ fn render_text(report: &ResolveReport) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn phase10_ci_guards() {
+        let _script = super::ci_tests::workflow_script();
+    }
 
     #[test]
     fn edit_publication_boundaries_report_flush_failure_after_save() {

@@ -4,9 +4,7 @@ use super::resolve::{
 };
 use crate::cli::DiffInputs;
 #[cfg(target_os = "linux")]
-use crate::scan::history::compare::{
-    Fact as ObservedFact, Observation, ScopeFacts, Value as ObservedValue,
-};
+use crate::scan::history::compare::{Observation, ScopeFacts};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
@@ -16,7 +14,7 @@ use std::fmt::{self, Write as _};
 pub(super) mod evidence;
 
 #[cfg(target_os = "linux")]
-use evidence::{FieldBindings, Mapping, ObservedIdentity};
+use evidence::{Binding, DependencyEvidence, Mapping, ObservedIdentity};
 
 const INVALID_SELECTOR: &str = "diff.invalid-selector";
 
@@ -35,7 +33,8 @@ pub(super) fn compare(
         }
         #[cfg(target_os = "linux")]
         {
-            return compare_observed(inputs, before, after, screen).map(DiffReport::Observed);
+            return compare_observed(inputs, before, after, screen)
+                .map(|report| DiffReport::Observed(Box::new(report)));
         }
         #[cfg(not(target_os = "linux"))]
         return Err("history.unsupported");
@@ -53,7 +52,8 @@ pub(super) fn compare(
     let catalog = Catalog::new(read_declaration(path)?)?;
     let before = before.resolve(&catalog, &safe)?;
     let after = after.resolve(&catalog, &safe)?;
-    DeclaredReport::new(&catalog, [before, after], &safe).map(DiffReport::Declared)
+    DeclaredReport::new(&catalog, [before, after], &safe)
+        .map(|report| DiffReport::Declared(Box::new(report)))
 }
 
 fn saved_selector(selector: &str) -> bool {
@@ -63,9 +63,9 @@ fn saved_selector(selector: &str) -> bool {
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(super) enum DiffReport {
-    Declared(DeclaredReport),
+    Declared(Box<DeclaredReport>),
     #[cfg(target_os = "linux")]
-    Observed(ObservedReport),
+    Observed(Box<ObservedReport>),
 }
 
 impl DiffReport {
@@ -93,6 +93,7 @@ struct ObservedIntent {
     after: Option<IntentSide>,
     hypothetical: Option<IntentSide>,
     observations: Vec<Explanation>,
+    dependencies: Vec<SideDependencies>,
 }
 
 #[cfg(target_os = "linux")]
@@ -115,12 +116,21 @@ enum ObservationSide {
 
 #[cfg(target_os = "linux")]
 #[derive(Serialize)]
+struct SideDependencies {
+    side: ObservationSide,
+    #[serde(flatten)]
+    evidence: DependencyEvidence,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Serialize)]
 struct Explanation {
     side: ObservationSide,
     observed: ObservedIdentity,
     verdict: IntentVerdict,
     source: EvidenceSource,
     reason: IntentReason,
+    selectable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     declaration_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -134,6 +144,8 @@ enum IntentVerdict {
     Intentional,
     Drift,
     Omitted,
+    ProvisionalSubstitution,
+    UnmanagedAddition,
     Unknown,
 }
 
@@ -158,6 +170,9 @@ enum IntentReason {
     ContradictsDeclaredValue,
     RequiredObservationAbsent,
     ExplicitOmission,
+    AlternativeCorrespondence,
+    ExpectedProviderUnavailable,
+    AffirmativeUnmanagedStatus,
 }
 
 #[cfg(target_os = "linux")]
@@ -208,6 +223,23 @@ impl ObservedReport {
                 let _ = write!(text, " (origin {origin})");
             }
             text.push('\n');
+        }
+        for dependencies in &self.intent.dependencies {
+            let side = serde_json::to_value(dependencies.side).expect("side serializes");
+            let _ = writeln!(
+                text,
+                "{} dependencies: {} ({})",
+                side.as_str().unwrap(),
+                dependencies.evidence.state,
+                dependencies.evidence.source,
+            );
+            for (from, to) in dependencies.evidence.edges() {
+                let _ = writeln!(
+                    text,
+                    "  {}/{} -> {}/{}",
+                    from.revision, from.key, to.revision, to.key
+                );
+            }
         }
         text
     }
@@ -280,29 +312,33 @@ fn compare_observed(
             })
             .transpose()?,
         observations: Vec::new(),
+        dependencies: Vec::new(),
     };
     for side in [
         ObservationSide::Before,
         ObservationSide::After,
         ObservationSide::Hypothetical,
     ] {
-        let pair = match side {
-            ObservationSide::Before => Some((&facts.before, &intent.before)),
-            ObservationSide::After => facts.after.as_ref().zip(intent.after.as_ref()),
-            ObservationSide::Hypothetical => {
-                intent.hypothetical.as_ref().map(|pin| (&facts.before, pin))
-            }
+        let pin = match side {
+            ObservationSide::Before => Some(&intent.before),
+            ObservationSide::After => intent.after.as_ref(),
+            ObservationSide::Hypothetical => intent.hypothetical.as_ref(),
         };
-        if let Some((capture, pin)) = pair {
-            explain_observation(
+        if let Some(pin) = pin {
+            let revision = pin.revision.as_ref().filter(|_| pin.source != "unknown");
+            let dependencies = mapping.dependencies_for(catalog.as_ref(), revision, &safe)?;
+            intent.observations.extend(explain_observation(
                 side,
-                capture,
                 pin,
                 &facts,
                 &mapping,
+                &dependencies,
                 &safe,
-                &mut intent.observations,
-            );
+            ));
+            intent.dependencies.push(SideDependencies {
+                side,
+                evidence: dependencies,
+            });
         }
     }
     Ok(ObservedReport { facts, intent })
@@ -311,32 +347,20 @@ fn compare_observed(
 #[cfg(target_os = "linux")]
 fn explain_observation(
     side: ObservationSide,
-    capture: &Observation<'_>,
     intent: &IntentSide,
     facts: &crate::scan::history::RetainedReport,
     mapping: &Mapping,
+    dependencies: &DependencyEvidence,
     safe: &impl Fn(&str) -> bool,
-    explanations: &mut Vec<Explanation>,
-) {
+) -> Vec<Explanation> {
     let after = matches!(side, ObservationSide::After);
-    let bindings = intent
+    let revision = intent
         .revision
         .as_ref()
-        .filter(|_| intent.source != "unknown")
-        .map(|revision| mapping.fields_for(capture, revision));
-    let observations: BTreeMap<_, _> = facts
-        .rows
-        .iter()
-        .filter_map(|row| {
-            let fact = if after { &row.after } else { &row.before };
-            fact.as_ref()
-                .map(|fact| (ObservedIdentity::new(&row.key, row.field), fact))
-        })
-        .collect();
-    let keys: BTreeSet<_> = observations
-        .keys()
-        .map(ObservedIdentity::component)
-        .collect();
+        .filter(|_| intent.source != "unknown");
+    let evidence = mapping
+        .for_observation(facts, after, revision, dependencies)
+        .expect("intent side has a retained observation");
     let absence: BTreeMap<_, &ScopeFacts> = facts
         .coverage
         .iter()
@@ -347,34 +371,62 @@ fn explain_observation(
                 .map(|facts| ((scope.at.collector, scope.at.scope), facts))
         })
         .collect();
-    let missing = bindings
-        .iter()
-        .flat_map(FieldBindings::iter)
-        .filter(|identity| !observations.contains_key(identity));
-    for observed in observations.keys().chain(missing) {
-        let fact = observations.get(observed).copied();
-        let proven_absent = !keys.contains(&observed.component())
-            && absence
-                .get(&(observed.collector, observed.scope))
-                .is_some_and(|scope| scope.absence_eligible);
-        let mut row = Explanation {
-            side,
-            observed: observed.clone(),
-            verdict: IntentVerdict::Unknown,
-            source: EvidenceSource::Unknown,
-            reason: IntentReason::HistoricalIntentUnavailable,
-            declaration_key: None,
-            origin: None,
-        };
-        if let Some(bindings) = &bindings {
-            match bindings.key(observed) {
-                Ok(Some(key)) => row.explain_field(key, &intent.entries, fact, proven_absent, safe),
-                Ok(None) => row.reason = IntentReason::MappingMissing,
-                Err(()) => row.reason = IntentReason::MappingAmbiguous,
+    evidence
+        .identities()
+        .map(|observed| {
+            let mut row = Explanation {
+                side,
+                observed: observed.clone(),
+                verdict: IntentVerdict::Unknown,
+                source: EvidenceSource::Unknown,
+                reason: IntentReason::HistoricalIntentUnavailable,
+                selectable: false,
+                declaration_key: None,
+                origin: None,
+            };
+            if revision.is_none() {
+                return row;
             }
-        }
-        explanations.push(row);
-    }
+            let binding = evidence.binding(observed, safe);
+            match binding {
+                Binding::Field(key) => {
+                    let proven_absent = observed.complete_slot()
+                        && evidence.explicitly_absent_or_missing(observed)
+                        && absence
+                            .get(&(observed.collector, observed.scope))
+                            .is_some_and(|scope| scope.absence_eligible);
+                    let scalar = evidence.select_scalar(key, safe);
+                    row.explain_field(key, intent.entries.get(key), scalar, proven_absent);
+                }
+                Binding::ExpectedAlternative(key) | Binding::Alternative(key) => {
+                    row.source = EvidenceSource::SuppliedMapping;
+                    row.declaration_key = Some(key.into());
+                    if let Some(Fact::Set { detail, .. }) = intent.entries.get(key) {
+                        row.origin = Some(detail.origin.clone());
+                        if matches!(binding, Binding::Alternative(_)) {
+                            row.verdict = IntentVerdict::ProvisionalSubstitution;
+                            row.reason = IntentReason::AlternativeCorrespondence;
+                        } else {
+                            row.reason = IntentReason::ExpectedProviderUnavailable;
+                        }
+                    } else {
+                        row.reason = IntentReason::DeclarationKeyUnavailable;
+                    }
+                }
+                Binding::Unmanaged => {
+                    row.verdict = IntentVerdict::UnmanagedAddition;
+                    row.source = EvidenceSource::SuppliedMapping;
+                    row.reason = IntentReason::AffirmativeUnmanagedStatus;
+                }
+                Binding::Missing => row.reason = IntentReason::MappingMissing,
+                Binding::Ambiguous => {
+                    row.source = EvidenceSource::SuppliedMapping;
+                    row.reason = IntentReason::MappingAmbiguous;
+                }
+            }
+            row
+        })
+        .collect()
 }
 
 #[cfg(target_os = "linux")]
@@ -382,28 +434,27 @@ impl Explanation {
     fn explain_field(
         &mut self,
         key: &str,
-        entries: &BTreeMap<String, Fact>,
-        fact: Option<&ObservedFact>,
+        entry: Option<&Fact>,
+        scalar: Option<&str>,
         proven_absent: bool,
-        safe: &impl Fn(&str) -> bool,
     ) {
         self.source = EvidenceSource::SuppliedMapping;
         self.declaration_key = Some(key.into());
-        let (verdict, reason, origin) = match entries.get(key) {
+        let (verdict, reason, origin) = match entry {
             Some(Fact::Omitted { detail }) => (
                 IntentVerdict::Omitted,
                 IntentReason::ExplicitOmission,
                 Some(&detail.origin),
             ),
             Some(Fact::Set { value, detail }) => {
-                let scalar = fact.and_then(|fact| observed_scalar(fact, &self.observed, safe));
+                self.selectable = scalar.is_some();
                 let (verdict, reason) = match scalar {
                     Some(observed) if observed == value => (
                         IntentVerdict::Intentional,
                         IntentReason::MatchesDeclaredValue,
                     ),
                     Some(_) => (IntentVerdict::Drift, IntentReason::ContradictsDeclaredValue),
-                    None if proven_absent && self.observed.complete_slot() => (
+                    None if proven_absent => (
                         IntentVerdict::Drift,
                         IntentReason::RequiredObservationAbsent,
                     ),
@@ -421,28 +472,6 @@ impl Explanation {
         self.reason = reason;
         self.origin = origin.cloned();
     }
-}
-
-#[cfg(target_os = "linux")]
-fn observed_scalar<'a>(
-    fact: &'a ObservedFact,
-    observed: &ObservedIdentity,
-    safe: &impl Fn(&str) -> bool,
-) -> Option<&'a str> {
-    if !observed.complete_slot() {
-        return None;
-    }
-    let value = match fact {
-        ObservedFact::Known(ObservedValue::Label(label)) => label,
-        ObservedFact::Known(ObservedValue::Versions(versions)) => {
-            let [one] = versions.as_slice() else {
-                return None;
-            };
-            one
-        }
-        _ => return None,
-    };
-    safe(value.as_str()).then_some(value.as_str())
 }
 
 #[cfg(target_os = "linux")]

@@ -2522,6 +2522,14 @@ fn test_diff_cli_compiler_pins() {
         );
         assert_eq!(explanation(&result, "after"), drift, "{pointer}");
     }
+    let mut competing = vm_edge.clone();
+    competing["observed"]["field"] = json!("origin");
+    write(json!([vm_edge, laptop_edge, competing]));
+    let result = compare(left_ref, right_ref);
+    let conflicted = explanation(&result, "before");
+    assert_eq!(conflicted["verdict"], "unknown");
+    assert_eq!(conflicted["selectable"], false);
+    assert_eq!(explanation(&result, "after"), drift);
     assert_eq!(diff_inventory(&store), inventory);
     fs::rename(root.join(&directory), root.join("linked-toolchain")).unwrap();
     std::os::unix::fs::symlink(root.join("linked-toolchain"), root.join(&directory)).unwrap();
@@ -2548,25 +2556,28 @@ fn test_diff_cli_relationship_evidence() {
         {"key":"runtime","op":"set","value":"enabled"},
     ]);
     write_preview_fixture(root, &declaration);
-    let capture: Value = serde_json::from_str(&scan_stdout(
-        root,
-        &[
-            "--include",
-            "rustup",
-            "--include",
-            "mise",
-            "--include",
-            "homebrew",
-            "--save",
-            "--profile-input",
-            root.join("intent.json").to_str().unwrap(),
-            "--target",
-            "workstation",
-            "--format",
-            "json",
-        ],
-    ))
-    .unwrap();
+    let save = || -> Value {
+        serde_json::from_str(&scan_stdout(
+            root,
+            &[
+                "--include",
+                "rustup",
+                "--include",
+                "mise",
+                "--include",
+                "homebrew",
+                "--save",
+                "--profile-input",
+                root.join("intent.json").to_str().unwrap(),
+                "--target",
+                "workstation",
+                "--format",
+                "json",
+            ],
+        ))
+        .unwrap()
+    };
+    let capture = save();
     let id = &capture["saved"]["id"];
     let selector = capture["saved"]["reference"].as_str().unwrap();
     let expected = diff_runtime_identity("go");
@@ -2651,9 +2662,26 @@ fn test_diff_cli_relationship_evidence() {
         .unwrap();
     assert_eq!(requested["before"]["value"], "by-user");
 
+    let mut wrong_provider = mapping.clone();
+    wrong_provider["alternatives"][0]["alternative"]["name"] = json!("unobserved");
+    let result = preview_json(run(&wrong_provider, "json"));
+    assert_eq!(row(&result, &alternative)["verdict"], "unknown");
+    let mut duplicate = mapping.clone();
+    duplicate["alternatives"] = json!([edge, edge]);
+    let result = preview_json(run(&duplicate, "json"));
+    assert_eq!(row(&result, &alternative)["verdict"], "unknown");
+    let mut mixed = mapping.clone();
+    let mut mixed_assertion = management.clone();
+    mixed_assertion["observed"] = alternative.clone();
+    mixed["unmanaged"] = json!([management, mixed_assertion]);
+    let result = preview_json(run(&mixed, "json"));
+    assert_eq!(row(&result, &alternative)["verdict"], "unknown");
+    assert_eq!(row(&result, &alternative)["selectable"], false);
+
     for edges in [
         json!([]),
         json!([dependency, dependency]),
+        json!([dependency, {"from":dependency["to"],"to":dependency["from"]}]),
         json!([{"from":dependency["from"],"to":{"revision":pin,"key":"missing"}}]),
     ] {
         let mut changed = mapping.clone();
@@ -2663,6 +2691,31 @@ fn test_diff_cli_relationship_evidence() {
         assert_eq!(result["intent"]["dependencies"][0]["edges"], json!([]));
     }
     assert_eq!(diff_inventory(&store), inventory);
+
+    scan_file(
+        root,
+        "homebrew/Cellar/example-tool@1.2/1.3.0/INSTALL_RECEIPT.json",
+        r#"{"installed_on_request":true,"source":{"tap":"example/tap"}}"#,
+    );
+    let capture = save();
+    let selector = capture["saved"]["reference"].as_str().unwrap();
+    let direct = json!({"schema_revision":1,"fields":[{
+        "capture_id":capture["saved"]["id"], "target":target,
+        "revision":pin, "key":"compiler", "observed":extra,
+    }]});
+    fs::write(root.join("mapping.json"), direct.to_string()).unwrap();
+    let report = preview_json(observed_diff_with_mapping(
+        root, selector, "desired", "json",
+    ));
+    let versions = report["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["key"]["name"] == extra["name"] && row["field"] == "versions")
+        .unwrap();
+    assert_eq!(versions["before"]["value"], json!(["1.2.0", "1.3.0"]));
+    assert_eq!(row(&report, &extra)["verdict"], "unknown");
+    assert_eq!(row(&report, &extra)["selectable"], false);
 }
 
 #[cfg(target_os = "linux")]

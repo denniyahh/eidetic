@@ -439,6 +439,11 @@ mod saved_coverage {
         no_slot["observed"].as_object_mut().unwrap().remove("slot");
         let mut secret = edge.clone();
         secret["observed"]["name"] = json!(marker);
+        let mut absolute = edge.clone();
+        absolute["observed"] = json!({
+            "target":"this-machine","collector":"projects","scope":"project",
+            "class":"projects","name":"/private/caller/Cargo.toml","slot":null,"field":"manifest",
+        });
         let cases = [
             (
                 json!({"schema_revision":2}).to_string(),
@@ -454,6 +459,10 @@ mod saved_coverage {
             ),
             (
                 json!({"schema_revision":1,"fields":[secret]}).to_string(),
+                "diff.invalid-mapping",
+            ),
+            (
+                json!({"schema_revision":1,"fields":[absolute]}).to_string(),
                 "diff.invalid-mapping",
             ),
             (
@@ -568,7 +577,7 @@ mod saved_coverage {
 
         #[test]
         fn diff_mapping_competing_fields_and_order(
-            variant in 0u8..5,
+            variant in 0u8..7,
             version in 2u16..200,
         ) {
             let fixture = store_fixture();
@@ -590,10 +599,19 @@ mod saved_coverage {
                 1 => vec![stale, wrong],
                 2 => vec![edge.clone(), edge.clone()],
                 3 => vec![edge.clone(), conflict],
+                4 => vec![edge.clone()],
+                5 => vec![edge.clone(), wrong],
                 _ => vec![stale],
             };
             let compare = |fields| {
-                output_json(mapped(&fixture, &saved, &json!({"schema_revision":1,"fields":fields}).to_string()))
+                let mut mapping = json!({"schema_revision":1,"fields":fields});
+                if variant == 4 {
+                    mapping["unmanaged"] = json!([{
+                        "capture_id":edge["capture_id"], "target":edge["target"], "revision":edge["revision"],
+                        "observed":observed, "unmanaged":true,
+                    }]);
+                }
+                output_json(mapped(&fixture, &saved, &mapping.to_string()))
             };
             let first = compare(fields.clone());
             let second = compare(fields.into_iter().rev().collect::<Vec<_>>());
@@ -601,6 +619,28 @@ mod saved_coverage {
             let result = explanation(&first, observed);
             prop_assert_eq!(&result["selectable"], variant == 0);
             prop_assert_eq!(&result["verdict"], if variant == 0 { "drift" } else { "unknown" });
+        }
+
+        #[test]
+        fn diff_mapping_screened_dependency_key(suffix in 0u8..10) {
+            let fixture = store_fixture();
+            let installation = fixture.directory.path().join("flatpak-system");
+            declare_mapping_settings(&fixture);
+            deploy(&installation, APP, "stable");
+            let saved = capture(&fixture, &installation, "left", &row(APP, "stable", "1.0", "origin"));
+            let marker = format!("{}{}{}", "ghp_", "Aa0123456789Bb0123456789Cc012345678", suffix);
+            let mut input = json!({
+                "schema_revision":1,"fields":[mapping_edge(&saved)],
+                "dependencies":[{"from":{"revision":pin("team","r1"),"key":"setting"},
+                    "to":{"revision":pin("team","r1"),"key":"competing"}}],
+            });
+            let control = output_json(mapped(&fixture, &saved, &input.to_string()));
+            prop_assert_eq!(&control["intent"]["dependencies"][0]["state"], "known");
+            input["dependencies"][0]["to"]["key"] = json!(marker);
+            let output = mapped(&fixture, &saved, &input.to_string());
+            prop_assert_eq!(output.status.code(), Some(2));
+            prop_assert!(output.stdout.is_empty());
+            prop_assert_eq!(output.stderr.as_slice(), b"diff.invalid-mapping\n");
         }
 
         #[test]

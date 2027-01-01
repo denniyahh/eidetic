@@ -2725,6 +2725,106 @@ fn test_diff_cli_compiler_pins() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn test_diff_cli_private_inputs() {
+    use serde_json::{Value, json};
+
+    let fixture = scan_host();
+    let root = fixture.path();
+    let marker = ["ghp_", "Aa0123456789Bb0123456789Cc0123456789"].concat();
+    let receipt = json!({"installed_on_request":true,"source":{"tap":marker}}).to_string();
+    let second_receipt = "homebrew/Cellar/example-tool@1.2/1.3.0/INSTALL_RECEIPT.json";
+    scan_file(root, second_receipt, &receipt);
+    assert!(
+        fs::read_to_string(root.join(second_receipt))
+            .unwrap()
+            .contains(&marker)
+    );
+    let mut declaration = history_pin_declaration("base", "r1");
+    declaration["profiles"][0]["entries"] = json!([
+        {"key":"compiler","op":"set","value":"1.2.0"},
+        {"key":"private-setting","op":"set","value":marker},
+    ]);
+    write_preview_fixture(root, &declaration);
+    let saved: Value = serde_json::from_str(&scan_stdout(
+        root,
+        &[
+            "--include",
+            "homebrew",
+            "--save",
+            "--profile-input",
+            root.join("intent.json").to_str().unwrap(),
+            "--target",
+            "workstation",
+            "--format",
+            "json",
+        ],
+    ))
+    .unwrap();
+    let stored = root.join("state/eidetic/history");
+    let inventory = diff_inventory(&stored);
+    assert!(
+        inventory
+            .iter()
+            .filter_map(|(_, bytes)| bytes.as_ref())
+            .all(|bytes| {
+                !bytes
+                    .windows(marker.len())
+                    .any(|part| part == marker.as_bytes())
+            })
+    );
+    let selector = saved["saved"]["reference"].as_str().unwrap();
+    let observed = json!({
+        "target":"this-machine","collector":"homebrew","scope":"system","class":"development-tools",
+        "name":"example-tool@1.2","slot":null,"field":"versions"
+    });
+    let mapping = json!({"schema_revision":1,"fields":[{
+        "capture_id":saved["saved"]["id"],
+        "target":{"kind":"declared","target_id":"workstation","profile_id":"base","revision_id":"r1"},
+        "revision":preview_ref("base", "r1"),"key":"compiler","observed":observed
+    }]});
+    fs::write(root.join("mapping.json"), mapping.to_string()).unwrap();
+    let checked = |output: Output| {
+        assert!(!String::from_utf8_lossy(&output.stdout).contains(&marker));
+        assert!(!String::from_utf8_lossy(&output.stderr).contains(&marker));
+        output
+    };
+    let report = preview_json(checked(observed_diff_with_mapping(
+        root, selector, "desired", "json",
+    )));
+    let rows = report["rows"].as_array().unwrap();
+    let versions = rows
+        .iter()
+        .find(|row| row["key"]["name"] == observed["name"] && row["field"] == "versions")
+        .unwrap();
+    assert_eq!(
+        versions["before"],
+        json!({"state":"withheld"}),
+        "a multi-version observation must withhold all ambiguous values"
+    );
+    assert_eq!(versions["reason"], "ambiguous-observation");
+    assert!(rows.iter().any(|row| row["key"]["name"] == observed["name"]
+        && row["field"] == "presence"
+        && row["before"]["value"] == true));
+    let explanation = report["intent"]["observations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["observed"] == observed)
+        .unwrap();
+    assert_eq!(explanation["selectable"], false);
+    assert_eq!(explanation["source"], "supplied-mapping");
+    let text = checked(observed_diff_with_mapping(
+        root, selector, "desired", "text",
+    ));
+    assert!(text.status.success(), "{}", outputs(&text));
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("ambiguous-observation"));
+    assert!(!text.contains("1.3.0"));
+    assert_eq!(diff_inventory(&stored), inventory);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn test_diff_cli_relationship_evidence() {
     use serde_json::{Value, json};
 

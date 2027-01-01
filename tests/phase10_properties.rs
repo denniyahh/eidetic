@@ -1786,6 +1786,17 @@ proptest! {
         };
 
         check(&input, &request)?;
+        let mut inherited = input.clone();
+        let profiles = inherited["profiles"].as_array_mut().unwrap();
+        let leaf = profiles.iter().position(|item| item["profile_id"] == names[depth] && item["revision_id"] == "r1").unwrap();
+        profiles[leaf]["entries"] = json!([]);
+        let parent = profiles.iter_mut().find(|item| item["profile_id"] == names[depth - 1] && item["revision_id"] == "r1").unwrap();
+        parent["entries"].as_array_mut().unwrap().push(selected.clone());
+        prop_assert_eq!(prepared_edit(&inherited, &request).err(), Some("profiles.edit.unselectable"));
+        request.operation = EditOperation::Copy;
+        let (_, copied) = prepared_edit(&inherited, &request).unwrap();
+        prop_assert_eq!(&copied["source"]["origin"], &pin(&names[depth - 1], "r1"));
+        request.operation = EditOperation::Promote;
         request.revision = "r0";
         prop_assert_eq!(prepared_edit(&input, &request).err(), Some("profiles.edit.not-ancestor"));
 

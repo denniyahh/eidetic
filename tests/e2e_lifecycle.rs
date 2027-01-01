@@ -19165,6 +19165,57 @@ fn test_profiles_edit_cli_promote() {
 }
 
 #[test]
+fn test_profiles_edit_cli_issue36_promote_requires_local_set() {
+    use serde_json::{Value, json};
+
+    let fixture = diff_fixture();
+    let root = fixture.path();
+    let request = |extra: &[&str]| {
+        let mut command = profiles_edit_command(root, "promote", "root", "r1");
+        command
+            .args(["--from", "revision:leaf/r1", "--format", "json"])
+            .args(extra);
+        bounded_fixture_output(command)
+    };
+    let set = |value| json!({"key":"compiler","op":"set","value":value});
+    let declaration = |root_entries: Value, middle: Value, leaf: Value| {
+        json!({"profiles":[
+            preview_revision("root","r1",Value::Null,root_entries),
+            preview_revision("middle","r1",preview_ref("root","r1"),middle),
+            preview_revision("leaf","r1",preview_ref("middle","r1"),leaf),
+        ]})
+    };
+    let baseline = json!([set("gcc")]);
+    let middle = json!([set("clang")]);
+    write_preview_fixture(
+        root,
+        &declaration(baseline.clone(), middle.clone(), json!([set("clang")])),
+    );
+    let preview = preview_json(request(&[]));
+    assert_eq!(preview["source"]["origin"], preview_ref("leaf", "r1"));
+    let token = preview["review_token"].as_str().unwrap();
+    let saved = root.join("promoted.json");
+    let save = ["--save", "promoted.json", "--confirm", token];
+    for (base, parent, leaf) in [
+        (baseline.clone(), middle.clone(), json!([])),
+        (
+            baseline.clone(),
+            middle.clone(),
+            json!([{"key":"compiler","op":"omit"}]),
+        ),
+        (json!([]), json!([]), json!([])),
+    ] {
+        write_preview_fixture(root, &declaration(base, parent, leaf));
+        assert_profiles_error(request(&[]), "profiles.edit.unselectable");
+        assert_profiles_error(request(&save), "profiles.edit.unselectable");
+        assert!(!saved.exists());
+    }
+    write_preview_fixture(root, &declaration(baseline, middle, json!([set("clang")])));
+    assert_eq!(preview_json(request(&save))["status"], "published");
+    assert!(saved.is_file());
+}
+
+#[test]
 fn test_profiles_edit_cli_linked_impact() {
     use serde_json::{Value, json};
 

@@ -194,8 +194,10 @@ pub(super) fn prepare(
                 }
                 if matches!(request.operation, EditOperation::Promote) {
                     require_ancestor(&catalog, &revision, &destination)?;
+                    select_local(&catalog, revision, request.key)?
+                } else {
+                    select(&catalog, revision, request.key)?
                 }
-                select(&catalog, revision, request.key)?
             };
             (
                 Some(LocalOperation::Set(source.value.clone())),
@@ -344,6 +346,29 @@ fn screen_declaration(
         return Err(UNSAFE_INPUT);
     }
     Ok(())
+}
+
+fn select_local(
+    catalog: &Catalog,
+    revision: RevisionRef,
+    key: &str,
+) -> Result<Selection, &'static str> {
+    let Some(LocalOperation::Set(value)) = catalog.revisions[&revision]
+        .entries
+        .iter()
+        .find(|entry| entry.key == key)
+        .map(|entry| &entry.operation)
+    else {
+        return Err("profiles.edit.unselectable");
+    };
+    Ok(Selection {
+        origin: revision.clone(),
+        revision,
+        value: value.clone(),
+        capture_id: None,
+        target_id: None,
+        evidence: None,
+    })
 }
 
 /// Select one effective declared set from the fully screened catalog.

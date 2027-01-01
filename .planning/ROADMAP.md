@@ -137,7 +137,7 @@ PRD acceptance coverage — A4, A5.
 2. Select, promote, revert or omit individual settings with impact previews. Preserve historical observations and unrelated overrides.
 
 PRD acceptance coverage — A3, A5, A6, A7, A9.
-**Plans**: 2/8 plans executed
+**Plans**: 3/8 plans executed
 
 Plans:
 **Wave 1**
@@ -147,7 +147,7 @@ Plans:
 - [x] 10-02-PLAN.md — Compare saved observations with coverage and population checks
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 10-03-PLAN.md — Explain historical intent through exact supplied mappings
+- [x] 10-03-PLAN.md — Explain historical intent through exact supplied mappings
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 10-04-PLAN.md — Filter screened reports and verify text and JSON agreement
@@ -209,7 +209,7 @@ PRD acceptance coverage — A1–A10.
 | 7. Canonical representation and privacy | 3/3 | Complete    | 2026-12-23 |
 | 8. System discovery | 10/10 | Complete    | 2026-12-25 |
 | 9. Snapshots and history | 8/8 | Complete    | 2026-12-30 |
-| 10. Semantic diffs and profile editing | 2/8 | In Progress | - |
+| 10. Semantic diffs and profile editing | 3/8 | In Progress | - |
 | 11. Optional monitoring and reconciliation | 0/0 | Not started | - |
 | 12. Platform resolution and clone previews | 0/0 | Not started | - |
 | 13. Multi-machine acceptance | 0/0 | Not started | - |

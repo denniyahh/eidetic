@@ -475,11 +475,22 @@ impl<'a> SideEvidence<'a> {
         )
     }
 
-    pub(super) fn explicitly_absent_or_missing(&self, identity: &ObservedIdentity) -> bool {
-        matches!(
-            self.presence(identity),
-            None | Some(Fact::Known(Value::Presence(PresenceKind::Absent)))
-        )
+    pub(super) fn proves_absence(&self, identity: &ObservedIdentity) -> bool {
+        if !identity.complete_slot() {
+            return false;
+        }
+        match self.presence(identity) {
+            // The retained decoder checks fixed-path records against the
+            // same label lists the collectors use.
+            Some(Fact::Known(Value::Presence(PresenceKind::Absent))) => true,
+            // Complete project searches only cover selected roots and
+            // supported manifests within the search limits.
+            None => !matches!(
+                identity.collector,
+                Collector::Config | Collector::Directories | Collector::Projects
+            ),
+            _ => false,
+        }
     }
 
     pub(super) fn fact(&self, identity: &ObservedIdentity) -> Option<&'a Fact> {

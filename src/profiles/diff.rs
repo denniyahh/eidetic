@@ -375,8 +375,7 @@ fn explain_observation(
             let binding = evidence.binding(observed, safe);
             match binding {
                 Binding::Field(key) => {
-                    let proven_absent = observed.complete_slot()
-                        && evidence.explicitly_absent_or_missing(observed)
+                    let proven_absent = evidence.proves_absence(observed)
                         && absence
                             .get(&(observed.collector, observed.scope))
                             .is_some_and(|scope| scope.absence_eligible);

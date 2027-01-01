@@ -605,6 +605,85 @@ mod saved_coverage {
     }
 
     #[test]
+    fn issue36_absence_requires_identity_membership() {
+        let fixture = store_fixture();
+        declare_mapping_settings(&fixture);
+        let root = fixture.directory.path();
+        fs::write(root.join("home/.customrc"), "").unwrap();
+        fs::create_dir(root.join("home/work")).unwrap();
+        fs::write(root.join("home/work/Cargo.toml"), "").unwrap();
+        fs::create_dir(root.join("home/scanned")).unwrap();
+        let scan = fixture.run(&[
+            "scan",
+            "--include",
+            "config",
+            "--include",
+            "projects",
+            "--root",
+            "home/scanned",
+            "--save",
+            "--profile-input",
+            "intent.json",
+            "--target",
+            "left",
+            "--format",
+            "json",
+        ]);
+        let scan = output_json(scan);
+        let saved = scan["saved"]["reference"].as_str().unwrap();
+        let full = output_json(fixture.run(&["diff", saved, "desired", "--format", "json"]));
+        for collector in ["config", "projects"] {
+            let coverage = full["coverage"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|scope| scope["collector"] == collector)
+                .unwrap();
+            assert_eq!(coverage["before"]["absence_eligible"], true, "{collector}");
+        }
+        for (collector, scope, class, name, reason) in [
+            (
+                "config",
+                "user",
+                "configuration",
+                "~/.bashrc",
+                "required-observation-absent",
+            ),
+            (
+                "config",
+                "user",
+                "configuration",
+                "~/.customrc",
+                "observation-unavailable",
+            ),
+            (
+                "projects",
+                "project",
+                "projects",
+                "~/work/Cargo.toml",
+                "observation-unavailable",
+            ),
+        ] {
+            let mut edge = mapping_edge(saved);
+            edge["observed"] = json!({"target":"this-machine", "collector":collector,
+                "scope":scope, "class":class, "name":name, "slot":null, "field":"presence"});
+            let report = output_json(mapped(
+                &fixture,
+                saved,
+                &json!({
+                    "schema_revision":1, "fields":[edge],
+                })
+                .to_string(),
+            ));
+            assert_eq!(
+                explanation(&report, &edge["observed"])["reason"],
+                reason,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn diff_mapping_parser_bounds_and_shape() {
         let fixture = store_fixture();
         let installation = fixture.directory.path().join("flatpak-system");

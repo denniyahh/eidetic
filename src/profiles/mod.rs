@@ -350,7 +350,32 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn phase10_ci_guards() {
-        let _script = super::ci_tests::workflow_script();
+        use super::ci_tests::{FAILURES, SELECTIONS, run_workflow, workflow_script};
+
+        let script = workflow_script();
+        let (code, calls) = run_workflow(&script, None);
+        assert_eq!(code, 0);
+        assert_eq!(calls, SELECTIONS.map(|(_, args)| args));
+
+        let first = SELECTIONS[0].1;
+        for (mode, expected) in FAILURES {
+            let (code, calls) = run_workflow(&script, Some((first, mode)));
+            assert_eq!(code, expected, "CI did not reject {mode}");
+            assert_eq!(calls, [first], "a later result must not mask {mode}");
+        }
+
+        for (guard, disabled, bad_mode) in [
+            ("[1-9][0-9]* passed;", "[0-9]+ passed;", "empty"),
+            ("set -o pipefail", "", "failure"),
+            ("set -e\n", "", "failure"),
+            ("tee \"$results\"", "tee -a \"$results\"", "empty"),
+        ] {
+            let mutated = script.replacen(guard, disabled, 1);
+            assert_ne!(mutated, script, "missing guard {guard:?}");
+            let (code, calls) = run_workflow(&mutated, Some((first, bad_mode)));
+            assert_eq!(code, 0, "control must escape with {guard:?} disabled");
+            assert_eq!(calls, SELECTIONS.map(|(_, args)| args));
+        }
     }
 
     #[test]

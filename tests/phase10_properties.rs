@@ -599,25 +599,68 @@ mod saved_coverage {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig { cases: ProptestConfig::default().cases.min(6), ..ProptestConfig::default() })]
+        #![proptest_config(ProptestConfig {
+            cases: ProptestConfig::default().cases.min(6),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
         #[test]
-        fn property_edit_issue39_longer_dependency_cycles(length in 3usize..15) {
-            let fixture = store_fixture();
-            let entries: Vec<_> = (0..length).map(|n|json!({"key":format!("k{n}"),"op":"set","value":"1"})).collect();
-            fixture.write(&json!({"profiles":[revision("team","r1",Value::Null,&entries)]}));
-            let ep=|i| json!({"revision":pin("team","r1"),"key":format!("k{i}")});
-            let link=|i,j| json!({"from":ep(i),"to":ep(j)});
-            let mut chain:Vec<Value>=(1..length).map(|i|link(i-1,i)).collect();
-            let run=|edges:&[Value]|{
-                fs::write(fixture.directory.path().join("mapping.json"),json!({"schema_revision":1,"dependencies":edges}).to_string()).unwrap();
-                fixture.run(&["profiles","edit","--operation","omit","--key","k0","--profile","team","--revision","r1","--new-revision","next","--input","intent.json","--mapping","mapping.json","--format","json"])
-            };
-            prop_assert!(run(&chain).status.success());
-            chain.push(link(length-1,0));
-            let rejected=run(&chain);
-            prop_assert_eq!(rejected.stderr,b"profiles.edit.invalid-dependencies\n");
-            prop_assert!(rejected.stdout.is_empty());
+        fn property_edit_issue39_longer_dependency_cycles(length in 3usize..15, across in any::<bool>()) {
+            check_cycle(length, across);
         }
+    }
+
+    #[test]
+    fn issue39_cycle_returns_through_another_revision() {
+        check_cycle(3, true);
+    }
+
+    fn check_cycle(length: usize, across: bool) {
+        let fixture = store_fixture();
+        let entries: Vec<_> = (0..length)
+            .map(|n| json!({"key":format!("k{n}"),"op":"set","value":"1"}))
+            .collect();
+        fixture.write(&json!({
+            "profiles":[revision("team","r1",Value::Null,&entries), revision("other","r1",Value::Null,&entries)],
+            "targets":[{"target_id":"left","kind":"vm","assignment":pin("team","r1")}]
+        }));
+        let saved = capture_providers(&fixture, "", &["flatpak"]);
+        let endpoint = |i| {
+            let profile = if across && i != 0 { "other" } else { "team" };
+            json!({"revision":pin(profile,"r1"),"key":format!("k{i}")})
+        };
+        let link = |i, j| json!({"from":endpoint(i),"to":endpoint(j)});
+        let mut edges: Vec<Value> = (1..length).map(|i| link(i - 1, i)).collect();
+        let check = |edges: &[Value], expected: &str| {
+            let mapping = json!({"schema_revision":1,"dependencies":edges});
+            let report = output_json(mapped(&fixture, &saved, &mapping.to_string()));
+            assert_eq!(report["intent"]["dependencies"][0]["state"], expected);
+            fixture.run(&[
+                "profiles",
+                "edit",
+                "--operation",
+                "omit",
+                "--key",
+                "k0",
+                "--profile",
+                "team",
+                "--revision",
+                "r1",
+                "--new-revision",
+                "next",
+                "--input",
+                "intent.json",
+                "--mapping",
+                "mapping.json",
+                "--format",
+                "json",
+            ])
+        };
+        assert!(check(&edges, "known").status.success());
+        edges.push(link(length - 1, 0));
+        let rejected = check(&edges, "unknown");
+        assert_eq!(rejected.stderr, b"profiles.edit.invalid-dependencies\n");
+        assert!(rejected.stdout.is_empty());
     }
 
     fn check_competing_providers(version: &str, duplicate_first: bool) {

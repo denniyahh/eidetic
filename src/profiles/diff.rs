@@ -293,7 +293,7 @@ fn compare_observed(
         observations: Vec::new(),
         dependencies: Vec::new(),
     };
-    let dependencies_valid = mapping.ids_safe_for_edit(Some(&capture_ids), screen)
+    let dependencies_valid = mapping.ids_safe_for_edit(Some(&capture_ids), screen)?
         && catalog
             .as_ref()
             .is_some_and(|catalog| mapping.dependencies_allow_copy(catalog, screen));

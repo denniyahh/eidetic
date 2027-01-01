@@ -390,7 +390,7 @@ impl Mapping {
         &self,
         checked: Option<&CaptureIds>,
         safe: &impl Fn(&str) -> bool,
-    ) -> bool {
+    ) -> Result<bool, &'static str> {
         let ids = self
             .fields
             .iter()
@@ -400,20 +400,17 @@ impl Mapping {
             .collect::<BTreeSet<_>>();
         let mut blocked = ids.into_iter().filter(|id| !safe(id)).peekable();
         if blocked.peek().is_none() {
-            return true;
+            return Ok(true);
         }
         let loaded;
         let catalog = match checked {
             Some(ids) => ids,
             None => {
-                let Ok(ids) = CaptureIds::load() else {
-                    return false;
-                };
-                loaded = ids;
+                loaded = CaptureIds::load()?;
                 &loaded
             }
         };
-        blocked.all(|id| catalog.contains(id))
+        Ok(blocked.all(|id| catalog.contains(id)))
     }
 
     pub(in crate::profiles) fn dependencies_for(
@@ -425,18 +422,37 @@ impl Mapping {
         let Some((catalog, revision)) = catalog.zip(revision) else {
             return Ok(DependencyEvidence::new(Vec::new(), false));
         };
+        // A path can leave this revision and return via an edge entirely
+        // within another revision. Validate complete connected components
+        // before projecting just the incident edges for this side.
+        let mut neighbors = BTreeMap::<_, Vec<_>>::new();
+        for edge in &self.dependencies {
+            neighbors.entry(&edge.from).or_default().push(&edge.to);
+            neighbors.entry(&edge.to).or_default().push(&edge.from);
+        }
+        let mut pending: Vec<_> = neighbors
+            .keys()
+            .copied()
+            .filter(|endpoint| &endpoint.revision == revision)
+            .collect();
+        let mut reached = BTreeSet::new();
+        while let Some(endpoint) = pending.pop() {
+            if reached.insert(endpoint) {
+                pending.extend(&neighbors[endpoint]);
+            }
+        }
         let mut remaining = PREVIEW_LIMIT;
         let checked = self.check_dependencies(
             catalog,
             safe,
             self.dependencies
                 .iter()
-                .filter(|edge| &edge.from.revision == revision || &edge.to.revision == revision),
+                .filter(|edge| reached.contains(&edge.from)),
             &mut remaining,
             false,
         );
         match checked {
-            Ok(checked) => Ok(checked.evidence()),
+            Ok(checked) => Ok(checked.evidence(revision)),
             Err(TOO_LARGE) => Ok(DependencyEvidence::new(Vec::new(), true)),
             Err(error) => Err(error),
         }
@@ -831,11 +847,15 @@ fn has_cycle(edges: &BTreeSet<(&Endpoint, &Endpoint)>) -> bool {
 }
 
 impl CheckedDependencies<'_> {
-    fn evidence(&self) -> DependencyEvidence {
-        let edges = self.edges.iter().map(|&(from, to)| DependencyEdge {
-            from: from.clone(),
-            to: to.clone(),
-        });
+    fn evidence(&self, revision: &RevisionRef) -> DependencyEvidence {
+        let edges = self
+            .edges
+            .iter()
+            .filter(|(from, to)| &from.revision == revision || &to.revision == revision)
+            .map(|&(from, to)| DependencyEdge {
+                from: from.clone(),
+                to: to.clone(),
+            });
         DependencyEvidence::new(
             if self.invalid {
                 Vec::new()
@@ -949,7 +969,7 @@ pub(in crate::profiles) fn review_edit(
     let source = selector
         .map(|selector| crate::scan::history::read_observations(selector, None))
         .transpose()?;
-    if !mapping.ids_safe_for_edit(source.as_ref().map(|(_, ids)| ids), safe) {
+    if !mapping.ids_safe_for_edit(source.as_ref().map(|(_, ids)| ids), safe)? {
         return Err("profiles.unsafe-input");
     }
     let selection = if let Some((report, _)) = source {
@@ -1015,7 +1035,7 @@ mod tests {
     use crate::sanitizer::Sanitizer;
 
     #[test]
-    fn issue39_absence_requires_coverage_and_collector_membership() {
+    fn diff_screened_selection_issue39_absence_requires_coverage_and_collector_membership() {
         let mut evidence = SideEvidence::default();
         for (collector, class, name, eligible) in [
             (Collector::Mise, ItemClass::LanguageRuntimes, "go", true),

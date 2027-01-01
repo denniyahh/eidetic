@@ -2528,6 +2528,7 @@ fn test_diff_cli_compiler_pins() {
     let result = compare(left_ref, right_ref);
     let conflicted = explanation(&result, "before");
     assert_eq!(conflicted["verdict"], "unknown");
+    assert_eq!(conflicted["reason"], "mapping-ambiguous");
     assert_eq!(conflicted["selectable"], false);
     assert_eq!(explanation(&result, "after"), drift);
     assert_eq!(diff_inventory(&store), inventory);

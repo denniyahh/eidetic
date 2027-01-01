@@ -185,7 +185,7 @@ proptest! {
     })]
 
     #[test]
-    fn diff_declared_order_and_reversal(
+    fn property_diff_declared_order_and_reversal(
         generated in prop::collection::btree_map(0u8..48, (any::<u16>(), any::<bool>(), any::<u16>()), 1..20),
         extra_parent in any::<bool>(),
     ) {
@@ -274,7 +274,7 @@ proptest! {
     }
 
     #[test]
-    fn diff_declared_invalid_ancestry(length in 2usize..20, cycle in any::<bool>()) {
+    fn property_diff_declared_invalid_ancestry(length in 2usize..20, cycle in any::<bool>()) {
         let fixture = Fixture::new();
         let mut chain = Vec::new();
         for id in 0..length {
@@ -292,7 +292,7 @@ proptest! {
     }
 
     #[test]
-    fn diff_declared_withheld_value_verdict(both_withheld in any::<bool>()) {
+    fn property_diff_declared_withheld_value_verdict(both_withheld in any::<bool>()) {
         let blocked = ["ghp_", "Aa0123456789Bb0123456789Cc0123456789"].concat();
         let other = if both_withheld { blocked.as_str() } else { "safe-value" };
         let fixture = Fixture::new();
@@ -1041,7 +1041,7 @@ mod saved_coverage {
         })]
 
         #[test]
-        fn diff_pin_exact_profile_and_supplied_contents(
+        fn property_diff_pin_exact_profile_and_supplied_contents(
             original in 100u32..200,
             changed in 200u32..300,
             has_pin in any::<bool>(),
@@ -1076,7 +1076,7 @@ mod saved_coverage {
         }
 
         #[test]
-        fn diff_mapping_competing_fields_and_order(
+        fn property_diff_mapping_competing_fields_and_order(
             variant in 0u8..7,
             version in 2u16..200,
         ) {
@@ -1126,7 +1126,7 @@ mod saved_coverage {
         }
 
         #[test]
-        fn edit_evidence_uses_the_same_unique_scalar_as_diff(
+        fn property_edit_evidence_uses_the_same_unique_scalar_as_diff(
             number in 2u16..200,
             variant in 0u8..11,
         ) {
@@ -1204,7 +1204,7 @@ mod saved_coverage {
         }
 
         #[test]
-        fn edit_evidence_dependency_paths_are_directed_and_require_a_witness(
+        fn property_edit_evidence_dependency_paths_are_directed_and_require_a_witness(
             number in 2u16..200,
             variant in 0u8..5,
         ) {
@@ -1266,7 +1266,7 @@ mod saved_coverage {
         }
 
         #[test]
-        fn diff_mapping_screened_dependency_key(suffix in 0u8..10) {
+        fn property_diff_mapping_screened_dependency_key(suffix in 0u8..10) {
             let fixture = store_fixture();
             let installation = fixture.directory.path().join("flatpak-system");
             declare_mapping_settings(&fixture);
@@ -1288,7 +1288,7 @@ mod saved_coverage {
         }
 
         #[test]
-        fn diff_mapping_scope_proof_for_desired_absence(partial in any::<bool>()) {
+        fn property_diff_mapping_scope_proof_for_desired_absence(partial in any::<bool>()) {
             let fixture = store_fixture();
             let installation = fixture.directory.path().join("flatpak-system");
             declare_mapping_settings(&fixture);
@@ -1307,7 +1307,7 @@ mod saved_coverage {
         }
 
         #[test]
-        fn diff_coverage_absent_side(
+        fn property_diff_coverage_absent_side(
             different_target in any::<bool>(),
             different_population in any::<bool>(),
             partial in any::<bool>(),
@@ -1351,7 +1351,7 @@ mod saved_coverage {
         }
 
         #[test]
-        fn diff_coverage_parallel_slots_and_fields(
+        fn property_diff_coverage_parallel_slots_and_fields(
             new_version in 1u16..200,
             origin_state in 0u8..3,
             replace_slot in any::<bool>(),
@@ -1413,7 +1413,7 @@ mod saved_coverage {
 
 proptest! {
     #[test]
-    fn diff_report_projection_order_intersection_and_privacy(
+    fn property_diff_report_projection_order_intersection_and_privacy(
         old in prop::sample::select(vec![1u16, 99]),
         changes_value in any::<bool>(),
         reversal in any::<bool>(),
@@ -1548,7 +1548,7 @@ proptest! {
 #[cfg(target_os = "linux")]
 proptest! {
     #[test]
-    fn diff_report_malformed_identity_is_never_echoed(number in prop::sample::select(vec![1u16, 99]), mutation in 0u8..8) {
+    fn property_diff_report_malformed_identity_is_never_echoed(number in prop::sample::select(vec![1u16, 99]), mutation in 0u8..8) {
         type Witnesses = BTreeMap<(u16, u8), (Output, Output)>;
         thread_local! {
             static WITNESSES: RefCell<Witnesses> = RefCell::default();
@@ -1669,7 +1669,7 @@ fn issue36_copy_source_shares_edit_budget() {
 
 proptest! {
     #[test]
-    fn edit_copy_source_charges_each_path_step(depth in 0usize..8, width in 0usize..8) {
+    fn property_edit_copy_source_charges_each_path_step(depth in 0usize..8, width in 0usize..8) {
         let set = json!({"key":"setting","op":"set","value":"new"});
         let mut profiles = vec![
             revision("team", "r1", Value::Null, &[]),
@@ -1710,7 +1710,7 @@ proptest! {
 
 proptest! {
     #[test]
-    fn edit_local_round_trip_preserves_vectors(
+    fn property_edit_local_round_trip_preserves_vectors(
         unrelated in prop::collection::vec(any::<Option<u16>>(), 1..20),
         selected_local in prop::option::of(any::<bool>()),
         inherited in prop::option::of(any::<bool>()),
@@ -1785,7 +1785,7 @@ proptest! {
     }
 
     #[test]
-    fn edit_local_single_edge_cycle_is_rejected(depth in 1usize..10, back_edge in any::<usize>()) {
+    fn property_edit_local_single_edge_cycle_is_rejected(depth in 1usize..10, back_edge in any::<usize>()) {
         let mut profiles = vec![json!({"profile_id":"base","revision_id":"r0","entries":[]})];
         for index in 1..=depth {
             let id = format!("r{index}");
@@ -1806,7 +1806,7 @@ proptest! {
 
 proptest! {
     #[test]
-    fn edit_ancestry_promotion_follows_exact_pin_path(
+    fn property_edit_ancestry_promotion_follows_exact_pin_path(
         depth in 2usize..10,
         ancestor in any::<usize>(),
         source_value in any::<u16>(),
@@ -1901,7 +1901,7 @@ proptest! {
     #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
 
     #[test]
-    fn edit_impact_branches_distinguish_omission_and_absence(
+    fn property_edit_impact_branches_distinguish_omission_and_absence(
         depth in 1usize..10,
         matching_override in any::<bool>(),
         reverse in any::<bool>(),
@@ -1974,7 +1974,7 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 8, failure_persistence: None, ..ProptestConfig::default() })]
 
     #[test]
-    fn edit_impact_origin_only_changes_follow_inheritance(suffix in any::<u16>()) {
+    fn property_edit_impact_origin_only_changes_follow_inheritance(suffix in any::<u16>()) {
         let value = json!({"key":"compiler","op":"set","value":format!("v{suffix}")});
         let set = std::slice::from_ref(&value);
         let root = pin("root","r1");
@@ -1999,7 +1999,7 @@ proptest! {
     }
 
     #[test]
-    fn edit_impact_charges_wide_children_before_allocating_reports(
+    fn property_edit_impact_charges_wide_children_before_allocating_reports(
         width in 85usize..=95,
     ) {
         let per_child = 9_995 / width;
@@ -2028,7 +2028,7 @@ proptest! {
     }
 
     #[test]
-    fn edit_impact_charges_deep_paths_before_copying_them(depth in 134usize..=139) {
+    fn property_edit_impact_charges_deep_paths_before_copying_them(depth in 134usize..=139) {
         let mut profiles = vec![revision("root", "r1", Value::Null, &[])];
         let mut parent = pin("root", "r1");
         for index in 0..depth {
@@ -2057,7 +2057,7 @@ proptest! {
 
 proptest! {
     #[test]
-    fn edit_preserve_review_binding_and_repeated_edits(nonce in any::<u32>()) {
+    fn property_edit_preserve_review_binding_and_repeated_edits(nonce in any::<u32>()) {
         use edit::{EditOperation, EditRequest};
 
         let base = pin("base", "r1");
@@ -2123,7 +2123,7 @@ mod save;
 
 proptest! {
     #[test]
-    fn edit_publish_fresh_or_occupied(
+    fn property_edit_publish_fresh_or_occupied(
         winner in prop::collection::vec(any::<u8>(), 0..64),
         collision in 0..3u8,
         value in any::<u16>(),

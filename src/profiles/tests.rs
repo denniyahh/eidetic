@@ -9,11 +9,11 @@ const SUCCESS: &str = "test result: ok. 1 passed; 0 failed; 0 ignored";
 pub(crate) const SELECTIONS: [(&str, &str); 7] = [
     (
         "diff-properties",
-        "test --locked --test phase10_properties -- --test-threads=1 diff_",
+        "test --locked --test phase10_properties -- --test-threads=1 property_diff_",
     ),
     (
         "edit-properties",
-        "test --locked --test phase10_properties -- --test-threads=1 edit_",
+        "test --locked --test phase10_properties -- --test-threads=1 property_edit_",
     ),
     (
         "diff-cli",

@@ -18380,3 +18380,103 @@ fn test_profiles_edit_cli_promote() {
     write_preview_fixture(root, &changed);
     assert_profiles_error(run("shared", "r1", &json_args), "profiles.unknown-revision");
 }
+
+#[test]
+fn test_profiles_edit_cli_linked_impact() {
+    use serde_json::{Value, json};
+
+    let fixture = diff_fixture();
+    let root = fixture.path();
+    let shared = preview_ref("shared", "r1");
+    let middle = preview_ref("middle", "r1");
+    let conflict = preview_ref("conflict", "r1");
+    let copy = preview_ref("copy", "r1");
+    let setup = |value| json!([{"key":"compiler","op":"set","value":value}]);
+    let mut declaration = json!({"profiles":[
+        preview_revision("shared", "r1", Value::Null, setup("gcc")),
+        preview_revision("middle", "r1", shared.clone(), json!([])),
+        preview_revision("conflict", "r1", shared.clone(), setup("pcc")),
+        preview_revision("blocked", "r1", conflict.clone(), json!([])),
+        preview_revision("source", "r1", middle.clone(), setup("clang")),
+        preview_revision("grandchild", "r1", middle.clone(), setup("pcc")),
+        preview_revision("copy", "r1", Value::Null, setup("gcc"))
+    ],"targets":[
+        {"target_id":"direct","kind":"vm","assignment":shared},
+        {"target_id":"local","kind":"vm","assignment":conflict},
+        {"target_id":"blocked","kind":"vm","assignment":preview_ref("blocked","r1")},
+        {"target_id":"grandchild","kind":"vm","assignment":preview_ref("grandchild","r1")},
+        {"target_id":"independent","kind":"vm","assignment":copy}
+    ]});
+    let run = |declaration: &Value, format| {
+        write_preview_fixture(root, declaration);
+        let inventory = diff_inventory(root);
+        let mut command = profiles_edit_command(root, "promote", "shared", "r1");
+        command.args(["--from", "revision:source/r1", "--format", format]);
+        let output = bounded_fixture_output(command);
+        assert!(
+            diff_inventory(root) == inventory,
+            "impact preview changed the fixture"
+        );
+        output
+    };
+    let report = preview_json(run(&declaration, "json"));
+    assert!(
+        report["impact"].is_object(),
+        "edit JSON must expose hypothetical linked impact separately from unchanged assignments"
+    );
+    let targets = |report: &Value, id| {
+        report["impact"]["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|target| target["target_id"] == id)
+            .cloned()
+    };
+    assert_eq!(targets(&report, "direct").unwrap()["assignment"], shared);
+    assert_eq!(
+        targets(&report, "local").unwrap()["disposition"],
+        "conflict"
+    );
+    assert_eq!(
+        targets(&report, "blocked").unwrap()["disposition"],
+        "blocked"
+    );
+    let grandchild = targets(&report, "grandchild").unwrap();
+    assert_eq!(grandchild["disposition"], "conflict");
+    assert_eq!(
+        grandchild["path"],
+        json!([shared, middle, preview_ref("grandchild", "r1")])
+    );
+    assert!(grandchild["candidate"].is_null());
+    assert!(targets(&report, "independent").is_none());
+    assert!(
+        report["assignments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|target| target["target_id"] == "independent" && target["assignment"] == copy)
+    );
+    let text = run(&declaration, "text");
+    assert!(text.status.success(), "{}", outputs(&text));
+    let text = String::from_utf8(text.stdout).unwrap();
+    for label in [
+        "Unchanged assignments",
+        "Hypothetical",
+        "conflict",
+        "blocked",
+    ] {
+        assert!(text.contains(label), "missing {label}");
+    }
+
+    declaration["profiles"][5]["entries"] = json!([]);
+    let inherited = preview_json(run(&declaration, "json"));
+    let grandchild = targets(&inherited, "grandchild").unwrap();
+    assert_eq!(grandchild["disposition"], "inherit_proposed");
+    assert_eq!(
+        grandchild["candidate"],
+        json!({
+            "state":"set","value":"clang","origin":preview_ref("shared","next")
+        })
+    );
+    assert_eq!(inherited["assignments"], report["assignments"]);
+}

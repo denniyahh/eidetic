@@ -45,7 +45,7 @@ jobs:
       - uses: jdx/mise-action@7a4e45a543138629540c9a1616d08632b893e492 # v5.0.1
         with:
           version: 2026.10.3
-          install_args: cargo-nextest
+          install_args: aqua:nextest-rs/nextest/cargo-nextest
       - name: Report Rust toolchain
         run: |
           rustc --version

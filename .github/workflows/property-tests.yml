@@ -16,6 +16,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
+      # CLI properties launch the test binary repeatedly. Keep debug assertions and case counts.
+      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
       PROPTEST_CASES: ${{ github.event_name == 'schedule' && 1024 || 128 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

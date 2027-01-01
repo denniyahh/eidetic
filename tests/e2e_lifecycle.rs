@@ -18050,6 +18050,102 @@ fn profiles_edit_help(root: &Path) -> String {
     String::from_utf8(help.stdout).unwrap()
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn test_profiles_edit_cli_observation() {
+    use serde_json::{Value, json};
+
+    let fixture = scan_host();
+    let root = fixture.path();
+    let help = profiles_edit_help(root);
+    assert!(
+        help.contains("--mapping") && help.contains("baseline:NAME") && help.contains("id:ID"),
+        "profiles edit help must advertise explicit mapping and stored observation selectors"
+    );
+
+    let pin = preview_ref("base", "r1");
+    let mut declaration = history_pin_declaration("base", "r1");
+    declaration["profiles"][0]["entries"] = json!([
+        {"key":"compiler","op":"set","value":"1.24.0"},
+        {"key":"runtime","op":"set","value":"enabled"}
+    ]);
+    write_preview_fixture(root, &declaration);
+    let capture: Value = serde_json::from_str(&scan_stdout(
+        root,
+        &[
+            "--include",
+            "rustup",
+            "--save",
+            "--profile-input",
+            "intent.json",
+            "--target",
+            "workstation",
+            "--format",
+            "json",
+        ],
+    ))
+    .unwrap();
+    let selector = capture["saved"]["reference"].as_str().unwrap();
+    let baseline = history_baseline(root, "reviewed", selector);
+    assert!(baseline.status.success(), "{}", outputs(&baseline));
+    let target = json!({"kind":"declared","target_id":"workstation",
+        "profile_id":"base","revision_id":"r1"});
+    let field = json!({"capture_id":capture["saved"]["id"],"target":target,
+        "revision":pin,"key":"compiler","observed":diff_runtime_identity("go")});
+    let edge = json!({"from":{"revision":pin,"key":"compiler"},
+        "to":{"revision":pin,"key":"runtime"}});
+    let mapping = json!({"schema_revision":1,"fields":[field],"dependencies":[edge]});
+    let run = |source, mapping: &Value, format| {
+        fs::write(root.join("mapping.json"), mapping.to_string()).unwrap();
+        let inventory = diff_inventory(root);
+        let mut command = profiles_edit_command(root, "copy", "base", "r1");
+        command.args([
+            "--from",
+            source,
+            "--mapping",
+            "mapping.json",
+            "--format",
+            format,
+        ]);
+        let output = bounded_fixture_output(command);
+        assert!(
+            diff_inventory(root) == inventory,
+            "observed preview changed the fixture"
+        );
+        output
+    };
+    let report = preview_json(run(selector, &mapping, "json"));
+    assert_eq!(
+        preview_json(run("baseline:reviewed", &mapping, "json")),
+        report
+    );
+    assert_eq!(report["source"]["capture_id"], capture["saved"]["id"]);
+    assert_eq!(report["source"]["value"], "1.25.1");
+    assert_eq!(report["before"]["effective"]["origin"], pin);
+    assert_eq!(
+        report["after"]["effective"]["origin"],
+        preview_ref("base", "next")
+    );
+    assert_eq!(report["dependencies"]["state"], "known");
+
+    let mut changed = mapping.clone();
+    changed["dependencies"] = json!([]);
+    let unknown = preview_json(run(selector, &changed, "json"));
+    assert_eq!(unknown["dependencies"]["state"], "unknown");
+    assert_eq!(unknown["source"], report["source"]);
+    assert_eq!(unknown["after"], report["after"]);
+
+    let mut wrong_slot = field.clone();
+    wrong_slot["observed"]["slot"] = json!("wrong");
+    for fields in [json!([]), json!([wrong_slot]), json!([field, field])] {
+        let mut changed = mapping.clone();
+        changed["fields"] = fields;
+        let output = run(selector, &changed, "json");
+        assert!(!output.status.success(), "{}", outputs(&output));
+        assert!(output.stdout.is_empty());
+    }
+}
+
 #[test]
 fn test_profiles_edit_cli_revert_omit() {
     use serde_json::{Value, json};

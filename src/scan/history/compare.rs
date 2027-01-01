@@ -56,7 +56,7 @@ impl Observation<'_> {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Eq, PartialEq, Serialize)]
 pub(super) struct ObservedScope {
     pub(super) status: CoverageStatus,
     pub(super) reasons: Vec<CoverageReason>,
@@ -409,25 +409,67 @@ struct RetainedScope {
     before: Option<ScopeFacts>,
     after: Option<ScopeFacts>,
     gap: Option<Gap>,
+    coverage_changed: Option<bool>,
 }
 
-#[derive(Serialize)]
+impl RetainedScope {
+    fn new(
+        scope: ScopeComparison,
+        before: &StoredSnapshot,
+        after: Option<&StoredSnapshot>,
+    ) -> Self {
+        let at = scope.at;
+        let gap = after.and(scope.gap);
+        let old = scope
+            .before
+            .map(|observed| ScopeFacts::new(before, at, observed));
+        let new = scope
+            .after
+            .zip(after)
+            .map(|(observed, snapshot)| ScopeFacts::new(snapshot, at, observed));
+        let coverage_changed = after
+            .filter(|_| matches!(gap, None | Some(Gap::IncompleteCoverage)))
+            .map(|_| old != new);
+        Self {
+            at,
+            source: at.collector.evidence_source(),
+            before: old,
+            after: new,
+            gap,
+            coverage_changed,
+        }
+    }
+
+    fn absence_eligibility(&self) -> [bool; 2] {
+        [&self.before, &self.after]
+            .map(|side| side.as_ref().is_some_and(|facts| facts.absence_eligible))
+    }
+}
+
+#[derive(Eq, PartialEq, Serialize)]
 struct ScopeFacts {
     #[serde(flatten)]
     observation: ObservedScope,
     withheld_identities: usize,
     withheld_values: usize,
     duplicate_identities: usize,
+    absence_eligible: bool,
 }
 
 impl ScopeFacts {
     fn new(snapshot: &StoredSnapshot, at: CollectorScope, observation: ObservedScope) -> Self {
         let outcome = &snapshot.projection.coverage[&at];
+        let proven = snapshot
+            .evidence
+            .get(&at)
+            .is_some_and(|proof| proof.proves_labels());
+        let unresolved = outcome.withheld_identities != 0 || outcome.duplicate_identities != 0;
         Self {
             observation,
             withheld_identities: outcome.withheld_identities,
             withheld_values: outcome.withheld_values,
             duplicate_identities: outcome.duplicate_identities,
+            absence_eligible: proven && confirms_absence(Some(outcome.status), unresolved),
         }
     }
 }
@@ -440,6 +482,7 @@ struct RetainedRow {
     before: Option<Fact>,
     after: Option<Fact>,
     verdict: Verdict,
+    reason: &'static str,
 }
 
 #[derive(Clone, Copy, Ord, PartialOrd, Eq, PartialEq, Serialize)]
@@ -482,6 +525,11 @@ impl Fact {
             Field::Unknown => Self::Unknown,
             Field::Withheld => Self::Withheld,
         }
+    }
+
+    fn present(&self) -> bool {
+        matches!(self, Self::Known(Value::Present(true)))
+            || matches!(self, Self::Known(Value::Presence(kind)) if *kind != PresenceKind::Absent)
     }
 }
 
@@ -553,6 +601,8 @@ fn retained_fields(state: Option<&LiveState>) -> Vec<(RetainedField, Fact)> {
 enum Verdict {
     Equal,
     Changed,
+    Added,
+    Removed,
     Unknown,
     Unaligned,
 }
@@ -561,6 +611,8 @@ enum Verdict {
 struct RetainedCounts {
     equal: usize,
     changed: usize,
+    added: usize,
+    removed: usize,
     unknown: usize,
     unaligned: usize,
 }
@@ -573,8 +625,13 @@ pub(super) fn retained(
     if !can_compare_retained(&before.projection, &other.projection) {
         return Err(INCOMPATIBLE);
     }
-    let scopes = scope_comparisons(before, other, before.capture.target == other.capture.target);
+    let scopes: BTreeMap<_, _> =
+        scope_comparisons(before, other, before.capture.target == other.capture.target)
+            .into_iter()
+            .map(|(at, scope)| (at, RetainedScope::new(scope, before, after)))
+            .collect();
     let mut rows = Vec::new();
+    let is_pair = after.is_some();
     let new_items = after
         .into_iter()
         .flat_map(|snapshot| &snapshot.projection.items);
@@ -590,43 +647,37 @@ pub(super) fn retained(
             collector: key.collector,
             scope: key.scope,
         };
-        let comparable = matches!(scopes[&at].gap, None | Some(Gap::IncompleteCoverage));
-        if comparable {
-            push_retained_rows(&mut rows, key, before, after, true);
-        } else {
-            push_retained_rows(&mut rows, key, before, None, false);
-            push_retained_rows(&mut rows, key, None, after, false);
-        }
+        let scope = &scopes[&at];
+        let unaligned = match scope.gap {
+            _ if !is_pair => Some("single-observation"),
+            None | Some(Gap::IncompleteCoverage) => None,
+            Some(gap) => Some(gap.label()),
+        };
+        push_retained_rows(
+            &mut rows,
+            key,
+            before,
+            after,
+            unaligned,
+            scope.absence_eligibility(),
+        );
     }
     let mut counts = RetainedCounts::default();
     for row in &rows {
         match row.verdict {
             Verdict::Equal => counts.equal += 1,
             Verdict::Changed => counts.changed += 1,
+            Verdict::Added => counts.added += 1,
+            Verdict::Removed => counts.removed += 1,
             Verdict::Unknown => counts.unknown += 1,
             Verdict::Unaligned => counts.unaligned += 1,
         }
     }
-    let coverage = scopes
-        .into_values()
-        .map(|scope| RetainedScope {
-            at: scope.at,
-            source: scope.at.collector.evidence_source(),
-            before: scope
-                .before
-                .map(|observed| ScopeFacts::new(before, scope.at, observed)),
-            after: scope
-                .after
-                .zip(after)
-                .map(|(observed, snapshot)| ScopeFacts::new(snapshot, scope.at, observed)),
-            gap: after.and(scope.gap),
-        })
-        .collect();
     Ok(RetainedReport {
         schema_revision: VERSION,
         before: Observation::from(&before.capture).into_owned(),
         after: after.map(|snapshot| Observation::from(&snapshot.capture).into_owned()),
-        coverage,
+        coverage: scopes.into_values().collect(),
         rows,
         counts,
     })
@@ -637,7 +688,8 @@ fn push_retained_rows(
     key: &LiveKey,
     before: Option<&LiveState>,
     after: Option<&LiveState>,
-    comparable: bool,
+    unaligned: Option<&'static str>,
+    absence_eligible: [bool; 2],
 ) {
     let mut facts = BTreeMap::<_, [Option<Fact>; 2]>::new();
     for (side, state) in [before, after].into_iter().enumerate() {
@@ -646,20 +698,69 @@ fn push_retained_rows(
         }
     }
     for (field, [old, new]) in facts {
-        let verdict = match (&old, &new) {
-            _ if !comparable => Verdict::Unaligned,
-            (Some(Fact::Known(a)), Some(Fact::Known(b))) if a == b => Verdict::Equal,
-            (Some(Fact::Known(_)), Some(Fact::Known(_))) => Verdict::Changed,
-            _ => Verdict::Unknown,
+        let mut push = |before, after, verdict, reason| {
+            rows.push(RetainedRow {
+                key: key.clone(),
+                source: key.collector.evidence_source(),
+                field,
+                before,
+                after,
+                verdict,
+                reason,
+            });
         };
-        rows.push(RetainedRow {
-            key: key.clone(),
-            source: key.collector.evidence_source(),
-            field,
-            before: old,
-            after: new,
-            verdict,
-        });
+        if let Some(reason) = unaligned {
+            if old.is_some() {
+                push(old, None, Verdict::Unaligned, reason);
+            }
+            if new.is_some() {
+                push(None, new, Verdict::Unaligned, reason);
+            }
+        } else {
+            let (verdict, reason) =
+                field_verdict(field, old.as_ref(), new.as_ref(), absence_eligible);
+            push(old, new, verdict, reason);
+        }
+    }
+}
+
+fn field_verdict(
+    field: RetainedField,
+    before: Option<&Fact>,
+    after: Option<&Fact>,
+    [before_eligible, after_eligible]: [bool; 2],
+) -> (Verdict, &'static str) {
+    if field == RetainedField::Presence {
+        if let Some(reason) = appearance(before, after, before_eligible) {
+            return (Verdict::Added, reason);
+        }
+        if let Some(reason) = appearance(after, before, after_eligible) {
+            return (Verdict::Removed, reason);
+        }
+    }
+    match (before, after) {
+        (Some(Fact::Known(a)), Some(Fact::Known(b))) if a == b => (Verdict::Equal, "same-value"),
+        (Some(Fact::Known(_)), Some(Fact::Known(_))) => (Verdict::Changed, "known-values-differ"),
+        (Some(Fact::Withheld), _) | (_, Some(Fact::Withheld)) => {
+            (Verdict::Unknown, "value-withheld")
+        }
+        (None, _) | (_, None) => (Verdict::Unknown, "observation-missing"),
+        _ => (Verdict::Unknown, "value-unavailable"),
+    }
+}
+
+fn appearance(
+    absent: Option<&Fact>,
+    present: Option<&Fact>,
+    eligible: bool,
+) -> Option<&'static str> {
+    if !present.is_some_and(Fact::present) {
+        return None;
+    }
+    match absent {
+        Some(Fact::Known(Value::Presence(PresenceKind::Absent))) => Some("explicit-absence"),
+        None if eligible => Some("complete-comparable-coverage"),
+        _ => None,
     }
 }
 
@@ -691,18 +792,23 @@ impl RetainedReport {
             if let Some(gap) = scope.gap {
                 let _ = writeln!(text, "Gap: {}", gap.label());
             }
+            if scope.coverage_changed == Some(true) {
+                let _ = writeln!(text, "Coverage changed");
+            }
         }
         for row in &self.rows {
             let _ = writeln!(
                 text,
-                "{}/{}/{} slot {} {} ({}): {} | {} -> {}",
+                "{}/{}/{}/{} slot {} {} ({}): {} ({}) | {} -> {}",
                 row.key.collector.name(),
                 row.key.scope.name(),
+                row.key.class.name(),
                 row.key.name.as_str(),
                 value(&row.key.slot),
                 value(&row.field),
                 row.source,
                 value(&row.verdict),
+                row.reason,
                 value(&row.before),
                 value(&row.after)
             );
@@ -710,8 +816,13 @@ impl RetainedReport {
         let counts = &self.counts;
         let _ = writeln!(
             text,
-            "Counts: {} equal, {} changed, {} unknown, {} unaligned",
-            counts.equal, counts.changed, counts.unknown, counts.unaligned
+            "Counts: {} equal, {} changed, {} added, {} removed, {} unknown, {} unaligned",
+            counts.equal,
+            counts.changed,
+            counts.added,
+            counts.removed,
+            counts.unknown,
+            counts.unaligned
         );
         text
     }

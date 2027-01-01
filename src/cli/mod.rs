@@ -29,7 +29,7 @@ pub enum Commands {
     Taxonomy(TaxonomyCommands),
     /// Inspect declared profile intent
     Profiles(ProfilesCommands),
-    /// Compare declared intent without collecting new data
+    /// Compare declared intent or saved observations without collecting new data
     Diff(DiffArgs),
     /// Inventory this machine. Print only unless --save is requested
     Scan(ScanArgs),
@@ -43,8 +43,10 @@ pub enum Commands {
 )]
 pub struct DiffArgs {
     /// First revision, target or saved observation selector
+    #[arg(allow_hyphen_values = true)]
     pub before: String,
     /// Second revision, target or saved observation selector
+    #[arg(allow_hyphen_values = true)]
     pub after: String,
     /// Path to the JSON declaration
     #[arg(long, value_name = "FILE")]

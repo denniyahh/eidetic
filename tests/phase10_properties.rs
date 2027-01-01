@@ -373,6 +373,36 @@ mod saved_coverage {
             .unwrap()
     }
 
+    #[test]
+    fn diff_coverage_partial_empty() {
+        let fixture = store_fixture();
+        let installation = fixture.directory.path().join("flatpak-system");
+        deploy(&installation, APP, "stable");
+        let before = capture(
+            &fixture,
+            &installation,
+            "left",
+            &row(APP, "stable", "1.0", "original"),
+        );
+        fs::remove_file(active(&installation, APP, "stable")).unwrap();
+        deploy(&installation, "org.example.Unlisted", "stable");
+        let after = capture(&fixture, &installation, "left", "");
+        let report = diff(&fixture, &before, &after);
+        let scope = system_scope(&report);
+        assert_eq!(scope["gap"], "incomplete-coverage");
+        assert_eq!(scope["before"]["absence_eligible"], true);
+        assert_eq!(scope["after"]["absence_eligible"], false);
+        let row = report["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["field"] == "presence")
+            .unwrap();
+        assert_eq!(row["verdict"], "unknown");
+        assert_eq!(row["reason"], "observation-missing");
+        assert_eq!(report["counts"]["removed"], 0);
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig {
             cases: ProptestConfig::default().cases.min(12),
@@ -432,9 +462,12 @@ mod saved_coverage {
             for branch in ["stable", "beta"] {
                 deploy(&installation, APP, branch);
             }
-            let first = capture(&fixture, &installation, "left", &[
-                row(APP, "stable", "1.0", "original"), row(APP, "beta", "1.0", "original"),
-            ].concat());
+            let mut initial = row(APP, "stable", "1.0", "original") + &row(APP, "beta", "1.0", "original");
+            if obscured_identity == 2 {
+                deploy(&installation, "org.example.Other", "stable");
+                initial.push_str(&row("org.example.Other", "stable", "1.0", "original"));
+            }
+            let first = capture(&fixture, &installation, "left", &initial);
             let secret = ["ghp_", "Aa0123456789Bb0123456789Cc0123456789"].concat();
             let origin = ["alternate", "", secret.as_str()][usize::from(origin_state)];
             let next_slot = if replace_slot {
@@ -464,7 +497,7 @@ mod saved_coverage {
             prop_assert_eq!(&scope["duplicate_identities"], usize::from(obscured_identity == 2));
             let facts = report["rows"].as_array().unwrap();
             let stable = |field| facts.iter().find(|fact| {
-                fact["key"]["slot"] == "x86_64/stable" && fact["field"] == field
+                fact["key"]["name"] == APP && fact["key"]["slot"] == "x86_64/stable" && fact["field"] == field
             }).unwrap();
             prop_assert_eq!(&stable("versions")["verdict"], "changed");
             prop_assert_eq!(&stable("versions")["after"]["value"], &json!([version]));

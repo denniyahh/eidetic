@@ -15,19 +15,23 @@ pub(super) fn compare(
     after: &str,
     screen: &impl Fn(&str) -> bool,
 ) -> Result<DiffReport, &'static str> {
-    match (saved_selector(before), saved_selector(after)) {
-        (true, true) => {
+    if [before, after].into_iter().any(saved_selector) {
+        if [before, after]
+            .into_iter()
+            .any(|selector| selector.starts_with("revision:") || selector.starts_with("target:"))
+        {
+            return Err("diff.mixed-selectors");
+        }
+        #[cfg(target_os = "linux")]
+        {
             if path.is_some() {
                 return Err("diff.unexpected-input");
             }
-            #[cfg(target_os = "linux")]
             return crate::scan::history::read_observations(before, Some(after))
                 .map(DiffReport::Observed);
-            #[cfg(not(target_os = "linux"))]
-            return Err("history.unsupported");
         }
-        (true, false) | (false, true) => return Err("diff.mixed-selectors"),
-        (false, false) => {}
+        #[cfg(not(target_os = "linux"))]
+        return Err("history.unsupported");
     }
     let path = path.as_deref().ok_or("diff.input-required")?;
     let safe = |token: &str| validate_token(token).is_ok() && screen(token);

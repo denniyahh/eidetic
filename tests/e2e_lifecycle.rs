@@ -2350,6 +2350,14 @@ fn test_diff_cli_coverage_recovery() {
     assert_eq!(reverse["counts"]["removed"], 0);
     assert_eq!(projects(&forward)["after"]["absence_eligible"], true);
     assert_eq!(projects(&denied)["after"]["absence_eligible"], false);
+    let text = saved_diff(root, "baseline:known", after, "text");
+    assert!(text.status.success(), "{}", outputs(&text));
+    assert!(text.stderr.is_empty());
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("1 removed"));
+    assert!(text.contains("complete-comparable-coverage"));
+    assert!(!text.contains(root.to_str().unwrap()));
+    assert_eq!(diff_inventory(&store), inventory);
 }
 
 #[cfg(target_os = "linux")]

@@ -548,6 +548,24 @@ fn diff_inventory(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
 }
 
 #[test]
+fn test_diff_cli_filters() {
+    let fixture = diff_fixture();
+    let mut command = diff_command(fixture.path());
+    command.args(["diff", "--help"]);
+    let help = bounded_fixture_output(command);
+    assert!(help.status.success(), "{}", outputs(&help));
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(
+        help.contains("--setting <SETTING>"),
+        "diff help must advertise the exact setting filter"
+    );
+    assert!(
+        help.contains("--reason <REASON>"),
+        "diff help must advertise the exact reason filter"
+    );
+}
+
+#[test]
 fn test_diff_cli_revision_origins() {
     use serde_json::{Value, json};
 

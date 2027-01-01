@@ -3,6 +3,8 @@ mod edit;
 mod input;
 mod preview;
 mod resolve;
+#[cfg(test)]
+mod save;
 
 use crate::cli::{DiffArgs, ProfilesAction, ProfilesFormat};
 use input::RevisionRef;
@@ -102,7 +104,6 @@ pub(crate) fn run(action: ProfilesAction) -> Result<(), &'static str> {
             {
                 return Err("profiles.unsafe-input");
             }
-            let declaration = input::read_declaration(&args.input)?;
             let request = edit::EditRequest {
                 operation: args.operation,
                 from: args.from.as_deref(),
@@ -115,31 +116,7 @@ pub(crate) fn run(action: ProfilesAction) -> Result<(), &'static str> {
             let edit::ProposedEdit {
                 preview,
                 bytes: _bytes,
-            } = edit::prepare(
-                declaration,
-                &request,
-                &safe,
-                |catalog, destination, remaining| {
-                    #[cfg(target_os = "linux")]
-                    {
-                        diff::evidence::review_edit(
-                            catalog,
-                            &request,
-                            destination,
-                            &safe,
-                            remaining,
-                        )
-                    }
-                    #[cfg(not(target_os = "linux"))]
-                    {
-                        let _ = (catalog, destination, remaining);
-                        if request.mapping.is_some() || request.observation_selector().is_some() {
-                            return Err("history.unsupported");
-                        }
-                        Ok(edit::Review::default())
-                    }
-                },
-            )?;
+            } = prepare_edit(&args.input, &request, &safe)?;
             match args.format {
                 ProfilesFormat::Text => preview.render_text(),
                 ProfilesFormat::Json => render_json(&preview)?,
@@ -205,6 +182,33 @@ pub(crate) fn run(action: ProfilesAction) -> Result<(), &'static str> {
         .lock()
         .write_all(rendered.as_bytes())
         .map_err(|_| "profiles.output-error")
+}
+
+fn prepare_edit(
+    input_path: &Path,
+    request: &edit::EditRequest<'_>,
+    safe: &impl Fn(&str) -> bool,
+) -> Result<edit::ProposedEdit, &'static str> {
+    let declaration = input::read_declaration(input_path)?;
+    edit::prepare(
+        declaration,
+        request,
+        safe,
+        |catalog, destination, remaining| {
+            #[cfg(target_os = "linux")]
+            {
+                diff::evidence::review_edit(catalog, request, destination, safe, remaining)
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = (catalog, destination, remaining);
+                if request.mapping.is_some() || request.observation_selector().is_some() {
+                    return Err("history.unsupported");
+                }
+                Ok(edit::Review::default())
+            }
+        },
+    )
 }
 
 fn render_json(report: &impl Serialize) -> Result<String, &'static str> {

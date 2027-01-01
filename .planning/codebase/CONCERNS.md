@@ -10,7 +10,7 @@ Method: static reading of the tree at `e7b959b` plus open GitHub issues. Nothing
 
 ## Tech Debt
 
-**CI runs only a selection of the tests (highest priority):**
+**CI runs only a selection of the tests (issue #41, highest priority):**
 - Issue: `.github/workflows/property-tests.yml` runs the `*_properties` targets, `naming`, a few `--bin eidetic` filters (`records::fixtures::`, `scan::`, `records::live_tests::`, `process::tests::test_capped_`, Phase 10 guards) and four prefixes of `tests/e2e_lifecycle.rs`. No workflow runs the full suite, `cargo clippy` or `cargo fmt --check`.
 - Files: `.github/workflows/property-tests.yml`, `src/sync/`, `src/sanitizer/`, `src/audit/`, `src/init.rs`, `tests/e2e_lifecycle.rs`
 - Impact: The sync, sanitizer, audit, init, template, manifest and TypeSafe unit tests (about 430 `#[test]` in `src/sync/` alone) and about 207 of the 259 top-level `test_` functions in `tests/e2e_lifecycle.rs` can regress with green checks. `scripts/hooks/pre-push` runs cargo-deny only, so they depend on manual runs.
@@ -94,10 +94,10 @@ Method: static reading of the tree at `e7b959b` plus open GitHub issues. Nothing
 
 ## Security Considerations
 
-**Clone URL passed without `--`:**
+**Clone URL passed without `--` (issue #42, low):**
 - Risk: `ensure_remote_repo` runs `git clone --depth 1 -b <branch> <remote_url> <target>`. A URL starting with `-` is parsed as an option. `sync.central_repo` can come from a project's manifest.
 - Files: `src/sync/mod.rs` (`ensure_remote_repo`), `src/manifest/mod.rs`
-- Current mitigation: `ls-remote` uses `--`; push calls it first. No guard on the clone itself was found.
+- Current mitigation: Only push runs `ls-remote` (which uses `--`) first; `init`, `sync status` and `sync pull` reach the clone directly. Run directly with git 2.98.0, `--upload-pack=<command>` and `--bare` both failed without running a command. Other options were not tried.
 - Recommendations: Insert `--`, and test a dash-prefixed URL against a normal control.
 
 **Check-then-write on managed paths:**

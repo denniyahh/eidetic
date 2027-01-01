@@ -17896,3 +17896,140 @@ fn test_eidetic_command_isolates_global_config() {
     assert_eq!(unshielded.status.code(), Some(2), "{text}");
     assert!(text.contains("eidetic/config.toml"), "{text}");
 }
+
+fn profiles_edit_command(root: &Path, operation: &str, profile: &str, revision: &str) -> Command {
+    let mut command = diff_command(root);
+    command.env("TMPDIR", root).args([
+        "profiles",
+        "edit",
+        "--input",
+        "intent.json",
+        "--operation",
+        operation,
+        "--key",
+        "compiler",
+        "--profile",
+        profile,
+        "--revision",
+        revision,
+        "--new-revision",
+        "next",
+    ]);
+    command
+}
+
+#[test]
+fn test_profiles_edit_cli_copy() {
+    use serde_json::{Value, json};
+
+    let fixture = diff_fixture();
+    let root = fixture.path();
+    let mut help = diff_command(root);
+    help.args(["profiles", "--help"]);
+    let help = bounded_fixture_output(help);
+    assert!(help.status.success(), "{}", outputs(&help));
+    assert!(
+        String::from_utf8_lossy(&help.stdout)
+            .lines()
+            .any(|line| { line.split_whitespace().next() == Some("edit") }),
+        "profiles help must advertise edit"
+    );
+
+    let declaration = json!({"profiles":[
+        preview_revision("base", "r1", Value::Null, json!([
+            {"key":"compiler","op":"set","value":"clang"}
+        ])),
+        preview_revision("source", "r1", preview_ref("base","r1"), json!([])),
+        preview_revision("dest", "r1", preview_ref("base","r1"), json!([
+            {"key":"keep","op":"omit"},
+            {"key":"compiler","op":"set","value":"gcc"}
+        ]))
+    ],"targets":[
+        {"target_id":"machine","kind":"other","assignment":preview_ref("dest","r1"),
+         "history":[{"record_id":"older","revision":preview_ref("base","r1")}]}
+    ]});
+    let run = |format: &str| {
+        let inventory = diff_inventory(root);
+        let output = bounded_fixture_output({
+            let mut command = profiles_edit_command(root, "copy", "dest", "r1");
+            command.args(["--from", "revision:source/r1", "--format", format]);
+            command
+        });
+        assert!(
+            diff_inventory(root) == inventory,
+            "copy wrote to the fixture"
+        );
+        output
+    };
+    write_preview_fixture(root, &declaration);
+    let report = preview_json(run("json"));
+    assert_eq!(report["schema_revision"], 1);
+    assert_eq!(report["source"]["revision"], preview_ref("source", "r1"));
+    assert_eq!(report["source"]["origin"], preview_ref("base", "r1"));
+    assert_eq!(report["destination"], preview_ref("dest", "r1"));
+    assert_eq!(report["successor"], preview_ref("dest", "next"));
+    assert_eq!(report["parent"], preview_ref("base", "r1"));
+    assert_eq!(report["before"]["effective"]["value"], "gcc");
+    assert_eq!(
+        report["before"]["effective"]["origin"],
+        preview_ref("dest", "r1")
+    );
+    assert_eq!(report["after"]["effective"]["value"], "clang");
+    assert_eq!(
+        report["after"]["effective"]["origin"],
+        preview_ref("dest", "next")
+    );
+    assert_eq!(report["after"]["local"]["op"], "set");
+    assert_eq!(
+        report["assignments"],
+        json!([
+            {"target_id":"machine","assignment":preview_ref("dest","r1")}
+        ])
+    );
+    let text = run("text");
+    assert!(text.status.success(), "{}", outputs(&text));
+    let text = String::from_utf8(text.stdout).unwrap();
+    for detail in [
+        "source/r1",
+        "base/r1",
+        "dest/r1",
+        "dest/next",
+        "gcc",
+        "clang",
+        "machine",
+    ] {
+        assert!(text.contains(detail), "{text}");
+    }
+
+    let mut duplicate = declaration.clone();
+    duplicate["profiles"][2]["revision_id"] = json!("next");
+    duplicate["targets"] = json!([]);
+    write_preview_fixture(root, &duplicate);
+    assert_profiles_error(run("json"), "profiles.revision-exists");
+    duplicate["profiles"][1] = duplicate["profiles"][0].clone();
+    write_preview_fixture(root, &duplicate);
+    assert_profiles_error(run("json"), "profiles.duplicate-revision");
+
+    fs::write(root.join("intent.json"), br#"{"profiles":[[]]}"#).unwrap();
+    assert_profiles_error(run("json"), "profiles.invalid-input");
+
+    let marker = ["ghp_", "Aa0123456789Bb0123456789Cc0123456789"].concat();
+    for path in [
+        "/profiles/0/entries/0/value",
+        "/profiles/2/entries/0/key",
+        "/targets/0/history/0/record_id",
+    ] {
+        let mut unsafe_declaration = declaration.clone();
+        *unsafe_declaration.pointer_mut(path).unwrap() = json!(marker);
+        write_preview_fixture(root, &unsafe_declaration);
+        let output = run("json");
+        assert!(!String::from_utf8_lossy(&output.stderr).contains(&marker));
+        assert_profiles_error(output, "profiles.unsafe-input");
+    }
+    let mut unsafe_label = declaration.clone();
+    unsafe_label["targets"][0]["label"] = json!(marker);
+    write_preview_fixture(root, &unsafe_label);
+    let output = run("json");
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(&marker));
+    assert_profiles_error(output, "profiles.unsafe-input");
+}

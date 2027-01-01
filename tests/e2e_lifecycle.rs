@@ -2143,6 +2143,85 @@ fn history_compare(root: &Path, before: &str, after: &str, format: &str) -> Outp
 }
 
 #[cfg(target_os = "linux")]
+fn saved_diff(root: &Path, before: &str, after: &str, format: &str) -> Output {
+    let mut command = diff_command(root);
+    command.args(["diff", before, after, "--format", format]);
+    bounded_fixture_output(command)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_diff_cli_saved_identity() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let mut help = diff_command(root);
+    help.args(["diff", "--help"]);
+    let help = bounded_fixture_output(help);
+    assert!(help.status.success(), "{}", outputs(&help));
+    assert!(
+        String::from_utf8_lossy(&help.stdout).contains("baseline:NAME"),
+        "diff help must advertise saved baseline selectors"
+    );
+
+    let first = save_directories(root);
+    let second = save_directories(root);
+    let before = first["saved"]["reference"].as_str().unwrap();
+    let after = second["saved"]["reference"].as_str().unwrap();
+    assert_ne!(before, after);
+    assert!(history_baseline(root, "known", before).status.success());
+    fs::remove_dir_all(root.join("stub_bin")).unwrap();
+    let inventory = diff_inventory(root);
+    let run = |a, b, format| {
+        let output = saved_diff(root, a, b, format);
+        assert!(output.status.success(), "{}", outputs(&output));
+        assert!(output.stderr.is_empty(), "{}", outputs(&output));
+        assert_eq!(diff_inventory(root), inventory);
+        output.stdout
+    };
+    for format in ["json", "text"] {
+        assert_eq!(
+            run("baseline:known", after, format),
+            run(before, after, format)
+        );
+        assert_eq!(
+            run("baseline:known", before, format),
+            run(before, before, format)
+        );
+    }
+    let report: serde_json::Value = serde_json::from_slice(&run(before, after, "json")).unwrap();
+    assert_eq!(report["before"]["id"], first["saved"]["id"]);
+    assert_eq!(report["after"]["id"], second["saved"]["id"]);
+    assert_eq!(report["counts"]["changed"], 0);
+    assert!(
+        report["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["verdict"] == "equal")
+    );
+    let legacy = preview_json(history_compare(root, before, after, "json"));
+    assert_eq!(legacy["changes"], serde_json::json!([]));
+
+    let refused = |a, b, diagnostic| {
+        let output = saved_diff(root, a, b, "json");
+        assert_eq!(output.status.code(), Some(2), "{}", outputs(&output));
+        assert!(output.stdout.is_empty());
+        assert_eq!(output.stderr, format!("{diagnostic}\n").as_bytes());
+    };
+    refused("id:../private-marker", after, "history.invalid-selector");
+    refused(before, "baseline:unknown", "history.unknown-baseline");
+    let id = first["saved"]["id"].as_str().unwrap();
+    let body = root.join(format!("state/eidetic/history/bodies/{id}.json"));
+    let mut retained: serde_json::Value =
+        serde_json::from_slice(&fs::read(&body).unwrap()).unwrap();
+    retained["version"] = serde_json::json!(65535);
+    fs::write(&body, serde_json::to_vec(&retained).unwrap()).unwrap();
+    refused(before, before, "history.incompatible");
+    fs::write(&body, b"invalid JSON").unwrap();
+    refused(before, after, "history.invalid");
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn test_history_cli_reopens_all_rpm_ostree_request_slots() {
     use serde_json::{Value, json};

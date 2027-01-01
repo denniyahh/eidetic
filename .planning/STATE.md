@@ -5,17 +5,17 @@ milestone_name: Discovery and Version Control
 current_phase: 10
 current_phase_name: Semantic diffs and profile editing
 status: executing
-stopped_at: Phase 10 plan 04 integrated and tested
-last_updated: "2027-01-01T07:04:50.594Z"
+stopped_at: Phase 10 plan 05 integrated and tested
+last_updated: "2027-01-01T07:35:45.214Z"
 last_activity: 2027-01-01
-last_activity_desc: Verified 10-04 on Linux
-state_head: 1b65b7e7e68f9a144b17a4a044ada9737b13eb3a
+last_activity_desc: Verified 10-05 on Linux
+state_head: 4491b80f69ea1694ad2b8bea3157e4e06e1bbf9e
 progress:
   total_phases: 9
   completed_phases: 5
   total_plans: 35
-  completed_plans: 31
-  percent: 61
+  completed_plans: 32
+  percent: 63
 ---
 
 # Project State
@@ -31,10 +31,10 @@ See [PROJECT.md](PROJECT.md), updated 2026-12-30, and the [milestone strategy](M
 ## Current Position
 
 Phase: 10 — Semantic diffs and profile editing
-Plan: 05 of 08
+Plan: 06 of 08
 Status: In progress
-Last activity: 2027-01-01 — Verified 10-04 on Linux
-Progress: [██████░░░░] 61%
+Last activity: 2027-01-01 — Verified 10-05 on Linux
+Progress: [██████░░░░] 63%
 
 ## Decisions
 
@@ -163,6 +163,7 @@ Progress: [██████░░░░] 61%
 - [Phase 10]: [auto] Exercise declaration properties through the built CLI with 24 cases per property — The checked history reader changed the module boundary and repeated binary launches need a bounded CI workload.
 - [Phase 10]: [auto] Validate supplied capture IDs against the checked store, keep competing mappings unknown and share selection logic so random IDs remain usable without echoing supplied identifiers.
 - [Phase 10]: [auto] Filter by the complete observed identity and retain scope coverage so parallel slots and unresolved gaps stay distinguishable. Reuse identical CLI witnesses to bound test cost.
+- [Phase 10]: [auto] Reuse the resolver and keep candidate bytes internal to avoid exposing unselected values. Optimize the CI test profile to address issue 35 without reducing cases.
 
 ### Quick Tasks Completed
 
@@ -172,9 +173,9 @@ Progress: [██████░░░░] 61%
 
 ## Session Continuity
 
-Last session: 2027-01-01T07:04:43.106Z
-Stopped at: Phase 10 plan 04 integrated and tested
-Resume file: .planning/phases/10-semantic-diffs-and-profile-editing/10-05-PLAN.md
+Last session: 2027-01-01T07:35:34.719Z
+Stopped at: Phase 10 plan 05 integrated and tested
+Resume file: .planning/phases/10-semantic-diffs-and-profile-editing/10-06-PLAN.md
 
 PR #21 prepared the TypeSafe fixtures before Phase 09. [Phase 09 verification](phases/09-snapshots-and-history/09-VERIFICATION.md) records all eight plans at the verified implementation head.
 

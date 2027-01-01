@@ -549,11 +549,187 @@ fn diff_inventory(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
 
 #[test]
 fn test_diff_cli_documented_journey() {
+    use serde_json::{Value, json};
+
     let readme = include_str!("../README.md");
     assert!(
         readme.contains("eidetic diff revision:development/r1 revision:development/r2")
             && readme.contains("eidetic profiles edit --input intent.json --operation copy"),
         "README must include the executable revision comparison and edit preview"
+    );
+    let fixture = diff_fixture();
+    let root = fixture.path();
+    let run = |line: &str, token: &str| {
+        let mut words = line.split_whitespace();
+        assert_eq!(words.next(), Some("eidetic"));
+        bounded_fixture_output({
+            let mut command = diff_command(root);
+            command.args(words.map(|word| if word == "\"$token\"" { token } else { word }));
+            command
+        })
+    };
+    let help = run("eidetic diff --help", "");
+    assert!(help.status.success(), "{}", outputs(&help));
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(help.contains("revision:PROFILE/REVISION") && help.contains("desired"));
+    let help = profiles_edit_help(root);
+    assert!(help.contains("--save") && help.contains("--confirm"));
+
+    let (_, example) = readme
+        .split_once("### Compare and selectively adopt a setting\n")
+        .unwrap();
+    let [diff_text, diff_json, preview, save, reopen] = example
+        .lines()
+        .filter(|line| line.starts_with("eidetic "))
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("README journey must list diff, preview, save and reopen commands");
+    let (_, declaration) = readme
+        .split_once("### Declared profiles and targets\n")
+        .unwrap();
+    let declaration = declaration.split_once("```json\n").unwrap().1;
+    let declaration = declaration.split_once("\n```").unwrap().0;
+    let input = root.join("intent.json");
+    fs::write(&input, declaration).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        for provider in [
+            "flatpak",
+            "brew",
+            "rpm-ostree",
+            "rustup",
+            "systemctl",
+            "mise",
+        ] {
+            let stub = root.join("no-providers").join(provider);
+            fs::write(&stub, "#!/bin/sh\nprintf invoked > provider-invoked\n").unwrap();
+            fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let mut control = Command::new(root.join("no-providers/flatpak"));
+        control.current_dir(root);
+        assert!(bounded_fixture_output(control).status.success());
+        assert_eq!(fs::read(root.join("provider-invoked")).unwrap(), b"invoked");
+        fs::remove_file(root.join("provider-invoked")).unwrap();
+    }
+    let inventory = diff_inventory(root);
+
+    let text = run(diff_text, "");
+    assert!(text.status.success(), "{}", outputs(&text));
+    let text = String::from_utf8(text.stdout).unwrap();
+    let report = preview_json(run(diff_json, ""));
+    assert_eq!(report["schema_revision"], 1);
+    assert_eq!(report["counts"]["value_changed"], 1);
+    assert!(text.contains("Counts: 0 equal, 1 value-changed, 0 provenance-changed, 0 unknown"));
+    assert_eq!(report["rows"][0]["before"]["value"], "clang-17");
+    assert_eq!(report["rows"][0]["after"]["value"], "clang-18");
+    assert_eq!(
+        report["rows"][0]["after"]["origin"],
+        preview_ref("development", "r2")
+    );
+
+    let reviewed = preview_json(run(preview, ""));
+    assert_eq!(reviewed["schema_revision"], 1);
+    assert_eq!(reviewed["after"]["effective"]["value"], "clang-18");
+    assert_eq!(reviewed["dependencies"]["state"], "unknown");
+    assert_eq!(
+        reviewed["impact"]["descendants"][0]["disposition"],
+        "conflict"
+    );
+    assert_eq!(
+        reviewed["impact"]["descendants"][0]["path"],
+        json!([
+            preview_ref("development", "r1"),
+            preview_ref("vm-dev", "r1")
+        ])
+    );
+    let original: Value = serde_json::from_str(declaration).unwrap();
+    let pins = original["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|target| {
+            json!({
+                "target_id": target["target_id"], "assignment": target["assignment"],
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(reviewed["assignments"], json!(pins));
+    let token = reviewed["review_token"].as_str().unwrap();
+    let text_preview = run(&preview.replace("--format json", "--format text"), "");
+    assert!(text_preview.status.success(), "{}", outputs(&text_preview));
+    let text_preview = String::from_utf8(text_preview.stdout).unwrap();
+    for fragment in ["conflict", "vm-dev/r1", "Unchanged assignments:", token] {
+        assert!(
+            text_preview.contains(fragment),
+            "missing {fragment} in {text_preview}"
+        );
+    }
+    let spec = include_str!("../docs/SPECIFICATION.md");
+    let (_, edit_examples) = spec.split_once("#### Edit, review and publish\n").unwrap();
+    let (_, edit_examples) = edit_examples.split_once("```sh\n").unwrap();
+    let (edit_examples, _) = edit_examples.split_once("\n```").unwrap();
+    let previews = edit_examples.lines().collect::<Vec<_>>();
+    assert_eq!(previews.len(), 4);
+    for (line, operation, compiler_state) in [
+        (previews[0], "copy", "set"),
+        (previews[1], "promote", "set"),
+        (previews[2], "revert", "set"),
+        (previews[3], "omit", "omitted"),
+    ] {
+        let result = preview_json(run(&format!("{line} --format json"), ""));
+        assert_eq!(result["operation"], operation);
+        assert_eq!(result["after"]["effective"]["state"], compiler_state);
+    }
+    assert_eq!(diff_inventory(root), inventory);
+
+    let mut changed = original.clone();
+    changed["profiles"][1]["entries"][0]["value"] = json!("clang-19");
+    write_preview_fixture(root, &changed);
+    assert_profiles_error(run(save, token), "profiles.edit.stale-review");
+    fs::write(&input, declaration).unwrap();
+    assert_eq!(diff_inventory(root), inventory);
+
+    let published = preview_json(run(save, token));
+    assert_eq!(published["status"], "published");
+    assert_eq!(published["review_token"], token);
+    assert_eq!(published["assignments"], json!(pins));
+    let installed = root.join("intent-reviewed.json");
+    let installed_bytes = fs::read(&installed).unwrap();
+    let successor: Value = serde_json::from_slice(&installed_bytes).unwrap();
+    for (current, previous) in successor["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(original["targets"].as_array().unwrap())
+    {
+        assert_eq!(current["assignment"], previous["assignment"]);
+    }
+    assert_eq!(
+        successor["targets"][0]["history"],
+        original["targets"][0]["history"]
+    );
+    assert_profiles_error(run(save, token), "profiles.edit.destination-occupied");
+    assert_eq!(fs::read(&installed).unwrap(), installed_bytes);
+    let reopened = preview_json(run(reopen, ""));
+    assert_eq!(reopened["entries"][0]["value"], "clang-18");
+    assert_eq!(
+        reopened["entries"][0]["origin"],
+        preview_ref("development", "r3")
+    );
+    assert_eq!(
+        preview_json(run(
+            &diff_json.replace("intent.json", "intent-reviewed.json"),
+            ""
+        )),
+        report
+    );
+    assert_eq!(
+        diff_inventory(root)
+            .into_iter()
+            .filter(|(path, _)| path != &installed)
+            .collect::<Vec<_>>(),
+        inventory
     );
 }
 
@@ -3033,26 +3209,29 @@ fn test_diff_cli_relationship_evidence() {
         .unwrap()
     };
     let capture = save();
-    let id = &capture["saved"]["id"];
+    let id = capture["saved"]["id"].as_str().unwrap();
     let selector = capture["saved"]["reference"].as_str().unwrap();
-    let expected = diff_runtime_identity("go");
-    let mut alternative = expected.clone();
+    let mut alternative = diff_runtime_identity("go");
     alternative["collector"] = json!("mise");
     let extra = json!({
         "target":"this-machine","collector":"homebrew","scope":"system","class":"development-tools",
         "name":"example-tool@1.2","slot":null,"field":"versions",
     });
-    let field = json!({"capture_id":id,"target":target,"revision":pin,"key":"compiler","observed":expected});
-    let edge = json!({
-        "capture_id":id,"target":target,"revision":pin,"key":"compiler",
-        "expected":expected,"alternative":alternative,
-    });
-    let management =
-        json!({"capture_id":id,"target":target,"revision":pin,"observed":extra,"unmanaged":true});
+    let mapping_example = include_str!("../docs/SPECIFICATION.md")
+        .split_once("#### Mapping evidence\n")
+        .unwrap()
+        .1
+        .split_once("```json\n")
+        .unwrap()
+        .1
+        .split_once("\n```")
+        .unwrap()
+        .0;
+    let mapping: Value = serde_json::from_str(&mapping_example.replace("CAPTURE_ID", id)).unwrap();
+    let edge = &mapping["alternatives"][0];
+    let management = &mapping["unmanaged"][0];
     let dependency =
         json!({"from":{"revision":pin,"key":"compiler"},"to":{"revision":pin,"key":"runtime"}});
-    let mapping = json!({"schema_revision":1,"fields":[field],"alternatives":[edge],
-        "unmanaged":[management],"dependencies":[dependency]});
     let store = root.join("state/eidetic/history");
     let inventory = diff_inventory(&store);
     let run = |mapping: &Value, format| {

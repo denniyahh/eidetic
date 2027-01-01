@@ -37,9 +37,11 @@ covered_files:
   - src/profiles/tests.rs
   - src/scan/history/compare.rs
   - src/scan/history/mod.rs
+  - src/scan/mod.rs
+  - src/scan/tools.rs
   - tests/e2e_lifecycle.rs
   - tests/phase10_properties.rs
-covered_digest: "v5:sha256:0e8ed531b5dd52f29cfe33c1d5031b28dc0e8f7250f6a42b3c95e9ef18040280"
+covered_digest: "v5:sha256:4cb73c29a3f68b53ca9272dde2ad62c339ac58e3e359d1013d7776399edef7be"
 behavior_unverified: 0
 overrides_applied: 0
 decision_coverage:
@@ -186,3 +188,8 @@ None for the scoped fixture-based CLI criteria. The documented commands run in a
 No blocking Phase 10 gaps. Keep the parallel history failure visible under issue #38.
 
 _Verified by gsd-verifier at 2027-01-01T11:02:48Z_
+
+
+## Merged implementation
+
+PR #34 merged into develop as `2e9a4de`. Its tree matches the reviewed `43922cc` commit. Claude and agy cleared that head after fixes for issues #39 and #40, and the external-review Git note records both lanes. The locked single-threaded Linux suite passed 1,219 tests with two ignored. All seven hosted checks passed after a retry of the property job. Focused tests and scoped mutations exercised the final fixes for conflicting alternatives and side-specific filters. Earlier verification evidence above remains tied to its original commit. Non-Linux runtime, scheduled CI and the cause of the previous parallel history failures remain unverified.

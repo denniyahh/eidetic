@@ -23,6 +23,8 @@ const OBSERVED_REASONS: &[&str] = &[
     "same-value",
     "known-values-differ",
     "value-withheld",
+    "ambiguous-observation",
+    "identity-withheld",
     "observation-missing",
     "value-unavailable",
     "explicit-absence",
@@ -263,6 +265,7 @@ fn compare_facts(before: &Fact, after: &Fact) -> (&'static str, &'static str) {
 impl ObservedReport {
     pub(super) fn render_text(&self) -> String {
         let mut text = self.render_facts();
+        let _ = writeln!(text, "Mapping: {}", self.intent.mapping_source);
         for (side, intent) in [
             ("Before", Some(&self.intent.before)),
             ("After", self.intent.after.as_ref()),
@@ -367,7 +370,7 @@ impl ObservedSetting {
 
     fn decode(input: &str, screen: &impl Fn(&str) -> bool) -> Result<Self, &'static str> {
         let payload = input.strip_prefix(Self::PREFIX).ok_or(INVALID_FILTER)?;
-        if payload.len() > 2048 {
+        if payload.len() > 4096 {
             return Err(INVALID_FILTER);
         }
         let setting: Self = serde_json::from_str(payload).map_err(|_| INVALID_FILTER)?;
@@ -404,6 +407,7 @@ pub(in crate::profiles) struct ObservedReport {
     before: Observation<'static>,
     after: Option<Observation<'static>>,
     coverage: Vec<RetainedScope>,
+    gaps: BTreeSet<&'static str>,
     rows: Vec<ObservedRow>,
     counts: ObservedCounts,
     reason_counts: BTreeMap<&'static str, usize>,
@@ -453,6 +457,7 @@ impl ObservedReport {
         mut facts: RetainedReport,
         mut intent: ObservedIntent,
         filters: &Filters,
+        gaps: BTreeSet<&'static str>,
     ) -> Self {
         let mut explanations = BTreeMap::<_, Vec<_>>::new();
         for row in &intent.observations {
@@ -540,6 +545,7 @@ impl ObservedReport {
             before: facts.before,
             after: facts.after,
             coverage: facts.coverage,
+            gaps,
             rows,
             counts,
             reason_counts,
@@ -551,6 +557,9 @@ impl ObservedReport {
 
     fn render_facts(&self) -> String {
         let mut text = self.coverage_text.clone();
+        for gap in &self.gaps {
+            let _ = writeln!(text, "Gap: {gap}");
+        }
         for row in &self.rows {
             let fact = &row.fact;
             let _ = writeln!(
@@ -584,4 +593,29 @@ impl ObservedReport {
         let _ = writeln!(text, "Reasons: {}", json(&self.reason_counts));
         text
     }
+}
+
+/// Scrub retained facts before constructing either the explanations or the report.
+#[cfg(target_os = "linux")]
+pub(super) fn screen_retained(
+    facts: &mut RetainedReport,
+    screen: &impl Fn(&str) -> bool,
+) -> BTreeSet<&'static str> {
+    let mut gaps = BTreeSet::new();
+    facts.rows.retain_mut(|row| {
+        if !ObservedIdentity::new(&row.key, row.field).valid(screen) {
+            gaps.insert("identity-withheld");
+            return false;
+        }
+        for fact in [&mut row.before, &mut row.after].into_iter().flatten() {
+            if let Some(reason) = evidence::retained_value_gap(fact, screen) {
+                *fact = crate::scan::history::compare::Fact::Withheld;
+                gaps.insert(reason);
+                row.verdict = Verdict::Unknown;
+                row.reason = reason;
+            }
+        }
+        true
+    });
+    gaps
 }

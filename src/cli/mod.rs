@@ -64,7 +64,7 @@ pub struct DiffInputs {
     #[arg(long, value_name = "FILE")]
     pub mapping: Option<PathBuf>,
     /// Exact declaration key or observed setting identity from the report
-    #[arg(long, value_name = "SETTING")]
+    #[arg(long, value_name = "SETTING", allow_hyphen_values = true)]
     pub setting: Option<String>,
     /// Exact reason code from a factual row or either side's explanation
     #[arg(long, value_name = "REASON")]

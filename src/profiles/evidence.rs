@@ -563,7 +563,7 @@ impl<'a> SideEvidence<'a> {
         key: &str,
         safe: &impl Fn(&str) -> bool,
     ) -> Option<&'a str> {
-        if self.invalid_dependencies {
+        if self.invalid_dependencies || validate_token(key).is_err() || !safe(key) {
             return None;
         }
         let identity = *self.keys.get(key)?.as_ref()?;
@@ -579,7 +579,7 @@ fn scalar<'a>(
     identity: &ObservedIdentity,
     safe: &impl Fn(&str) -> bool,
 ) -> Option<&'a str> {
-    if !identity.complete_slot() {
+    if !identity.complete_slot() || !identity.valid(safe) {
         return None;
     }
     let value = match fact {
@@ -594,6 +594,22 @@ fn scalar<'a>(
     };
     let value = value.as_str();
     (validate_token(value).is_ok() && safe(value)).then_some(value)
+}
+
+/// Return the public reason for a value that must be replaced by a withheld fact.
+pub(super) fn retained_value_gap(
+    fact: &Fact,
+    screen: &impl Fn(&str) -> bool,
+) -> Option<&'static str> {
+    match fact {
+        Fact::Known(Value::Versions(versions)) => match versions.as_slice() {
+            [version] if screen(version.as_str()) => None,
+            [_] => Some("value-withheld"),
+            _ => Some("ambiguous-observation"),
+        },
+        Fact::Known(Value::Label(label)) if !screen(label.as_str()) => Some("value-withheld"),
+        _ => None,
+    }
 }
 
 #[derive(Serialize)]
@@ -637,5 +653,87 @@ impl Endpoint {
             next = profile.parent.as_ref();
         }
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::records::live::SafeId;
+    use crate::sanitizer::Sanitizer;
+
+    #[test]
+    fn diff_screened_selection() {
+        let marker = ["ghp_", "Aa0123456789Bb0123456789Cc0123456789"].concat();
+        let label =
+            |value: &str| SafeId::from_retained(value.into(), IdRule::Version, &|_| true).unwrap();
+        let sanitizer = Sanitizer::new();
+        let screen = |value: &str| {
+            sanitizer
+                .scan_bytes(value.as_bytes(), Path::new("profiles/diff"))
+                .is_none()
+        };
+        let allowed = Fact::Known(Value::Versions(vec![label("1.2.0")]));
+        let private = Fact::Known(Value::Versions(vec![label(&marker)]));
+        let private_label = Fact::Known(Value::Label(label(&marker)));
+        let ambiguous = Fact::Known(Value::Versions(vec![label("1.2.0"), label("1.3.0")]));
+        let mut identity = ObservedIdentity {
+            target: LiveTarget::ThisMachine,
+            collector: Collector::Homebrew,
+            scope: LiveScope::System,
+            class: ItemClass::DevelopmentTools,
+            name: "sample-tool".into(),
+            slot: None,
+            field: RetainedField::Versions,
+        };
+        let mut evidence = SideEvidence {
+            observations: BTreeMap::from([(identity.clone(), &allowed)]),
+            fields: BTreeMap::from([(&identity, Some("compiler"))]),
+            keys: BTreeMap::from([("compiler", Some(&identity))]),
+            relationships: BTreeMap::new(),
+            alternative_keys: BTreeMap::new(),
+            managed: BTreeSet::new(),
+            management_counts: BTreeMap::new(),
+            invalid_dependencies: false,
+        };
+        assert_eq!(evidence.select_scalar("compiler", &screen), Some("1.2.0"));
+        assert_eq!(retained_value_gap(&allowed, &screen), None);
+        let allowed_label = Fact::Known(Value::Label(label("stable")));
+        assert_eq!(retained_value_gap(&allowed_label, &screen), None);
+
+        // A synthetic unchecked value proves the marker assertions can fail.
+        for fact in [&private, &private_label] {
+            evidence.observations.insert(identity.clone(), fact);
+            assert_eq!(
+                evidence.select_scalar("compiler", &|_| true),
+                Some(marker.as_str())
+            );
+            assert!(serde_json::to_string(fact).unwrap().contains(&marker));
+            assert_eq!(retained_value_gap(fact, &|_| true), None);
+            assert_eq!(retained_value_gap(fact, &screen), Some("value-withheld"));
+            assert_eq!(evidence.select_scalar("compiler", &screen), None);
+        }
+        evidence.observations.insert(identity.clone(), &ambiguous);
+        assert_eq!(
+            retained_value_gap(&ambiguous, &screen),
+            Some("ambiguous-observation")
+        );
+        assert_eq!(evidence.select_scalar("compiler", &|_| true), None);
+
+        // An otherwise eligible scalar cannot make a private identity selectable.
+        drop(evidence);
+        identity.name = marker;
+        let evidence = SideEvidence {
+            observations: BTreeMap::from([(identity.clone(), &allowed)]),
+            fields: BTreeMap::from([(&identity, Some("compiler"))]),
+            keys: BTreeMap::from([("compiler", Some(&identity))]),
+            relationships: BTreeMap::new(),
+            alternative_keys: BTreeMap::new(),
+            managed: BTreeSet::new(),
+            management_counts: BTreeMap::new(),
+            invalid_dependencies: false,
+        };
+        assert_eq!(evidence.select_scalar("compiler", &|_| true), Some("1.2.0"));
+        assert_eq!(evidence.select_scalar("compiler", &screen), None);
     }
 }

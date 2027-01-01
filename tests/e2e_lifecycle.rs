@@ -573,7 +573,7 @@ fn test_diff_cli_filters() {
                 ])),
                 preview_revision("safe", "r2", preview_ref("safe","r1"), json!([
                     {"key":"compiler","op":"set","value":"version-2"},
-                    {"key":"compiler-alt","op":"omit"}
+                    {"key":"-compiler-alt","op":"omit"}
                 ]))
             ], "targets":[]
         }),
@@ -619,6 +619,9 @@ fn test_diff_cli_filters() {
     assert!(text.contains("1 value-changed"));
     assert!(text.contains("origin safe/r1") && text.contains("origin safe/r2"));
     assert!(!text.contains("compiler-alt"));
+    let dashed_key = preview_json(run("json", &["--setting", "-compiler-alt"]));
+    assert_eq!(dashed_key["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(dashed_key["rows"][0]["key"], "-compiler-alt");
     let empty = preview_json(run(
         "json",
         &["--setting", "compiler", "--reason", "different-origin"],
@@ -2679,6 +2682,47 @@ fn test_diff_cli_compiler_pins() {
     for word in ["intentional", "drift", "vm/r1", "base/r1"] {
         assert!(text.contains(word), "missing {word}");
     }
+    // The same live identity on different targets uses different exact settings.
+    assert_ne!(matched["setting"], drift["setting"]);
+    let run_filter = |setting, reason| {
+        let mut command = diff_command(root);
+        command.args([
+            "diff",
+            left_ref,
+            right_ref,
+            "--input",
+            "intent.json",
+            "--mapping",
+            "mapping.json",
+            "--format",
+            "json",
+            "--setting",
+            setting,
+            "--reason",
+            reason,
+        ]);
+        preview_json(bounded_fixture_output(command))
+    };
+    for (exact, reason, row) in [
+        (&matched["setting"], "matches-declared-value", &matched),
+        (&drift["setting"], "contradicts-declared-value", &drift),
+    ] {
+        for setting in [exact.as_str().unwrap(), "compiler"] {
+            let selected = run_filter(setting, reason);
+            assert_eq!(selected["intent"]["observations"], json!([row]));
+            assert_eq!(selected["rows"].as_array().unwrap().len(), 1);
+            assert_eq!(selected["counts"]["unaligned"], 1);
+            assert_eq!(selected["coverage"], report["coverage"]);
+            assert_eq!(selected["intent"]["mapping_source"], "supplied-mapping");
+        }
+    }
+    let empty = run_filter(
+        matched["setting"].as_str().unwrap(),
+        "contradicts-declared-value",
+    );
+    assert_eq!(empty["rows"], json!([]));
+    assert_eq!(empty["intent"]["observations"], json!([]));
+    assert_eq!(empty["coverage"], report["coverage"]);
     write(json!([laptop_edge]));
     let removed = compare(left_ref, right_ref);
     assert_eq!(explanation(&removed, "before")["verdict"], "unknown");
@@ -2821,6 +2865,94 @@ fn test_diff_cli_private_inputs() {
     assert!(text.contains("ambiguous-observation"));
     assert!(!text.contains("1.3.0"));
     assert_eq!(diff_inventory(&stored), inventory);
+    let run = |arguments: &[&str]| {
+        let mut command = diff_command(root);
+        command.args(["diff"]).args(arguments);
+        checked(bounded_fixture_output(command))
+    };
+
+    let filtered = preview_json(run(&[
+        selector,
+        "desired",
+        "--input",
+        "intent.json",
+        "--mapping",
+        "mapping.json",
+        "--setting",
+        "compiler",
+        "--reason",
+        "ambiguous-observation",
+        "--format",
+        "json",
+    ]));
+    assert_eq!(filtered["rows"], json!([versions]));
+    assert_eq!(filtered["gaps"], report["gaps"]);
+    assert_eq!(filtered["intent"]["observations"][0]["selectable"], false);
+    assert_eq!(filtered["intent"]["mapping_source"], "supplied-mapping");
+    assert_eq!(
+        report["intent"]["before"]["entries"]["private-setting"]["state"],
+        "withheld"
+    );
+    for (args, error) in [
+        (
+            vec![selector, "desired", "--reason", marker.as_str()],
+            "diff.invalid-filter",
+        ),
+        (
+            vec![selector, "desired", "--setting", marker.as_str()],
+            "diff.invalid-filter",
+        ),
+        (
+            vec![selector, "desired", "--input", marker.as_str()],
+            "diff.invalid-path",
+        ),
+        (
+            vec![selector, "desired", "--format", marker.as_str()],
+            "diff.invalid-arguments",
+        ),
+        (vec![selector, marker.as_str()], "history.invalid-selector"),
+    ] {
+        assert_profiles_error(run(&args), error);
+    }
+    for (pointer, bad) in [
+        ("/fields/0/key", json!(marker)),
+        ("/fields/0/target/target_id", json!(marker)),
+        ("/fields/0/revision/profile_id", json!(marker)),
+        ("/fields/0/observed/name", json!(marker)),
+        (
+            "/fields/0/observed/slot",
+            json!(format!("/private/{marker}")),
+        ),
+    ] {
+        let mut invalid = mapping.clone();
+        *invalid.pointer_mut(pointer).unwrap() = bad;
+        fs::write(root.join("mapping.json"), invalid.to_string()).unwrap();
+        assert_profiles_error(
+            checked(observed_diff_with_mapping(
+                root, selector, "desired", "json",
+            )),
+            "diff.invalid-mapping",
+        );
+    }
+    let mut invalid = mapping.clone();
+    invalid["fields"][0]
+        .as_object_mut()
+        .unwrap()
+        .insert(marker.clone(), json!(marker));
+    fs::write(root.join("mapping.json"), invalid.to_string()).unwrap();
+    assert_profiles_error(
+        checked(observed_diff_with_mapping(
+            root, selector, "desired", "text",
+        )),
+        "diff.invalid-mapping",
+    );
+
+    assert_eq!(diff_inventory(&stored), inventory);
+    let body = stored
+        .join("bodies")
+        .join(format!("{}.json", saved["saved"]["id"].as_str().unwrap()));
+    fs::write(&body, format!(r#"{{"broken":"{marker}"}}"#)).unwrap();
+    assert_profiles_error(run(&[selector, "desired"]), "history.invalid");
 }
 
 #[cfg(target_os = "linux")]
@@ -2996,7 +3128,7 @@ fn test_diff_cli_relationship_evidence() {
         .iter()
         .find(|row| row["key"]["name"] == extra["name"] && row["field"] == "versions")
         .unwrap();
-    assert_eq!(versions["before"]["value"], json!(["1.2.0", "1.3.0"]));
+    assert_eq!(versions["before"], json!({"state":"withheld"}));
     assert_eq!(row(&report, &extra)["verdict"], "unknown");
     assert_eq!(row(&report, &extra)["selectable"], false);
 }

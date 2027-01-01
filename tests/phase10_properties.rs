@@ -2,6 +2,8 @@
 
 use proptest::prelude::*;
 use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
@@ -760,5 +762,182 @@ mod saved_coverage {
             prop_assert_eq!(&report["counts"]["added"], usize::from(replace_slot));
             prop_assert!(!report.to_string().contains(&secret));
         }
+    }
+}
+
+proptest! {
+    #[test]
+    fn diff_report_projection_order_intersection_and_privacy(
+        old in prop::sample::select(vec![1u16, 99]),
+        changes_value in any::<bool>(),
+        reversal in any::<bool>(),
+        selection in 0u8..4,
+        reason in 0u8..5,
+    ) {
+        // Check every generated case against the model. The installed binary
+        // only needs to run once per distinct input, even in the nightly job.
+        type Witnesses = BTreeMap<(u16, bool, u8, u8), (String, String)>;
+        thread_local! {
+            static WITNESSES: RefCell<Witnesses> = RefCell::default();
+        }
+        let marker = ["ghp_", "Aa0123456789Bb0123456789Cc0123456789"].concat();
+        let base = pin("team", "r1");
+        let before_value = format!("version-{old}");
+        let after_value = format!("version-{}", old + u16::from(changes_value));
+        let keys = ["compiler", "inherited", "private"];
+        let reason_labels = [
+            "different-declared-state", "different-origin", "same-state-and-origin", "withheld-evidence",
+        ];
+        let (structured, text) = WITNESSES.with_borrow_mut(|witnesses| {
+            witnesses.entry((old, changes_value, selection, reason)).or_insert_with(|| {
+                let fixture = Fixture::new();
+                let inherited = json!({"key":"inherited","op":"omit"});
+                let mut before = vec![
+                    json!({"key":"compiler","op":"set","value":before_value}),
+                    json!({"key":"private","op":"set","value":"public"}),
+                    inherited,
+                ];
+                let mut after = vec![
+                    json!({"key":"compiler","op":"set","value":after_value}),
+                    json!({"key":"private","op":"set","value":marker}),
+                ];
+                let write = |before: &[Value], after: &[Value], reverse| {
+                    let mut revisions = vec![
+                        revision("team", "r1", Value::Null, before),
+                        revision("team", "r2", base.clone(), after),
+                    ];
+                    if reverse {
+                        revisions.reverse();
+                    }
+                    let input = json!({"profiles":revisions,"targets":[]});
+                    assert!(input.to_string().contains(&marker));
+                    fixture.write(&input);
+                };
+                let run = |format| {
+                    let mut args = vec!["diff", "revision:team/r1", "revision:team/r2", "--input", "intent.json", "--format", format];
+                    if let Some(key) = keys.get(usize::from(selection)) {
+                        args.extend(["--setting", key]);
+                    }
+                    if let Some(reason) = reason_labels.get(usize::from(reason)) {
+                        args.extend(["--reason", reason]);
+                    }
+                    let output = fixture.run(&args);
+                    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                    assert!(output.stderr.is_empty());
+                    String::from_utf8(output.stdout).unwrap()
+                };
+                write(&before, &after, reversal);
+                let structured = run("json");
+                let text = run("text");
+                before.reverse();
+                after.reverse();
+                write(&before, &after, !reversal);
+                assert_eq!(run("json"), structured);
+                assert_eq!(run("text"), text);
+                (structured, text)
+            }).clone()
+        });
+        prop_assert!(!structured.contains(&marker) && !text.contains(&marker));
+
+        let report: Value = serde_json::from_str(&structured).unwrap();
+        let rows = report["rows"].as_array().unwrap();
+        let compiler = if !changes_value {
+            ("provenance-changed", "different-origin", format!("set {before_value} (local, origin team/r1) -> set {after_value} (local-override, origin team/r2)"))
+        } else {
+            ("value-changed", "different-declared-state", format!("set {before_value} (local, origin team/r1) -> set {after_value} (local-override, origin team/r2)"))
+        };
+        let model = [
+            compiler,
+            ("equal", "same-state-and-origin", "omitted (local, origin team/r1) -> omitted (inherited, origin team/r1)".into()),
+            ("unknown", "withheld-evidence", "set public (local, origin team/r1) -> withheld (local-override, origin team/r2)".into()),
+        ];
+        let mut totals = [0usize; 4];
+        let mut expected_reasons = BTreeMap::new();
+        let mut expected_lines = Vec::new();
+        let mut selected_rows = rows.iter();
+        for (index, (verdict, label, detail)) in model.into_iter().enumerate() {
+            if keys.get(usize::from(selection)).is_some_and(|key| *key != keys[index])
+                || reason_labels.get(usize::from(reason)).is_some_and(|reason| *reason != label)
+            {
+                continue;
+            }
+            let row = selected_rows.next().expect("the model's selected row is present");
+            prop_assert_eq!(&row["key"], keys[index]);
+            prop_assert_eq!(&row["verdict"], verdict);
+            prop_assert_eq!(&row["reason"], label);
+            if index == 0 {
+                prop_assert_eq!(&row["before"]["value"], &before_value);
+                prop_assert_eq!(&row["after"]["value"], &after_value);
+                prop_assert_eq!(&row["after"]["origin"], &pin("team", "r2"));
+            } else if index == 2 {
+                prop_assert_eq!(&row["after"]["state"], "withheld");
+                prop_assert!(row["after"].get("value").is_none());
+            }
+            totals[match verdict {
+                "equal" => 0,
+                "value-changed" => 1,
+                "provenance-changed" => 2,
+                _ => 3,
+            }] += 1;
+            *expected_reasons.entry(label).or_insert(0) += 1;
+            expected_lines.push(format!("{}: {verdict} ({label}) | {detail}", keys[index]));
+        }
+        prop_assert!(selected_rows.next().is_none());
+        let actual_lines: Vec<_> = text.lines().filter(|line| keys.iter().any(|key| line.starts_with(&format!("{key}: ")))).collect();
+        prop_assert_eq!(actual_lines, expected_lines);
+        let [equal, values, origins, unknown] = totals;
+        prop_assert_eq!(&report["counts"], &json!({
+            "equal":equal, "value_changed":values, "provenance_changed":origins, "unknown":unknown,
+        }));
+        prop_assert!(text.lines().any(|line| line == format!("Counts: {equal} equal, {values} value-changed, {origins} provenance-changed, {unknown} unknown")), "counts differ: {}", text);
+        let reasons = json!(expected_reasons);
+        prop_assert_eq!(&report["reason_counts"], &reasons);
+        let printed_reasons: Value = serde_json::from_str(text.lines().find_map(|line| line.strip_prefix("Reasons: ")).unwrap()).unwrap();
+        prop_assert_eq!(printed_reasons, reasons);
+        prop_assert_eq!(&report["gaps"], &json!(["value-withheld"]));
+        prop_assert!(text.contains("Gap: value-withheld"));
+    }
+}
+
+#[cfg(target_os = "linux")]
+proptest! {
+    #[test]
+    fn diff_report_malformed_identity_is_never_echoed(number in prop::sample::select(vec![1u16, 99]), mutation in 0u8..8) {
+        type Witnesses = BTreeMap<(u16, u8), (Output, Output)>;
+        thread_local! {
+            static WITNESSES: RefCell<Witnesses> = RefCell::default();
+        }
+        WITNESSES.with_borrow_mut(|witnesses| {
+            let (positive, rejected) = witnesses.entry((number, mutation)).or_insert_with(|| {
+                let fixture = Fixture::new();
+                fixture.write(&json!({
+                    "profiles":[revision("team","r1",Value::Null,&[])],"targets":[]
+                }));
+                let name = json!(format!("<root-1>/dir:[{number}]-\"/Cargo.toml"));
+                let valid = format!(r#"observed:{{"observed":{{"target":"this-machine","collector":"projects","scope":"project","class":"projects","name":{name},"slot":null,"field":"manifest"}},"target_id":null}}"#);
+                let run = |setting| fixture.run(&[
+                    "diff", "revision:team/r1", "revision:team/r1",
+                    "--input", "intent.json", "--setting", setting, "--format", "json",
+                ]);
+                let positive = run(&valid);
+                let invalid = match mutation {
+                    0 => valid.replace(r#""slot":null,"#, ""),
+                    1 => valid.replace(r#","target_id":null"#, ""),
+                    2 => valid.replace(r#""field":"manifest""#, r#""field":"requested""#),
+                    3 => valid.replace(r#""slot":null"#, r#""slot":null,"slot":null"#),
+                    4 => valid.replace("<root-1>", "/private-marker"),
+                    5 => valid.replace("manifest", "malformed-private-marker"),
+                    6 => format!("{valid} trailing-private-marker"),
+                    _ => format!("observed:[{name},null]"),
+                };
+                (positive, run(&invalid))
+            });
+            prop_assert!(positive.status.success(), "valid identity: {}", String::from_utf8_lossy(&positive.stderr));
+            prop_assert_eq!(rejected.status.code(), Some(2));
+            prop_assert!(rejected.stdout.is_empty());
+            let diagnostic = std::str::from_utf8(&rejected.stderr).unwrap();
+            prop_assert_eq!(diagnostic.trim(), "diff.invalid-filter");
+            Ok(())
+        })?;
     }
 }

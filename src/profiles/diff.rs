@@ -30,6 +30,14 @@ pub(super) fn compare(
     screen: &impl Fn(&str) -> bool,
 ) -> Result<DiffReport, &'static str> {
     let filters = Filters::parse(inputs, screen)?;
+    for path in [inputs.input.as_deref(), inputs.mapping.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        if !screen(&path.to_string_lossy()) {
+            return Err("diff.invalid-path");
+        }
+    }
     if [before, after].into_iter().any(saved_selector) {
         if before.starts_with("revision:")
             || before.starts_with("target:")
@@ -87,6 +95,7 @@ impl DiffReport {
 #[cfg(target_os = "linux")]
 #[derive(Serialize)]
 struct ObservedIntent {
+    mapping_source: &'static str,
     before: IntentSide,
     after: Option<IntentSide>,
     hypothetical: Option<IntentSide>,
@@ -222,7 +231,8 @@ fn compare_observed(
         .map(|pin| parse_pin(pin, &safe))
         .transpose()?;
     let second = (after != "desired" && alternate.is_none()).then_some(after);
-    let facts = read_observations(before, second)?;
+    let mut facts = read_observations(before, second)?;
+    let projection_gaps = report::screen_retained(&mut facts, screen);
     let catalog = inputs
         .input
         .as_deref()
@@ -259,11 +269,16 @@ fn compare_observed(
                 source: "unknown",
                 revision,
                 entries: BTreeMap::new(),
-                gaps: BTreeSet::new(),
+                gaps: BTreeSet::from(["historical-intent-unavailable"]),
             })
         }
     };
     let mut intent = ObservedIntent {
+        mapping_source: if inputs.mapping.is_some() {
+            "supplied-mapping"
+        } else {
+            "none"
+        },
         before: historical(&facts.before)?,
         after: facts.after.as_ref().map(historical).transpose()?,
         hypothetical: alternate
@@ -295,7 +310,7 @@ fn compare_observed(
                 &facts,
                 &mapping,
                 &dependencies,
-                &safe,
+                screen,
             ));
             intent.dependencies.push(SideDependencies {
                 side,
@@ -303,7 +318,7 @@ fn compare_observed(
             });
         }
     }
-    Ok(ObservedReport::new(facts, intent, filters))
+    Ok(ObservedReport::new(facts, intent, filters, projection_gaps))
 }
 
 #[cfg(target_os = "linux")]

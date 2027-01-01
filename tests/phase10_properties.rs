@@ -9,6 +9,44 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+#[path = "../src/profiles/tests.rs"]
+mod ci_workflow;
+
+#[cfg(target_os = "linux")]
+mod ci_coverage {
+    use super::ci_workflow::{FAILURES, SELECTIONS, run_workflow, workflow_script};
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, TestRunner};
+
+    #[test]
+    fn diff_ci_one_bad_selection_fails_the_gate() {
+        // Exercise each distinct shell trial once, independent of the generated case count.
+        let script = workflow_script();
+        let trials = SELECTIONS
+            .map(|(_, args)| FAILURES.map(|(mode, _)| run_workflow(&script, Some((args, mode)))));
+        let mut runner = TestRunner::new(Config {
+            failure_persistence: None,
+            ..Config::default()
+        });
+        runner
+            .run(
+                &(0..SELECTIONS.len(), 0..FAILURES.len()),
+                |(bad_selection, failure)| {
+                    let (code, calls) = &trials[bad_selection][failure];
+                    let expected_calls = SELECTIONS[..=bad_selection]
+                        .iter()
+                        .map(|(_, args)| *args)
+                        .collect::<Vec<_>>();
+                    prop_assert_eq!(*code, FAILURES[failure].1);
+                    prop_assert_eq!(calls, &expected_calls);
+                    Ok(())
+                },
+            )
+            .unwrap();
+    }
+}
+
 struct Fixture {
     directory: tempfile::TempDir,
     input: PathBuf,

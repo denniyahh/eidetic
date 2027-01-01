@@ -6,7 +6,7 @@ Eidetic helps developers understand, compare and reproduce development environme
 
 ## Current implementation
 
-Eidetic incorporates the Universal Development Environment (UDE) project. The command is `eidetic`, and it uses `.eidetic.toml` and `.eidetic/state.json`. A project set up when the command was called `ude` still works; see [names from before the rename](docs/SPECIFICATION.md#33-names-from-before-the-rename). The sections below describe the existing implementation and the read-only system inventory. Saved snapshots, history and cloning are proposed work.
+Eidetic incorporates the Universal Development Environment (UDE) project. The command is `eidetic`, and it uses `.eidetic.toml` and `.eidetic/state.json`. A project set up when the command was called `ude` still works; see [names from before the rename](docs/SPECIFICATION.md#33-names-from-before-the-rename). Local saved snapshots and history are available on Linux. Cloning is planned.
 
 - [Eidetic CLI and sync specification](docs/SPECIFICATION.md)
 - [Environment history and profile examples](docs/ENVIRONMENT_HISTORY.md)
@@ -78,6 +78,25 @@ The provisional format accepts caller-managed, non-secret identifiers and values
 Use the equals form for command-line identifiers that start with a dash, such as `--profile=-team`, `--revision=-r1`, or `--target=-vm`. The same syntax applies to `--base-revision=-r1` and `--proposed-revision=-r2`.
 
 The example preview shows a compiler conflict for `vm-dev/r1` and lists `dev-vm` with its exact assignment path. A valid report exits 0, including when it contains conflicts that require review. A transitive target gets path evidence and a downstream review flag. Preview has no apply action. Equal valid parent pins return an empty child list. Proposals that would introduce a cycle fail with `profiles.preview-cycle`. The combined report limit is 10,000 child entries and target path steps. An oversized report fails with `profiles.preview-too-large` and empty stdout.
+
+### Compare and selectively adopt a setting
+
+Save the JSON above as `intent.json` in a disposable directory. These commands run offline with caller-supplied, non-secret settings.
+
+```sh
+eidetic diff revision:development/r1 revision:development/r2 --input intent.json
+eidetic diff revision:development/r1 revision:development/r2 --input intent.json --format json
+eidetic profiles edit --input intent.json --operation copy --from revision:development/r2 --key compiler --profile development --revision r1 --new-revision r3 --format json
+```
+
+The comparison reports one changed value. The edit previews `clang-18` in `development/r3`, lists the conflicting override on the `vm-dev/r1` path, and shows the unchanged assignments for `laptop` and `dev-vm`. Review the report and set the shell variable `token` to the `review_token` from that preview. Then run these commands with a fresh output filename.
+
+```sh
+eidetic profiles edit --input intent.json --operation copy --from revision:development/r2 --key compiler --profile development --revision r1 --new-revision r3 --format json --save intent-reviewed.json --confirm "$token"
+eidetic profiles resolve --input intent-reviewed.json --profile development --revision r3 --format json
+```
+
+The reopened compiler is `clang-18` with origin `development/r3`. The successor file retains both original pins. A stale preview or occupied output filename returns exit 2. Review again after changing an input. The specification covers saved comparisons, exact mappings, and all four edit operations. [Semantic comparisons and selective edits](docs/SPECIFICATION.md#26-semantic-comparisons-and-selective-edits)
 
 An auditable, iterable, and bidirectionally synchronizable AI development environment system. Configures host-wide developer baselines and bootstraps zero-drift, high-assurance repositories across Linux, macOS, and Windows.
 

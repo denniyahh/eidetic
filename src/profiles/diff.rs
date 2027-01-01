@@ -310,6 +310,10 @@ fn compare_observed(
                 &facts,
                 &mapping,
                 &dependencies,
+                match side {
+                    ObservationSide::Before | ObservationSide::Hypothetical => &intent.before,
+                    ObservationSide::After => intent.after.as_ref().expect("after intent exists"),
+                },
                 screen,
             ));
             intent.dependencies.push(SideDependencies {
@@ -328,6 +332,7 @@ fn explain_observation(
     facts: &crate::scan::history::RetainedReport,
     mapping: &Mapping,
     dependencies: &DependencyEvidence,
+    historical: &IntentSide,
     safe: &impl Fn(&str) -> bool,
 ) -> Vec<Explanation> {
     let after = matches!(side, ObservationSide::After);
@@ -335,6 +340,8 @@ fn explain_observation(
         .revision
         .as_ref()
         .filter(|_| intent.source != "unknown");
+    let historically_bound =
+        historical.source == "supplied-declaration" && revision == historical.revision.as_ref();
     let evidence = mapping
         .for_observation(facts, after, revision, dependencies)
         .expect("intent side has a retained observation");
@@ -380,7 +387,8 @@ fn explain_observation(
                             .get(&(observed.collector, observed.scope))
                             .is_some_and(|scope| scope.absence_eligible);
                     let scalar = evidence.unique_scalar(observed, safe);
-                    let selectable = evidence.select_scalar(key, safe).is_some();
+                    let selectable =
+                        historically_bound && evidence.select_scalar(key, safe).is_some();
                     row.explain_field(
                         key,
                         intent.entries.get(key),

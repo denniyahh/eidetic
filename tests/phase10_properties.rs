@@ -354,6 +354,15 @@ mod saved_coverage {
     }
 
     fn capture(fixture: &Fixture, installation: &Path, target: &str, rows: &str) -> String {
+        capture_target(fixture, installation, Some(target), rows)
+    }
+
+    fn capture_target(
+        fixture: &Fixture,
+        installation: &Path,
+        target: Option<&str>,
+        rows: &str,
+    ) -> String {
         let root = fixture.directory.path();
         fs::create_dir_all(installation.join("repo")).unwrap();
         fs::create_dir_all(installation.join("app")).unwrap();
@@ -372,13 +381,12 @@ mod saved_coverage {
                 "--exclude",
                 "flatpak/user",
                 "--save",
-                "--profile-input",
-                "intent.json",
-                "--target",
-                target,
                 "--format",
                 "json",
             ]);
+        if let Some(target) = target {
+            command.args(["--profile-input", "intent.json", "--target", target]);
+        }
         let output = fixture.output(command);
         output_json(output)["saved"]["reference"]
             .as_str()
@@ -787,6 +795,66 @@ mod saved_coverage {
                 copy_observation(&fixture, &saved).status.success(),
                 selectable
             );
+        }
+    }
+
+    #[test]
+    fn issue36_hypothetical_binding_is_not_an_edit_source() {
+        let fixture = store_fixture();
+        let installation = fixture.directory.path().join("flatpak-system");
+        let set = json!({"key":"setting","op":"set","value":"1.0"});
+        fixture.write(&json!({
+            "profiles":[revision("team","r1",Value::Null,std::slice::from_ref(&set)),revision("team","r2",Value::Null,&[set])],
+            "targets":[{"target_id":"left","kind":"vm","assignment":pin("team","r1")}],
+        }));
+        deploy(&installation, APP, "stable");
+        for (target, mapped_pin, selectable) in [
+            (None, "r2", false),
+            (Some("left"), "r2", false),
+            (Some("left"), "r1", true),
+        ] {
+            let saved = capture_target(
+                &fixture,
+                &installation,
+                target,
+                &row(APP, "stable", "2.0", "origin"),
+            );
+            let mut edge = mapping_edge(&saved);
+            if target.is_none() {
+                edge["target"] = json!({"kind":"local-unassigned"});
+            }
+            edge["revision"] = pin("team", mapped_pin);
+            fs::write(
+                fixture.directory.path().join("mapping.json"),
+                json!({
+                    "schema_revision":1,"fields":[edge],
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let baseline = format!("revision:team/{mapped_pin}");
+            let report = output_json(compare_mapping(
+                &fixture,
+                &saved,
+                &baseline,
+                &["--format", "json"],
+            ));
+            let result = report["intent"]["observations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| {
+                    entry["side"] == "hypothetical" && entry["observed"] == edge["observed"]
+                })
+                .unwrap();
+            assert_eq!(result["reason"], "contradicts-declared-value");
+            assert_eq!(result["selectable"], selectable, "{target:?}/{mapped_pin}");
+            let copy = copy_observation(&fixture, &saved);
+            if selectable {
+                assert_eq!(output_json(copy)["source"]["value"], "2.0");
+            } else {
+                assert_eq!(copy.stderr, b"profiles.edit.unselectable\n");
+            }
         }
     }
 

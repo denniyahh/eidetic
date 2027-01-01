@@ -24,12 +24,12 @@ pub(super) struct Comparison<'a> {
 }
 
 #[derive(Debug, Serialize)]
-pub(super) struct Observation<'a> {
-    pub(super) id: Cow<'a, str>,
-    pub(super) captured_at: u64,
-    pub(super) target: Cow<'a, Target>,
-    pub(super) representation_version: u16,
-    pub(super) normalization_version: u16,
+pub(crate) struct Observation<'a> {
+    pub(crate) id: Cow<'a, str>,
+    pub(crate) captured_at: u64,
+    pub(crate) target: Cow<'a, Target>,
+    pub(crate) representation_version: u16,
+    pub(crate) normalization_version: u16,
 }
 
 impl<'a> From<&'a Capture> for Observation<'a> {
@@ -57,8 +57,8 @@ impl Observation<'_> {
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize)]
-pub(super) struct ObservedScope {
-    pub(super) status: CoverageStatus,
+pub(crate) struct ObservedScope {
+    pub(crate) status: CoverageStatus,
     pub(super) reasons: Vec<CoverageReason>,
 }
 
@@ -72,7 +72,7 @@ pub(super) struct ScopeComparison {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Gap {
+pub(crate) enum Gap {
     MissingScope,
     DifferentTarget,
     UnprovenPopulation,
@@ -394,21 +394,21 @@ fn fields_between(before: &LiveState, after: &LiveState) -> FieldChanges {
 #[derive(Serialize)]
 pub(crate) struct RetainedReport {
     schema_revision: u16,
-    before: Observation<'static>,
-    after: Option<Observation<'static>>,
-    coverage: Vec<RetainedScope>,
-    rows: Vec<RetainedRow>,
+    pub(crate) before: Observation<'static>,
+    pub(crate) after: Option<Observation<'static>>,
+    pub(crate) coverage: Vec<RetainedScope>,
+    pub(crate) rows: Vec<RetainedRow>,
     counts: RetainedCounts,
 }
 
 #[derive(Serialize)]
-struct RetainedScope {
+pub(crate) struct RetainedScope {
     #[serde(flatten)]
-    at: CollectorScope,
-    source: &'static str,
-    before: Option<ScopeFacts>,
-    after: Option<ScopeFacts>,
-    gap: Option<Gap>,
+    pub(crate) at: CollectorScope,
+    pub(crate) source: &'static str,
+    pub(crate) before: Option<ScopeFacts>,
+    pub(crate) after: Option<ScopeFacts>,
+    pub(crate) gap: Option<Gap>,
     coverage_changed: Option<bool>,
 }
 
@@ -447,13 +447,13 @@ impl RetainedScope {
 }
 
 #[derive(Eq, PartialEq, Serialize)]
-struct ScopeFacts {
+pub(crate) struct ScopeFacts {
     #[serde(flatten)]
-    observation: ObservedScope,
-    withheld_identities: usize,
-    withheld_values: usize,
-    duplicate_identities: usize,
-    absence_eligible: bool,
+    pub(crate) observation: ObservedScope,
+    pub(crate) withheld_identities: usize,
+    pub(crate) withheld_values: usize,
+    pub(crate) duplicate_identities: usize,
+    pub(crate) absence_eligible: bool,
 }
 
 impl ScopeFacts {
@@ -475,19 +475,19 @@ impl ScopeFacts {
 }
 
 #[derive(Serialize)]
-struct RetainedRow {
-    key: LiveKey,
-    source: &'static str,
-    field: RetainedField,
-    before: Option<Fact>,
-    after: Option<Fact>,
-    verdict: Verdict,
-    reason: &'static str,
+pub(crate) struct RetainedRow {
+    pub(crate) key: LiveKey,
+    pub(crate) source: &'static str,
+    pub(crate) field: RetainedField,
+    pub(crate) before: Option<Fact>,
+    pub(crate) after: Option<Fact>,
+    pub(crate) verdict: Verdict,
+    pub(crate) reason: &'static str,
 }
 
 #[derive(Clone, Copy, Ord, PartialOrd, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-enum RetainedField {
+pub(crate) enum RetainedField {
     Presence,
     Manifest,
     Versions,
@@ -501,7 +501,7 @@ enum RetainedField {
 
 #[derive(Eq, PartialEq, Serialize)]
 #[serde(tag = "state", content = "value", rename_all = "kebab-case")]
-enum Fact {
+pub(crate) enum Fact {
     Known(Value),
     Unknown,
     Withheld,
@@ -509,7 +509,7 @@ enum Fact {
 
 #[derive(Eq, PartialEq, Serialize)]
 #[serde(untagged)]
-enum Value {
+pub(crate) enum Value {
     Present(bool),
     Presence(PresenceKind),
     Label(SafeId),
@@ -598,7 +598,7 @@ fn retained_fields(state: Option<&LiveState>) -> Vec<(RetainedField, Fact)> {
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "kebab-case")]
-enum Verdict {
+pub(crate) enum Verdict {
     Equal,
     Changed,
     Added,

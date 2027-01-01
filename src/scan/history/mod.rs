@@ -1,7 +1,7 @@
 //! Local, opt-in observation history. No collector output crosses this boundary
 //! until projection has screened it.
 mod codec;
-mod compare;
+pub(crate) mod compare;
 mod report;
 mod store;
 #[cfg(test)]
@@ -40,7 +40,7 @@ fn decode_document<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, &'
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-enum Target {
+pub(crate) enum Target {
     LocalUnassigned {},
     Declared {
         target_id: String,

@@ -18055,8 +18055,15 @@ fn profiles_edit_help(root: &Path) -> String {
 fn test_profiles_edit_cli_observation() {
     use serde_json::{Value, json};
 
-    let fixture = scan_host();
+    let fixture = scan_root();
     let root = fixture.path();
+    let directory = format!("rustup/toolchains/{DIFF_TOOLCHAIN}/bin");
+    scan_fake(
+        root,
+        &directory,
+        "rustc",
+        &scan_print("rustc 1.90.0 (0000000 2026-01-01)"),
+    );
     let help = profiles_edit_help(root);
     assert!(
         help.contains("--mapping") && help.contains("baseline:NAME") && help.contains("id:ID"),
@@ -18070,28 +18077,14 @@ fn test_profiles_edit_cli_observation() {
         {"key":"runtime","op":"set","value":"enabled"}
     ]);
     write_preview_fixture(root, &declaration);
-    let capture: Value = serde_json::from_str(&scan_stdout(
-        root,
-        &[
-            "--include",
-            "rustup",
-            "--save",
-            "--profile-input",
-            "intent.json",
-            "--target",
-            "workstation",
-            "--format",
-            "json",
-        ],
-    ))
-    .unwrap();
+    let capture = save_diff_runtime(root, "workstation");
     let selector = capture["saved"]["reference"].as_str().unwrap();
     let baseline = history_baseline(root, "reviewed", selector);
     assert!(baseline.status.success(), "{}", outputs(&baseline));
     let target = json!({"kind":"declared","target_id":"workstation",
         "profile_id":"base","revision_id":"r1"});
     let field = json!({"capture_id":capture["saved"]["id"],"target":target,
-        "revision":pin,"key":"compiler","observed":diff_runtime_identity("go")});
+        "revision":pin,"key":"compiler","observed":diff_runtime_identity(DIFF_TOOLCHAIN)});
     let edge = json!({"from":{"revision":pin,"key":"compiler"},
         "to":{"revision":pin,"key":"runtime"}});
     let mapping = json!({"schema_revision":1,"fields":[field],"dependencies":[edge]});
@@ -18114,19 +18107,32 @@ fn test_profiles_edit_cli_observation() {
         );
         output
     };
+    let mut missing = profiles_edit_command(root, "copy", "base", "r1");
+    missing.args(["--from", selector, "--format", "json"]);
+    assert_profiles_error(
+        bounded_fixture_output(missing),
+        "profiles.edit.mapping-required",
+    );
     let report = preview_json(run(selector, &mapping, "json"));
     assert_eq!(
         preview_json(run("baseline:reviewed", &mapping, "json")),
         report
     );
     assert_eq!(report["source"]["capture_id"], capture["saved"]["id"]);
-    assert_eq!(report["source"]["value"], "1.25.1");
+    assert_eq!(report["source"]["value"], "1.90.0");
     assert_eq!(report["before"]["effective"]["origin"], pin);
     assert_eq!(
         report["after"]["effective"]["origin"],
         preview_ref("base", "next")
     );
     assert_eq!(report["dependencies"]["state"], "known");
+    let text = run(selector, &mapping, "text");
+    assert!(text.status.success(), "{}", outputs(&text));
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains(&format!(
+        "Capture: {selector} at target workstation (supplied-mapping)"
+    )));
+    assert!(text.contains("requires base/r1 runtime: set enabled (origin base/r1)"));
 
     let mut changed = mapping.clone();
     changed["dependencies"] = json!([]);

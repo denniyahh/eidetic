@@ -4,18 +4,18 @@ milestone: v0.1
 milestone_name: Discovery and Version Control
 current_phase: 10
 current_phase_name: Semantic diffs and profile editing
-status: planned
-stopped_at: Phase 10 context gathered
-last_updated: "2027-01-01T03:46:08.824Z"
-last_activity: 2026-12-30
-last_activity_desc: Phase 09 complete, transitioned to Phase 10
-state_head: bfd946a2ca67b8d1ab75b750efa0d60458fdff51
+status: executing
+stopped_at: Phase 10 plan 01 integrated and tested
+last_updated: "2027-01-01T05:00:46.620Z"
+last_activity: 2027-01-01
+last_activity_desc: Verified 10-01 on Linux
+state_head: 0fef412ff2166c09f15118b360412975d5343117
 progress:
   total_phases: 9
   completed_phases: 5
   total_plans: 35
-  completed_plans: 27
-  percent: 56
+  completed_plans: 28
+  percent: 57
 ---
 
 # Project State
@@ -30,11 +30,11 @@ See [PROJECT.md](PROJECT.md), updated 2026-12-30, and the [milestone strategy](M
 
 ## Current Position
 
-Phase: 10 (Semantic diffs and profile editing) — READY TO EXECUTE
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-30 — Phase 09 complete, transitioned to Phase 10
-Progress: [████████████████████] 27/27 plans ([██████░░░░] 56% of phases)
+Phase: 10 — Semantic diffs and profile editing
+Plan: 02 of 08
+Status: In progress
+Last activity: 2027-01-01 — Verified 10-01 on Linux
+Progress: [████████████████░░░░] 28/35 plans ([██████░░░░] 57% of phases)
 
 ## Decisions
 
@@ -159,6 +159,7 @@ Progress: [████████████████████] 27/27 p
 - [Phase 10]: Add eidetic diff and eidetic profiles edit with versioned JSON, preview by default and explicit save to a new declaration file — Operator selected additive commands to preserve existing commands and formats.
 - [Phase 10]: Allow an optional versioned mapping file for diff and profiles edit covering exact fields, alternative providers, unmanaged items and dependencies — Operator requires missing evidence to stay unknown. Opaque keys cannot establish identity.
 - [Phase 10]: [auto] Use eight sequential waves — Each plan extends shared lifecycle tests and builds on checked comparison or editing behavior.
+- [Phase 10]: [auto] Reject unsafe assigned pins with a fixed diagnostic — Both exact revisions need to be safe to display.
 
 ### Quick Tasks Completed
 
@@ -168,9 +169,9 @@ Progress: [████████████████████] 27/27 p
 
 ## Session Continuity
 
-Last session: 2026-12-31T22:18:45.819Z
-Stopped at: Phase 10 context gathered
-Resume file: .planning/phases/10-semantic-diffs-and-profile-editing/10-CONTEXT.md
+Last session: 2027-01-01T05:00:11.791Z
+Stopped at: Phase 10 plan 01 integrated and tested
+Resume file: .planning/phases/10-semantic-diffs-and-profile-editing/10-02-PLAN.md
 
 PR #21 prepared the TypeSafe fixtures before Phase 09. [Phase 09 verification](phases/09-snapshots-and-history/09-VERIFICATION.md) records all eight plans at the verified implementation head.
 

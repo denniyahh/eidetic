@@ -625,11 +625,11 @@ pub(super) fn retained(
     if !can_compare_retained(&before.projection, &other.projection) {
         return Err(INCOMPATIBLE);
     }
-    let scopes: BTreeMap<_, _> =
-        scope_comparisons(before, other, before.capture.target == other.capture.target)
-            .into_iter()
-            .map(|(at, scope)| (at, RetainedScope::new(scope, before, after)))
-            .collect();
+    let same_target = before.capture.target.stable_id() == other.capture.target.stable_id();
+    let scopes: BTreeMap<_, _> = scope_comparisons(before, other, same_target)
+        .into_iter()
+        .map(|(at, scope)| (at, RetainedScope::new(scope, before, after)))
+        .collect();
     let mut rows = Vec::new();
     let is_pair = after.is_some();
     let new_items = after

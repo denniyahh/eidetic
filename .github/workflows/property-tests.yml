@@ -160,8 +160,8 @@ jobs:
             fi
           }
 
-          run_selection diff-properties --test phase10_properties -- --test-threads=1 diff_
-          run_selection edit-properties --test phase10_properties -- --test-threads=1 edit_
+          run_selection diff-properties --test phase10_properties -- --test-threads=1 property_diff_
+          run_selection edit-properties --test phase10_properties -- --test-threads=1 property_edit_
           run_selection diff-cli --test e2e_lifecycle -- --test-threads=1 test_diff_cli_
           run_selection edit-cli --test e2e_lifecycle -- --test-threads=1 test_profiles_edit_cli_
           run_selection screened-selection --bin eidetic -- --test-threads=1 diff_screened_selection

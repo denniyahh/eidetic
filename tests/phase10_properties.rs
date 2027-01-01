@@ -9,44 +9,6 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-#[cfg(target_os = "linux")]
-#[path = "../src/profiles/tests.rs"]
-mod ci_workflow;
-
-#[cfg(target_os = "linux")]
-mod ci_coverage {
-    use super::ci_workflow::{FAILURES, SELECTIONS, run_workflow, workflow_script};
-    use proptest::prelude::*;
-    use proptest::test_runner::{Config, TestRunner};
-
-    #[test]
-    fn diff_ci_one_bad_selection_fails_the_gate() {
-        // Exercise each distinct shell trial once, independent of the generated case count.
-        let script = workflow_script();
-        let trials = SELECTIONS
-            .map(|(_, args)| FAILURES.map(|(mode, _)| run_workflow(&script, Some((args, mode)))));
-        let mut runner = TestRunner::new(Config {
-            failure_persistence: None,
-            ..Config::default()
-        });
-        runner
-            .run(
-                &(0..SELECTIONS.len(), 0..FAILURES.len()),
-                |(bad_selection, failure)| {
-                    let (code, calls) = &trials[bad_selection][failure];
-                    let expected_calls = SELECTIONS[..=bad_selection]
-                        .iter()
-                        .map(|(_, args)| *args)
-                        .collect::<Vec<_>>();
-                    prop_assert_eq!(*code, FAILURES[failure].1);
-                    prop_assert_eq!(calls, &expected_calls);
-                    Ok(())
-                },
-            )
-            .unwrap();
-    }
-}
-
 struct Fixture {
     directory: tempfile::TempDir,
     input: PathBuf,
@@ -185,7 +147,7 @@ proptest! {
     })]
 
     #[test]
-    fn diff_declared_order_and_reversal(
+    fn property_diff_declared_order_and_reversal(
         generated in prop::collection::btree_map(0u8..48, (any::<u16>(), any::<bool>(), any::<u16>()), 1..20),
         extra_parent in any::<bool>(),
     ) {
@@ -274,7 +236,7 @@ proptest! {
     }
 
     #[test]
-    fn diff_declared_invalid_ancestry(length in 2usize..20, cycle in any::<bool>()) {
+    fn property_diff_declared_invalid_ancestry(length in 2usize..20, cycle in any::<bool>()) {
         let fixture = Fixture::new();
         let mut chain = Vec::new();
         for id in 0..length {
@@ -292,7 +254,7 @@ proptest! {
     }
 
     #[test]
-    fn diff_declared_withheld_value_verdict(both_withheld in any::<bool>()) {
+    fn property_diff_declared_withheld_value_verdict(both_withheld in any::<bool>()) {
         let blocked = ["ghp_", "Aa0123456789Bb0123456789Cc0123456789"].concat();
         let other = if both_withheld { blocked.as_str() } else { "safe-value" };
         let fixture = Fixture::new();
@@ -354,6 +316,15 @@ mod saved_coverage {
     }
 
     fn capture(fixture: &Fixture, installation: &Path, target: &str, rows: &str) -> String {
+        capture_target(fixture, installation, Some(target), rows)
+    }
+
+    fn capture_target(
+        fixture: &Fixture,
+        installation: &Path,
+        target: Option<&str>,
+        rows: &str,
+    ) -> String {
         let root = fixture.directory.path();
         fs::create_dir_all(installation.join("repo")).unwrap();
         fs::create_dir_all(installation.join("app")).unwrap();
@@ -372,13 +343,12 @@ mod saved_coverage {
                 "--exclude",
                 "flatpak/user",
                 "--save",
-                "--profile-input",
-                "intent.json",
-                "--target",
-                target,
                 "--format",
                 "json",
             ]);
+        if let Some(target) = target {
+            command.args(["--profile-input", "intent.json", "--target", target]);
+        }
         let output = fixture.output(command);
         output_json(output)["saved"]["reference"]
             .as_str()
@@ -456,6 +426,458 @@ mod saved_coverage {
             .iter()
             .find(|row| &row["observed"] == identity)
             .unwrap()
+    }
+
+    fn compare_mapping(fixture: &Fixture, saved: &str, baseline: &str, extra: &[&str]) -> Output {
+        let mut args = vec![
+            "diff",
+            saved,
+            baseline,
+            "--input",
+            "intent.json",
+            "--mapping",
+            "mapping.json",
+        ];
+        args.extend_from_slice(extra);
+        fixture.run(&args)
+    }
+
+    fn copy_observation(fixture: &Fixture, saved: &str) -> Output {
+        fixture.run(&[
+            "profiles",
+            "edit",
+            "--operation",
+            "copy",
+            "--from",
+            saved,
+            "--key",
+            "setting",
+            "--profile",
+            "team",
+            "--revision",
+            "r1",
+            "--new-revision",
+            "next",
+            "--input",
+            "intent.json",
+            "--mapping",
+            "mapping.json",
+            "--format",
+            "json",
+        ])
+    }
+
+    #[test]
+    fn issue36_duplicate_scope_cannot_certify_scalar() {
+        let fixture = store_fixture();
+        let installation = fixture.directory.path().join("flatpak-system");
+        declare_mapping_settings(&fixture);
+        deploy(&installation, APP, "stable");
+        let original = row(APP, "stable", "1.0", "origin");
+        let competing = row(APP, "stable", "2.0", "origin");
+        let mut review_token = None;
+        for (rows, duplicate) in [
+            (original.clone(), false),
+            (original.clone() + &competing, true),
+            (competing + &original, true),
+        ] {
+            let saved = capture(&fixture, &installation, "left", &rows);
+            let edge = mapping_edge(&saved);
+            let report = output_json(mapped(
+                &fixture,
+                &saved,
+                &json!({
+                    "schema_revision":1, "fields":[edge],
+                })
+                .to_string(),
+            ));
+            assert_eq!(
+                system_scope(&report)["before"]["duplicate_identities"],
+                usize::from(duplicate)
+            );
+            let result = explanation(&report, &edge["observed"]);
+            assert_eq!(result["selectable"], !duplicate);
+            let reason = if duplicate {
+                "observation-unavailable"
+            } else {
+                "matches-declared-value"
+            };
+            assert_eq!(result["reason"], reason);
+            let text = compare_mapping(&fixture, &saved, "desired", &[]);
+            assert!(text.status.success());
+            assert!(String::from_utf8(text.stdout).unwrap().contains(reason));
+            let copy = copy_observation(&fixture, &saved);
+            if duplicate {
+                assert_eq!(copy.status.code(), Some(2));
+                assert_eq!(copy.stderr, b"profiles.edit.unselectable\n");
+                assert!(copy.stdout.is_empty());
+                let token: &str = review_token.as_deref().unwrap();
+                let save = fixture.run(&[
+                    "profiles",
+                    "edit",
+                    "--operation",
+                    "copy",
+                    "--from",
+                    &saved,
+                    "--key",
+                    "setting",
+                    "--profile",
+                    "team",
+                    "--revision",
+                    "r1",
+                    "--new-revision",
+                    "next",
+                    "--input",
+                    "intent.json",
+                    "--mapping",
+                    "mapping.json",
+                    "--save",
+                    "rejected.json",
+                    "--confirm",
+                    token,
+                ]);
+                assert_eq!(save.stderr, b"profiles.edit.unselectable\n");
+                assert!(!fixture.directory.path().join("rejected.json").exists());
+            } else {
+                let preview = output_json(copy);
+                assert_eq!(preview["source"]["value"], "1.0");
+                let token = preview["review_token"].as_str().unwrap();
+                review_token = Some(token.to_owned());
+                let save = fixture.run(&[
+                    "profiles",
+                    "edit",
+                    "--operation",
+                    "copy",
+                    "--from",
+                    &saved,
+                    "--key",
+                    "setting",
+                    "--profile",
+                    "team",
+                    "--revision",
+                    "r1",
+                    "--new-revision",
+                    "next",
+                    "--input",
+                    "intent.json",
+                    "--mapping",
+                    "mapping.json",
+                    "--save",
+                    "accepted.json",
+                    "--confirm",
+                    token,
+                    "--format",
+                    "json",
+                ]);
+                assert_eq!(output_json(save)["status"], "published");
+            }
+        }
+    }
+
+    #[test]
+    fn issue36_absence_requires_identity_membership() {
+        let fixture = store_fixture();
+        declare_mapping_settings(&fixture);
+        let root = fixture.directory.path();
+        fs::write(root.join("home/.customrc"), "").unwrap();
+        fs::create_dir(root.join("home/work")).unwrap();
+        fs::write(root.join("home/work/Cargo.toml"), "").unwrap();
+        fs::create_dir(root.join("home/scanned")).unwrap();
+        let scan = fixture.run(&[
+            "scan",
+            "--include",
+            "config",
+            "--include",
+            "projects",
+            "--root",
+            "home/scanned",
+            "--save",
+            "--profile-input",
+            "intent.json",
+            "--target",
+            "left",
+            "--format",
+            "json",
+        ]);
+        let scan = output_json(scan);
+        let saved = scan["saved"]["reference"].as_str().unwrap();
+        let full = output_json(fixture.run(&["diff", saved, "desired", "--format", "json"]));
+        for collector in ["config", "projects"] {
+            let coverage = full["coverage"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|scope| scope["collector"] == collector)
+                .unwrap();
+            assert_eq!(coverage["before"]["absence_eligible"], true, "{collector}");
+        }
+        for (collector, scope, class, name, reason) in [
+            (
+                "config",
+                "user",
+                "configuration",
+                "~/.bashrc",
+                "required-observation-absent",
+            ),
+            (
+                "config",
+                "user",
+                "configuration",
+                "~/.customrc",
+                "observation-unavailable",
+            ),
+            (
+                "projects",
+                "project",
+                "projects",
+                "~/work/Cargo.toml",
+                "observation-unavailable",
+            ),
+        ] {
+            let mut edge = mapping_edge(saved);
+            edge["observed"] = json!({"target":"this-machine", "collector":collector,
+                "scope":scope, "class":class, "name":name, "slot":null, "field":"presence"});
+            let report = output_json(mapped(
+                &fixture,
+                saved,
+                &json!({
+                    "schema_revision":1, "fields":[edge],
+                })
+                .to_string(),
+            ));
+            assert_eq!(
+                explanation(&report, &edge["observed"])["reason"],
+                reason,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn issue36_repin_preserves_fact_alignment() {
+        let fixture = store_fixture();
+        let installation = fixture.directory.path().join("flatpak-system");
+        deploy(&installation, APP, "stable");
+        let before = capture(
+            &fixture,
+            &installation,
+            "left",
+            &row(APP, "stable", "1.0", "origin"),
+        );
+        fixture.write(&json!({
+            "profiles":[revision("team","r2",Value::Null,&[])],
+            "targets":[
+                {"target_id":"left","kind":"vm","assignment":pin("team","r2")},
+                {"target_id":"right","kind":"vm","assignment":pin("team","r2")},
+            ],
+        }));
+        let equal = capture(
+            &fixture,
+            &installation,
+            "left",
+            &row(APP, "stable", "1.0", "origin"),
+        );
+        let changed = capture(
+            &fixture,
+            &installation,
+            "left",
+            &row(APP, "stable", "2.0", "origin"),
+        );
+        let other = capture(
+            &fixture,
+            &installation,
+            "right",
+            &row(APP, "stable", "2.0", "origin"),
+        );
+        fs::remove_file(active(&installation, APP, "stable")).unwrap();
+        let gone = capture(&fixture, &installation, "left", "");
+        for (saved, verdict, field) in [
+            (equal, "equal", "versions"),
+            (changed, "changed", "versions"),
+            (other, "unaligned", "versions"),
+            (gone, "removed", "presence"),
+        ] {
+            let report = diff(&fixture, &before, &saved);
+            assert_eq!(report["before"]["target"]["revision_id"], "r1");
+            assert_eq!(report["after"]["target"]["revision_id"], "r2");
+            assert!(
+                report["rows"].as_array().unwrap().iter().any(|fact| {
+                    fact["key"]["name"] == APP
+                        && fact["field"] == field
+                        && fact["verdict"] == verdict
+                }),
+                "{verdict}: {}",
+                report["rows"]
+            );
+        }
+    }
+
+    #[test]
+    fn issue36_drift_is_independent_of_adoption() {
+        let fixture = store_fixture();
+        let installation = fixture.directory.path().join("flatpak-system");
+        let set = |key| json!({"key":key,"op":"set","value":"1.0"});
+        fixture.write(&json!({
+            "profiles":[revision("team","r1",Value::Null,&[set("setting"),set("from"),set("to")])],
+            "targets":[{"target_id":"left","kind":"vm","assignment":pin("team","r1")}],
+        }));
+        deploy(&installation, APP, "stable");
+        let endpoint = |key| json!({"revision":pin("team","r1"),"key":key});
+        let duplicate = json!({"from":endpoint("from"),"to":endpoint("to")});
+        for (version, invalid_dependencies, reason, selectable) in [
+            ("2.0", false, "contradicts-declared-value", true),
+            ("2.0+vendor", false, "contradicts-declared-value", false),
+            ("2.0:vendor", false, "contradicts-declared-value", false),
+            ("1.0", true, "matches-declared-value", false),
+        ] {
+            let saved = capture(
+                &fixture,
+                &installation,
+                "left",
+                &row(APP, "stable", version, "origin"),
+            );
+            let edge = mapping_edge(&saved);
+            let dependencies = if invalid_dependencies {
+                vec![&duplicate, &duplicate]
+            } else {
+                vec![]
+            };
+            let report = output_json(mapped(
+                &fixture,
+                &saved,
+                &json!({
+                    "schema_revision":1, "fields":[edge], "dependencies":dependencies,
+                })
+                .to_string(),
+            ));
+            let result = explanation(&report, &edge["observed"]);
+            assert_eq!(result["reason"], reason, "{version}");
+            assert_eq!(result["selectable"], selectable, "{version}");
+            assert_eq!(
+                copy_observation(&fixture, &saved).status.success(),
+                selectable
+            );
+        }
+    }
+
+    #[test]
+    fn issue36_hypothetical_binding_is_not_an_edit_source() {
+        let fixture = store_fixture();
+        let installation = fixture.directory.path().join("flatpak-system");
+        let set = json!({"key":"setting","op":"set","value":"1.0"});
+        fixture.write(&json!({
+            "profiles":[revision("team","r1",Value::Null,std::slice::from_ref(&set)),revision("team","r2",Value::Null,&[set])],
+            "targets":[{"target_id":"left","kind":"vm","assignment":pin("team","r1")}],
+        }));
+        deploy(&installation, APP, "stable");
+        for (target, mapped_pin, selectable) in [
+            (None, "r2", false),
+            (Some("left"), "r2", false),
+            (Some("left"), "r1", true),
+        ] {
+            let saved = capture_target(
+                &fixture,
+                &installation,
+                target,
+                &row(APP, "stable", "2.0", "origin"),
+            );
+            let mut edge = mapping_edge(&saved);
+            if target.is_none() {
+                edge["target"] = json!({"kind":"local-unassigned"});
+            }
+            edge["revision"] = pin("team", mapped_pin);
+            fs::write(
+                fixture.directory.path().join("mapping.json"),
+                json!({
+                    "schema_revision":1,"fields":[edge],
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let baseline = format!("revision:team/{mapped_pin}");
+            let report = output_json(compare_mapping(
+                &fixture,
+                &saved,
+                &baseline,
+                &["--format", "json"],
+            ));
+            let result = report["intent"]["observations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| {
+                    entry["side"] == "hypothetical" && entry["observed"] == edge["observed"]
+                })
+                .unwrap();
+            assert_eq!(result["reason"], "contradicts-declared-value");
+            assert_eq!(result["selectable"], selectable, "{target:?}/{mapped_pin}");
+            let copy = copy_observation(&fixture, &saved);
+            if selectable {
+                assert_eq!(output_json(copy)["source"]["value"], "2.0");
+            } else {
+                assert_eq!(copy.stderr, b"profiles.edit.unselectable\n");
+            }
+        }
+    }
+
+    #[test]
+    fn issue36_ambiguous_mapping_survives_key_filtering() {
+        let fixture = store_fixture();
+        let installation = fixture.directory.path().join("flatpak-system");
+        declare_mapping_settings(&fixture);
+        deploy(&installation, APP, "stable");
+        let saved = capture(
+            &fixture,
+            &installation,
+            "left",
+            &row(APP, "stable", "2.0", "origin"),
+        );
+        let edge = mapping_edge(&saved);
+        for competing_keys in [false, true] {
+            let mut conflict = edge.clone();
+            if competing_keys {
+                conflict["key"] = json!("competing");
+            } else {
+                conflict["observed"]["field"] = json!("origin");
+            }
+            let unfiltered = output_json(mapped(
+                &fixture,
+                &saved,
+                &json!({
+                    "schema_revision":1,"fields":[edge,conflict],
+                })
+                .to_string(),
+            ));
+            assert_eq!(
+                explanation(&unfiltered, &edge["observed"])["reason"],
+                "mapping-ambiguous"
+            );
+            for (key, expected) in [
+                ("setting", if competing_keys { 1 } else { 2 }),
+                ("competing", usize::from(competing_keys)),
+                ("unrelated", 0),
+            ] {
+                let args = ["--setting", key, "--reason", "mapping-ambiguous"];
+                let mut json_args = args.to_vec();
+                json_args.extend_from_slice(&["--format", "json"]);
+                let report = output_json(compare_mapping(&fixture, &saved, "desired", &json_args));
+                assert_eq!(report["rows"].as_array().unwrap().len(), expected, "{key}");
+                assert_eq!(
+                    report["intent"]["observations"].as_array().unwrap().len(),
+                    expected
+                );
+                assert_eq!(report["counts"]["unaligned"], expected);
+                for row in report["intent"]["observations"].as_array().unwrap() {
+                    assert_eq!(row["reason"], "mapping-ambiguous");
+                    assert!(row.get("declaration_key").is_none());
+                    assert_eq!(row["selectable"], false);
+                }
+                let text = compare_mapping(&fixture, &saved, "desired", &args);
+                assert!(text.status.success());
+                let text = String::from_utf8(text.stdout).unwrap();
+                assert_eq!(text.contains("mapping-ambiguous"), expected > 0);
+            }
+        }
     }
 
     #[test]
@@ -581,7 +1003,7 @@ mod saved_coverage {
         })]
 
         #[test]
-        fn diff_pin_exact_profile_and_supplied_contents(
+        fn property_diff_pin_exact_profile_and_supplied_contents(
             original in 100u32..200,
             changed in 200u32..300,
             has_pin in any::<bool>(),
@@ -616,7 +1038,7 @@ mod saved_coverage {
         }
 
         #[test]
-        fn diff_mapping_competing_fields_and_order(
+        fn property_diff_mapping_competing_fields_and_order(
             variant in 0u8..7,
             version in 2u16..200,
         ) {
@@ -659,12 +1081,16 @@ mod saved_coverage {
             let result = explanation(&first, observed);
             prop_assert_eq!(&result["selectable"], variant == 0);
             prop_assert_eq!(&result["verdict"], if variant == 0 { "drift" } else { "unknown" });
+            if matches!(variant, 2..=5) {
+                prop_assert_eq!(&result["reason"], "mapping-ambiguous");
+                prop_assert!(result.get("declaration_key").is_none());
+            }
         }
 
         #[test]
-        fn edit_evidence_uses_the_same_unique_scalar_as_diff(
+        fn property_edit_evidence_uses_the_same_unique_scalar_as_diff(
             number in 2u16..200,
-            variant in 0u8..10,
+            variant in 0u8..11,
         ) {
             let fixture = store_fixture();
             let installation = fixture.directory.path().join("flatpak-system");
@@ -715,6 +1141,11 @@ mod saved_coverage {
                     current = capture(&fixture, &installation, "left", &capture_rows(&version));
                     vec![edge.clone()]
                 }
+                9 => {
+                    let conflicting = capture_rows(&version) + &capture_rows("1.0");
+                    current = capture(&fixture, &installation, "left", &conflicting);
+                    vec![mapping_edge(&current)]
+                }
                 _ => {
                     fixture.write(&json!({"profiles":[
                         revision("team","r1",Value::Null,&[json!({"key":"setting","op":"omit"})])
@@ -723,14 +1154,19 @@ mod saved_coverage {
                 }
             };
             let report = output_json(mapped(&fixture, &current, &map(fields).to_string()));
-            prop_assert_eq!(&explanation(&report, &edge["observed"])["selectable"], false);
+            let entry = explanation(&report, &edge["observed"]);
+            prop_assert_eq!(&entry["selectable"], false);
+            if matches!(variant, 6 | 7) {
+                prop_assert_eq!(&entry["verdict"], "drift");
+                prop_assert_eq!(&entry["reason"], "contradicts-declared-value");
+            }
             let rejected = apply(&current);
             prop_assert_eq!(rejected.status.code(), Some(2));
             prop_assert!(rejected.stdout.is_empty());
         }
 
         #[test]
-        fn edit_evidence_dependency_paths_are_directed_and_require_a_witness(
+        fn property_edit_evidence_dependency_paths_are_directed_and_require_a_witness(
             number in 2u16..200,
             variant in 0u8..5,
         ) {
@@ -792,7 +1228,7 @@ mod saved_coverage {
         }
 
         #[test]
-        fn diff_mapping_screened_dependency_key(suffix in 0u8..10) {
+        fn property_diff_mapping_screened_dependency_key(suffix in 0u8..10) {
             let fixture = store_fixture();
             let installation = fixture.directory.path().join("flatpak-system");
             declare_mapping_settings(&fixture);
@@ -814,7 +1250,7 @@ mod saved_coverage {
         }
 
         #[test]
-        fn diff_mapping_scope_proof_for_desired_absence(partial in any::<bool>()) {
+        fn property_diff_mapping_scope_proof_for_desired_absence(partial in any::<bool>()) {
             let fixture = store_fixture();
             let installation = fixture.directory.path().join("flatpak-system");
             declare_mapping_settings(&fixture);
@@ -833,7 +1269,7 @@ mod saved_coverage {
         }
 
         #[test]
-        fn diff_coverage_absent_side(
+        fn property_diff_coverage_absent_side(
             different_target in any::<bool>(),
             different_population in any::<bool>(),
             partial in any::<bool>(),
@@ -849,6 +1285,10 @@ mod saved_coverage {
                 deploy(&other, "org.example.Unlisted", "stable");
             }
             let target = if different_target { "right" } else { "left" };
+            fixture.write(&json!({
+                "profiles":[revision("team","r2",Value::Null,&[])],
+                "targets":[{"target_id":target,"kind":"vm","assignment":pin("team","r2")}],
+            }));
             let second = capture(&fixture, &other, target, "");
             let forward = diff(&fixture, &first, &second);
             let reverse = diff(&fixture, &second, &first);
@@ -873,7 +1313,7 @@ mod saved_coverage {
         }
 
         #[test]
-        fn diff_coverage_parallel_slots_and_fields(
+        fn property_diff_coverage_parallel_slots_and_fields(
             new_version in 1u16..200,
             origin_state in 0u8..3,
             replace_slot in any::<bool>(),
@@ -935,7 +1375,7 @@ mod saved_coverage {
 
 proptest! {
     #[test]
-    fn diff_report_projection_order_intersection_and_privacy(
+    fn property_diff_report_projection_order_intersection_and_privacy(
         old in prop::sample::select(vec![1u16, 99]),
         changes_value in any::<bool>(),
         reversal in any::<bool>(),
@@ -1070,7 +1510,7 @@ proptest! {
 #[cfg(target_os = "linux")]
 proptest! {
     #[test]
-    fn diff_report_malformed_identity_is_never_echoed(number in prop::sample::select(vec![1u16, 99]), mutation in 0u8..8) {
+    fn property_diff_report_malformed_identity_is_never_echoed(number in prop::sample::select(vec![1u16, 99]), mutation in 0u8..8) {
         type Witnesses = BTreeMap<(u16, u8), (Output, Output)>;
         thread_local! {
             static WITNESSES: RefCell<Witnesses> = RefCell::default();
@@ -1152,9 +1592,87 @@ fn edit_declaration(profiles: Vec<Value>, assignment: Value, history: Value, lab
     json!({"profiles":profiles,"targets":[target]})
 }
 
+#[test]
+fn issue36_copy_source_shares_edit_budget() {
+    let destination = revision(
+        "team",
+        "r1",
+        Value::Null,
+        &[json!({"key":"setting","op":"set","value":"old"})],
+    );
+    let mut entries: Vec<_> = (0..9_994)
+        .map(|i| json!({"key":format!("other-{i}"),"op":"omit"}))
+        .collect();
+    let selected = json!({"key":"setting","op":"set","value":"new"});
+    let request = edit::EditRequest {
+        operation: edit::EditOperation::Copy,
+        from: Some("revision:source/r1"),
+        mapping: None,
+        key: "setting",
+        profile: "team",
+        revision: "r1",
+        new_revision: "next",
+    };
+    let input = |entries: &[Value]| {
+        json!({"profiles":[
+            destination,
+            revision("source","r1",Value::Null,entries),
+        ]})
+    };
+    entries.push(selected);
+    assert!(prepared_edit(&input(&entries[1..]), &request).is_ok());
+    assert!(prepared_edit(&input(&entries), &request).is_ok());
+    entries.insert(0, json!({"key":"overflow","op":"omit"}));
+    assert_eq!(
+        prepared_edit(&input(&entries), &request).err(),
+        Some("profiles.preview-too-large")
+    );
+}
+
 proptest! {
     #[test]
-    fn edit_local_round_trip_preserves_vectors(
+    fn property_edit_copy_source_charges_each_path_step(depth in 0usize..8, width in 0usize..8) {
+        let set = json!({"key":"setting","op":"set","value":"new"});
+        let mut profiles = vec![
+            revision("team", "r1", Value::Null, &[]),
+            revision("source", "r0", Value::Null, &[set]),
+        ];
+        let entries: Vec<_> = (0..width)
+            .map(|index| json!({"key":format!("other-{index}"),"op":"omit"}))
+            .collect();
+        for step in 1..=depth {
+            profiles.push(revision(
+                "source", &format!("r{step}"), pin("source", &format!("r{}", step - 1)), &entries,
+            ));
+        }
+        let from = format!("revision:source/r{depth}");
+        let request = edit::EditRequest {
+            operation: edit::EditOperation::Copy, from: Some(&from), mapping: None,
+            key: "setting", profile: "team", revision: "r1", new_revision: "next",
+        };
+        let declaration = serde_json::to_vec(&json!({"profiles":profiles})).unwrap();
+        // Source root and selected entry cost two units. Each intervening
+        // step costs one plus its entries, and the successor costs two.
+        let required = 4 + depth * (1 + width);
+        for (available, succeeds) in [(required - 1, false), (required, true)] {
+            let input = input::parse_declaration(&declaration).unwrap();
+            let result = edit::prepare(input, &request, &|_| true, |_, _, remaining| {
+                *remaining = available;
+                Ok(edit::Review::default())
+            });
+            if succeeds {
+                let preview = serde_json::to_value(result.unwrap().preview).unwrap();
+                prop_assert_eq!(&preview["source"]["origin"], &pin("source", "r0"));
+            } else {
+                prop_assert_eq!(result.err(), Some("profiles.preview-too-large"));
+            }
+        }
+    }
+}
+
+proptest! {
+    #[test]
+    fn property_edit_local_round_trip_preserves_vectors(
         unrelated in prop::collection::vec(any::<Option<u16>>(), 1..20),
         selected_local in prop::option::of(any::<bool>()),
         inherited in prop::option::of(any::<bool>()),
@@ -1229,7 +1747,7 @@ proptest! {
     }
 
     #[test]
-    fn edit_local_single_edge_cycle_is_rejected(depth in 1usize..10, back_edge in any::<usize>()) {
+    fn property_edit_local_single_edge_cycle_is_rejected(depth in 1usize..10, back_edge in any::<usize>()) {
         let mut profiles = vec![json!({"profile_id":"base","revision_id":"r0","entries":[]})];
         for index in 1..=depth {
             let id = format!("r{index}");
@@ -1250,7 +1768,7 @@ proptest! {
 
 proptest! {
     #[test]
-    fn edit_ancestry_promotion_follows_exact_pin_path(
+    fn property_edit_ancestry_promotion_follows_exact_pin_path(
         depth in 2usize..10,
         ancestor in any::<usize>(),
         source_value in any::<u16>(),
@@ -1308,6 +1826,17 @@ proptest! {
         };
 
         check(&input, &request)?;
+        let mut inherited = input.clone();
+        let profiles = inherited["profiles"].as_array_mut().unwrap();
+        let leaf = profiles.iter().position(|item| item["profile_id"] == names[depth] && item["revision_id"] == "r1").unwrap();
+        profiles[leaf]["entries"] = json!([]);
+        let parent = profiles.iter_mut().find(|item| item["profile_id"] == names[depth - 1] && item["revision_id"] == "r1").unwrap();
+        parent["entries"].as_array_mut().unwrap().push(selected.clone());
+        prop_assert_eq!(prepared_edit(&inherited, &request).err(), Some("profiles.edit.unselectable"));
+        request.operation = EditOperation::Copy;
+        let (_, copied) = prepared_edit(&inherited, &request).unwrap();
+        prop_assert_eq!(&copied["source"]["origin"], &pin(&names[depth - 1], "r1"));
+        request.operation = EditOperation::Promote;
         request.revision = "r0";
         prop_assert_eq!(prepared_edit(&input, &request).err(), Some("profiles.edit.not-ancestor"));
 
@@ -1334,7 +1863,7 @@ proptest! {
     #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
 
     #[test]
-    fn edit_impact_branches_distinguish_omission_and_absence(
+    fn property_edit_impact_branches_distinguish_omission_and_absence(
         depth in 1usize..10,
         matching_override in any::<bool>(),
         reverse in any::<bool>(),
@@ -1407,7 +1936,7 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 8, failure_persistence: None, ..ProptestConfig::default() })]
 
     #[test]
-    fn edit_impact_origin_only_changes_follow_inheritance(suffix in any::<u16>()) {
+    fn property_edit_impact_origin_only_changes_follow_inheritance(suffix in any::<u16>()) {
         let value = json!({"key":"compiler","op":"set","value":format!("v{suffix}")});
         let set = std::slice::from_ref(&value);
         let root = pin("root","r1");
@@ -1432,7 +1961,7 @@ proptest! {
     }
 
     #[test]
-    fn edit_impact_charges_wide_children_before_allocating_reports(
+    fn property_edit_impact_charges_wide_children_before_allocating_reports(
         width in 85usize..=95,
     ) {
         let per_child = 9_995 / width;
@@ -1461,7 +1990,7 @@ proptest! {
     }
 
     #[test]
-    fn edit_impact_charges_deep_paths_before_copying_them(depth in 134usize..=139) {
+    fn property_edit_impact_charges_deep_paths_before_copying_them(depth in 134usize..=139) {
         let mut profiles = vec![revision("root", "r1", Value::Null, &[])];
         let mut parent = pin("root", "r1");
         for index in 0..depth {
@@ -1490,7 +2019,7 @@ proptest! {
 
 proptest! {
     #[test]
-    fn edit_preserve_review_binding_and_repeated_edits(nonce in any::<u32>()) {
+    fn property_edit_preserve_review_binding_and_repeated_edits(nonce in any::<u32>()) {
         use edit::{EditOperation, EditRequest};
 
         let base = pin("base", "r1");
@@ -1556,7 +2085,7 @@ mod save;
 
 proptest! {
     #[test]
-    fn edit_publish_fresh_or_occupied(
+    fn property_edit_publish_fresh_or_occupied(
         winner in prop::collection::vec(any::<u8>(), 0..64),
         collision in 0..3u8,
         value in any::<u16>(),

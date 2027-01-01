@@ -357,13 +357,19 @@ mod tests {
         assert_eq!(code, 0);
         assert_eq!(calls, SELECTIONS.map(|(_, args)| args));
 
-        let first = SELECTIONS[0].1;
-        for (mode, expected) in FAILURES {
-            let (code, calls) = run_workflow(&script, Some((first, mode)));
-            assert_eq!(code, expected, "CI did not reject {mode}");
-            assert_eq!(calls, [first], "a later result must not mask {mode}");
+        for (index, (selection, args)) in SELECTIONS.iter().enumerate() {
+            let prefix: Vec<_> = SELECTIONS[..=index].iter().map(|(_, args)| *args).collect();
+            for (mode, expected) in FAILURES {
+                let (code, calls) = run_workflow(&script, Some((args, mode)));
+                assert_eq!(code, expected, "{selection} did not reject {mode}");
+                assert_eq!(
+                    calls, prefix,
+                    "a later result must not mask {selection} {mode}"
+                );
+            }
         }
 
+        let first = SELECTIONS[0].1;
         for (guard, disabled, bad_mode) in [
             ("[1-9][0-9]* passed;", "[0-9]+ passed;", "empty"),
             ("set -o pipefail", "", "failure"),

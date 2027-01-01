@@ -308,9 +308,21 @@ impl Mapping {
                         .map(|fact| (ObservedIdentity::new(&row.key, row.field), fact))
                 })
                 .collect(),
+            duplicate_scopes: report
+                .coverage
+                .iter()
+                .filter(|scope| {
+                    let facts = if after { &scope.after } else { &scope.before };
+                    facts
+                        .as_ref()
+                        .is_some_and(|facts| facts.duplicate_identities != 0)
+                })
+                .map(|scope| (scope.at.collector, scope.at.scope))
+                .collect(),
             fields: BTreeMap::new(),
             keys: BTreeMap::new(),
             relationships: BTreeMap::new(),
+            relationship_keys: BTreeMap::new(),
             alternative_keys: BTreeMap::new(),
             managed: BTreeSet::new(),
             management_counts: BTreeMap::new(),
@@ -322,8 +334,8 @@ impl Mapping {
                 evidence
                     .fields
                     .entry(&edge.observed)
-                    .and_modify(|key| *key = None)
-                    .or_insert(Some(edge.key.as_str()));
+                    .or_default()
+                    .push(&edge.key);
                 evidence
                     .keys
                     .entry(edge.key.as_str())
@@ -340,6 +352,13 @@ impl Mapping {
                     .alternative_keys
                     .entry(edge.key.as_str())
                     .or_default() += 1;
+                for identity in [&edge.expected, &edge.alternative] {
+                    evidence
+                        .relationship_keys
+                        .entry(identity)
+                        .or_default()
+                        .push(&edge.key);
+                }
                 evidence.add(&edge.expected, Relation::Expected(edge));
                 evidence.add(&edge.alternative, Relation::Alternative(edge));
             }
@@ -437,9 +456,11 @@ pub(super) enum Binding<'a> {
 
 pub(in crate::profiles) struct SideEvidence<'a> {
     observations: BTreeMap<ObservedIdentity, &'a Fact>,
-    fields: BTreeMap<&'a ObservedIdentity, Option<&'a str>>,
+    duplicate_scopes: BTreeSet<(Collector, LiveScope)>,
+    fields: BTreeMap<&'a ObservedIdentity, Vec<&'a str>>,
     keys: BTreeMap<&'a str, Option<&'a ObservedIdentity>>,
     relationships: BTreeMap<&'a ObservedIdentity, Relation<'a>>,
+    relationship_keys: BTreeMap<&'a ObservedIdentity, Vec<&'a str>>,
     alternative_keys: BTreeMap<&'a str, usize>,
     managed: BTreeSet<Component<'a>>,
     management_counts: BTreeMap<Component<'a>, usize>,
@@ -463,11 +484,22 @@ impl<'a> SideEvidence<'a> {
         )
     }
 
-    pub(super) fn explicitly_absent_or_missing(&self, identity: &ObservedIdentity) -> bool {
-        matches!(
-            self.presence(identity),
-            None | Some(Fact::Known(Value::Presence(PresenceKind::Absent)))
-        )
+    pub(super) fn proves_absence(&self, identity: &ObservedIdentity) -> bool {
+        if !identity.complete_slot() {
+            return false;
+        }
+        match self.presence(identity) {
+            // The retained decoder checks fixed-path records against the
+            // same label lists the collectors use.
+            Some(Fact::Known(Value::Presence(PresenceKind::Absent))) => true,
+            // Complete project searches only cover selected roots and
+            // supported manifests within the search limits.
+            None => !matches!(
+                identity.collector,
+                Collector::Config | Collector::Directories | Collector::Projects
+            ),
+            _ => false,
+        }
     }
 
     pub(super) fn fact(&self, identity: &ObservedIdentity) -> Option<&'a Fact> {
@@ -488,10 +520,20 @@ impl<'a> SideEvidence<'a> {
         }
     }
 
+    pub(super) fn competing_keys(&self, observation: &ObservedIdentity) -> BTreeSet<String> {
+        self.fields
+            .get(observation)
+            .into_iter()
+            .chain(self.relationship_keys.get(observation))
+            .flatten()
+            .map(|key| (*key).to_owned())
+            .collect()
+    }
+
     fn field_key(&self, observation: &ObservedIdentity) -> Result<Option<&'a str>, ()> {
-        match self.fields.get(observation) {
+        match self.fields.get(observation).map(Vec::as_slice) {
             None => Ok(None),
-            Some(Some(key)) if self.keys[key] == Some(observation) => Ok(Some(key)),
+            Some([key]) if self.keys[key] == Some(observation) => Ok(Some(key)),
             Some(_) => Err(()),
         }
     }
@@ -525,8 +567,8 @@ impl<'a> SideEvidence<'a> {
             return Err(());
         }
         let observed = self
-            .fact(&edge.alternative)
-            .and_then(|fact| scalar(fact, &edge.alternative, safe));
+            .unique_scalar(&edge.alternative, safe)
+            .filter(|value| validate_token(value).is_ok());
         if observed.is_some() && self.is_present(&edge.expected) {
             return Err(());
         }
@@ -583,6 +625,25 @@ impl<'a> SideEvidence<'a> {
         if !matches!(self.binding(identity, safe), Binding::Field(_)) {
             return None;
         }
+        self.unique_scalar(identity, safe)
+            .filter(|value| validate_token(value).is_ok())
+    }
+
+    /// Read a safe scalar independently of edit eligibility. The caller has
+    /// already checked that the supplied mapping applies to this identity.
+    pub(super) fn unique_scalar(
+        &self,
+        identity: &ObservedIdentity,
+        safe: &impl Fn(&str) -> bool,
+    ) -> Option<&'a str> {
+        // Retention counts conflicts by scope and does not preserve which key
+        // had competing rows. A retained singleton cannot prove uniqueness there.
+        if self
+            .duplicate_scopes
+            .contains(&(identity.collector, identity.scope))
+        {
+            return None;
+        }
         scalar(self.fact(identity)?, identity, safe)
     }
 }
@@ -606,7 +667,7 @@ fn scalar<'a>(
         _ => return None,
     };
     let value = value.as_str();
-    (validate_token(value).is_ok() && safe(value)).then_some(value)
+    safe(value).then_some(value)
 }
 
 /// Return the public reason for a value that must be replaced by a withheld fact.
@@ -891,9 +952,11 @@ mod tests {
         };
         let mut evidence = SideEvidence {
             observations: BTreeMap::from([(identity.clone(), &allowed)]),
-            fields: BTreeMap::from([(&identity, Some("compiler"))]),
+            duplicate_scopes: BTreeSet::new(),
+            fields: BTreeMap::from([(&identity, vec!["compiler"])]),
             keys: BTreeMap::from([("compiler", Some(&identity))]),
             relationships: BTreeMap::new(),
+            relationship_keys: BTreeMap::new(),
             alternative_keys: BTreeMap::new(),
             managed: BTreeSet::new(),
             management_counts: BTreeMap::new(),
@@ -928,9 +991,11 @@ mod tests {
         identity.name = marker;
         let evidence = SideEvidence {
             observations: BTreeMap::from([(identity.clone(), &allowed)]),
-            fields: BTreeMap::from([(&identity, Some("compiler"))]),
+            duplicate_scopes: BTreeSet::new(),
+            fields: BTreeMap::from([(&identity, vec!["compiler"])]),
             keys: BTreeMap::from([("compiler", Some(&identity))]),
             relationships: BTreeMap::new(),
+            relationship_keys: BTreeMap::new(),
             alternative_keys: BTreeMap::new(),
             managed: BTreeSet::new(),
             management_counts: BTreeMap::new(),

@@ -153,6 +153,8 @@ struct Explanation {
     selectable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     declaration_key: Option<String>,
+    #[serde(skip)]
+    competing_keys: BTreeSet<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     origin: Option<RevisionRef>,
 }
@@ -310,6 +312,10 @@ fn compare_observed(
                 &facts,
                 &mapping,
                 &dependencies,
+                match side {
+                    ObservationSide::Before | ObservationSide::Hypothetical => &intent.before,
+                    ObservationSide::After => intent.after.as_ref().expect("after intent exists"),
+                },
                 screen,
             ));
             intent.dependencies.push(SideDependencies {
@@ -328,6 +334,7 @@ fn explain_observation(
     facts: &crate::scan::history::RetainedReport,
     mapping: &Mapping,
     dependencies: &DependencyEvidence,
+    historical: &IntentSide,
     safe: &impl Fn(&str) -> bool,
 ) -> Vec<Explanation> {
     let after = matches!(side, ObservationSide::After);
@@ -335,6 +342,8 @@ fn explain_observation(
         .revision
         .as_ref()
         .filter(|_| intent.source != "unknown");
+    let historically_bound =
+        historical.source == "supplied-declaration" && revision == historical.revision.as_ref();
     let evidence = mapping
         .for_observation(facts, after, revision, dependencies)
         .expect("intent side has a retained observation");
@@ -367,6 +376,7 @@ fn explain_observation(
                 reason: IntentReason::HistoricalIntentUnavailable,
                 selectable: false,
                 declaration_key: None,
+                competing_keys: BTreeSet::new(),
                 origin: None,
             };
             if revision.is_none() {
@@ -375,13 +385,20 @@ fn explain_observation(
             let binding = evidence.binding(observed, safe);
             match binding {
                 Binding::Field(key) => {
-                    let proven_absent = observed.complete_slot()
-                        && evidence.explicitly_absent_or_missing(observed)
+                    let proven_absent = evidence.proves_absence(observed)
                         && absence
                             .get(&(observed.collector, observed.scope))
                             .is_some_and(|scope| scope.absence_eligible);
-                    let scalar = evidence.select_scalar(key, safe);
-                    row.explain_field(key, intent.entries.get(key), scalar, proven_absent);
+                    let scalar = evidence.unique_scalar(observed, safe);
+                    let selectable =
+                        historically_bound && evidence.select_scalar(key, safe).is_some();
+                    row.explain_field(
+                        key,
+                        intent.entries.get(key),
+                        scalar,
+                        proven_absent,
+                        selectable,
+                    );
                 }
                 Binding::ExpectedAlternative(key) | Binding::Alternative(key) => {
                     row.source = EvidenceSource::SuppliedMapping;
@@ -407,6 +424,7 @@ fn explain_observation(
                 Binding::Ambiguous => {
                     row.source = EvidenceSource::SuppliedMapping;
                     row.reason = IntentReason::MappingAmbiguous;
+                    row.competing_keys = evidence.competing_keys(observed);
                 }
             }
             row
@@ -422,6 +440,7 @@ impl Explanation {
         entry: Option<&Fact>,
         scalar: Option<&str>,
         proven_absent: bool,
+        selectable: bool,
     ) {
         self.source = EvidenceSource::SuppliedMapping;
         self.declaration_key = Some(key.into());
@@ -432,7 +451,7 @@ impl Explanation {
                 Some(&detail.origin),
             ),
             Some(Fact::Set { value, detail }) => {
-                self.selectable = scalar.is_some();
+                self.selectable = selectable;
                 let (verdict, reason) = match scalar {
                     Some(observed) if observed == value => (
                         IntentVerdict::Intentional,

@@ -62,7 +62,7 @@ The operator chose additive `eidetic diff` and `eidetic profiles edit` commands 
 
 Build the factual comparison and local revision editor around the existing readers. Resolve each side once. Carry the capture ID, captured target and exact revision separately from the observed values. The saved target contains `target_id`, `profile_id` and `revision_id` or `LocalUnassigned {}`. The item digest excludes the pin, coverage and population. Keep the declaration used for explanation visibly attributed as supplied evidence. [VERIFIED: src/scan/history/mod.rs:39-56,85-98] [VERIFIED: docs/SPECIFICATION.md:339-350]
 
-**Primary recommendation** Make explicit evidence the only bridge between profile keys and collector facts. A declaration can say `"key": "compiler"` with `"value": "clang-17"`. A retained compiler can instead be a named toolchain with a vector of versions. Do not infer the provider, field, active version, ownership or version translation from those strings. Get the mapping contract in Open Questions approved before locking the associated public input. The comparison, privacy and successor algorithms can be planned independently. [VERIFIED: README.md:38-54] [VERIFIED: src/scan/tools.rs:406-432,562-579] [VERIFIED: 10-CONTEXT.md:25-45]
+**Primary recommendation** Make explicit evidence the only bridge between profile keys and collector facts. A declaration can say `"key": "compiler"` with `"value": "clang-17"`. A retained compiler can instead be a named toolchain with a vector of versions. Do not infer the provider, field, active version, ownership or version translation from those strings. D-09 approves an optional versioned mapping file for both commands. Keep missing evidence unknown. [VERIFIED: README.md:38-54] [VERIFIED: src/scan/tools.rs:406-432,562-579] [VERIFIED: 10-CONTEXT.md:25-46]
 
 ## Architectural Responsibility Map
 
@@ -200,7 +200,7 @@ Phase 9 already supplies immutable checked observations and a factual comparison
 
 ## Assumptions Log
 
-No assumed package, runtime compatibility or historical authenticity claims. The additional public input choice remains a proposal. [VERIFIED: 10-CONTEXT.md:21-21,43-45]
+No assumed package, runtime compatibility or historical authenticity claims. D-09 records the operator's approval of the optional mapping file for exact fields, alternatives, unmanaged items and dependencies. [VERIFIED: 10-CONTEXT.md:21-21,43-46]
 
 ## Resolved research question
 
@@ -258,4 +258,4 @@ Apply the relevant [OWASP ASVS categories](https://cheatsheetseries.owasp.org/In
 
 ## Metadata
 
-Research date 2026-12-31. Recheck before 2027-01-30 or whenever input contracts change. MEDIUM for public integration pending the mapping choice. Repository definitions and tests are cited directly above. No runtime correctness claim is made for the proposed commands. [VERIFIED: .planning/STATE.md:158-159]
+Research date 2026-12-31. Recheck before 2027-01-30 or whenever input contracts change. The operator approved the additive commands in D-08 and the optional versioned mapping file in D-09. Public integration remains untested. Repository definitions and tests are cited directly above. [VERIFIED: .planning/STATE.md:158-160]

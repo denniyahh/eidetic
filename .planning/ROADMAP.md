@@ -137,7 +137,32 @@ PRD acceptance coverage — A4, A5.
 2. Select, promote, revert or omit individual settings with impact previews. Preserve historical observations and unrelated overrides.
 
 PRD acceptance coverage — A3, A5, A6, A7, A9.
-**Plans**: TBD
+**Plans**: 8 plans
+
+Plans:
+**Wave 1**
+- [ ] 10-01-PLAN.md — Compare exact profile revisions and target assignments with origins
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 10-02-PLAN.md — Compare saved observations with coverage and population checks
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 10-03-PLAN.md — Explain historical intent through exact supplied mappings
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 10-04-PLAN.md — Filter screened reports and verify text and JSON agreement
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 10-05-PLAN.md — Preview copy, revert, omit and promotion to a fresh revision
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 10-06-PLAN.md — Select observed values and preview dependencies and linked conflicts
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [ ] 10-07-PLAN.md — Confirm the exact proposal and save exclusively to a new file
+
+**Wave 8** *(blocked on Wave 7 completion)*
+- [ ] 10-08-PLAN.md — Exercise the documented journey and require independent CI checks
 
 ### Phase 11: Optional monitoring and reconciliation
 
@@ -184,7 +209,7 @@ PRD acceptance coverage — A1–A10.
 | 7. Canonical representation and privacy | 3/3 | Complete    | 2026-12-23 |
 | 8. System discovery | 10/10 | Complete    | 2026-12-25 |
 | 9. Snapshots and history | 8/8 | Complete    | 2026-12-30 |
-| 10. Semantic diffs and profile editing | 0/0 | Not started | - |
+| 10. Semantic diffs and profile editing | 0/8 | Not started | - |
 | 11. Optional monitoring and reconciliation | 0/0 | Not started | - |
 | 12. Platform resolution and clone previews | 0/0 | Not started | - |
 | 13. Multi-machine acceptance | 0/0 | Not started | - |

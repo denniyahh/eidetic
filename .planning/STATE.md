@@ -4,16 +4,16 @@ milestone: v0.1
 milestone_name: Discovery and Version Control
 current_phase: 10
 current_phase_name: Semantic diffs and profile editing
-status: planning
+status: planned
 stopped_at: Phase 10 context gathered
-last_updated: "2027-01-01T03:26:30.687Z"
+last_updated: "2027-01-01T03:46:08.824Z"
 last_activity: 2026-12-30
 last_activity_desc: Phase 09 complete, transitioned to Phase 10
-state_head: 565ff74adaa9feb719fd7203b8b76ede5c282082
+state_head: bfd946a2ca67b8d1ab75b750efa0d60458fdff51
 progress:
   total_phases: 9
   completed_phases: 5
-  total_plans: 27
+  total_plans: 35
   completed_plans: 27
   percent: 56
 ---
@@ -30,9 +30,9 @@ See [PROJECT.md](PROJECT.md), updated 2026-12-30, and the [milestone strategy](M
 
 ## Current Position
 
-Phase: 10 — Semantic diffs and profile editing
+Phase: 10 (Semantic diffs and profile editing) — READY TO EXECUTE
 Plan: Not started
-Status: Ready to plan
+Status: Ready to execute
 Last activity: 2026-12-30 — Phase 09 complete, transitioned to Phase 10
 Progress: [████████████████████] 27/27 plans ([██████░░░░] 56% of phases)
 
@@ -158,6 +158,7 @@ Progress: [████████████████████] 27/27 p
 - [Phase 10]: [auto] D-01 to D-07 use exact evidence, screened reports and selective successor edits — Preserve history and unrelated overrides when evidence is incomplete.
 - [Phase 10]: Add eidetic diff and eidetic profiles edit with versioned JSON, preview by default and explicit save to a new declaration file — Operator selected additive commands to preserve existing commands and formats.
 - [Phase 10]: Allow an optional versioned mapping file for diff and profiles edit covering exact fields, alternative providers, unmanaged items and dependencies — Operator requires missing evidence to stay unknown. Opaque keys cannot establish identity.
+- [Phase 10]: [auto] Use eight sequential waves — Each plan extends shared lifecycle tests and builds on checked comparison or editing behavior.
 
 ### Quick Tasks Completed
 

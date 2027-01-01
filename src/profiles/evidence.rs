@@ -520,6 +520,22 @@ impl<'a> SideEvidence<'a> {
         }
     }
 
+    fn no_provider_evidence(&self, identity: &ObservedIdentity) -> bool {
+        if self
+            .duplicate_scopes
+            .contains(&(identity.collector, identity.scope))
+        {
+            return false;
+        }
+        match self.presence(identity) {
+            None => self.fact(identity).is_none(),
+            Some(Fact::Known(Value::Present(false) | Value::Presence(PresenceKind::Absent))) => {
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn competing_keys(&self, observation: &ObservedIdentity) -> BTreeSet<String> {
         self.fields
             .get(observation)
@@ -563,16 +579,20 @@ impl<'a> SideEvidence<'a> {
             || edge.expected.component() == edge.alternative.component()
             || edge.expected.field != edge.alternative.field
             || !edge.expected.complete_slot()
+            || !edge.alternative.complete_slot()
         {
             return Err(());
         }
-        let observed = self
-            .unique_scalar(&edge.alternative, safe)
-            .filter(|value| validate_token(value).is_ok());
-        if observed.is_some() && self.is_present(&edge.expected) {
+        if self.no_provider_evidence(&edge.alternative) {
+            return Ok(false);
+        }
+        if !self.is_present(&edge.alternative)
+            || !self.no_provider_evidence(&edge.expected)
+            || self.unique_scalar(&edge.alternative, safe).is_none()
+        {
             return Err(());
         }
-        Ok(observed.is_some())
+        Ok(true)
     }
 
     pub(super) fn binding(

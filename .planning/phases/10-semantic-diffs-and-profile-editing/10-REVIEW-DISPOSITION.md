@@ -3,65 +3,80 @@ phase: 10
 review: 10-REVIEW.md
 titles: json
 findings:
+  - id: CR-08
+    severity: critical
+    disposition: fixed
+    title: "An ambiguous or uncopyable alternative silently becomes a missing provider"
+  - id: CR-09
+    severity: critical
+    disposition: fixed
+    title: "Single-runtime probes still certify absence for names they never checked"
+  - id: CR-10
+    severity: critical
+    disposition: fixed
+    title: "Dependency validation can still make a selectable observation impossible to copy"
   - id: CR-01
     severity: critical
-    disposition: open
+    disposition: fixed
     title: "A conflicting retained version can be adopted as a unique value"
   - id: CR-02
     severity: critical
-    disposition: open
+    disposition: fixed
     title: "Unobserved paths outside the scan can be reported as drift"
   - id: CR-03
     severity: critical
-    disposition: open
+    disposition: fixed
     title: "A changed profile pin suppresses changes on the same target"
   - id: CR-04
     severity: critical
-    disposition: open
+    disposition: fixed
     title: "Adoption restrictions erase supported drift explanations"
   - id: CR-05
     severity: critical
-    disposition: open
+    disposition: fixed
     title: "Hypothetical mappings can advertise an impossible copy"
   - id: CR-06
     severity: critical
-    disposition: open
+    disposition: fixed
     title: "Filtering by declaration key hides its mapping conflict"
   - id: CR-07
     severity: critical
-    disposition: open
+    disposition: fixed
     title: "Promotion accepts a value the selected descendant never set"
   - id: WR-01
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "Declared copy does not charge source evaluation to the shared budget"
   - id: WR-02
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "CI can count ordinary tests as generated property coverage"
   - id: WR-03
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "The CI guard test runs every failure case but checks a random subset"
-open: 10
-total: 10
-recorded: 2027-01-01T09:38:24.149Z
+open: 0
+total: 13
+recorded: 2027-01-01T10:33:08.599Z
 ---
 
 # Phase 10: Code Review Disposition
 
 | Finding | Severity | Disposition | Source |
 |---------|----------|-------------|--------|
-| CR-01 | critical | open | - |
-| CR-02 | critical | open | - |
-| CR-03 | critical | open | - |
-| CR-04 | critical | open | - |
-| CR-05 | critical | open | - |
-| CR-06 | critical | open | - |
-| CR-07 | critical | open | - |
-| WR-01 | warning | open | - |
-| WR-02 | warning | open | - |
-| WR-03 | warning | open | - |
+| CR-08 | critical | fixed | 10-REVIEW-FIX.md |
+| CR-09 | critical | fixed | 10-REVIEW-FIX.md |
+| CR-10 | critical | fixed | 10-REVIEW-FIX.md |
+| CR-01 | critical | fixed | 10-REVIEW-FIX.md (not in the current review) |
+| CR-02 | critical | fixed | 10-REVIEW-FIX.md (not in the current review) |
+| CR-03 | critical | fixed | 10-REVIEW-FIX.md (not in the current review) |
+| CR-04 | critical | fixed | 10-REVIEW-FIX.md (not in the current review) |
+| CR-05 | critical | fixed | 10-REVIEW-FIX.md (not in the current review) |
+| CR-06 | critical | fixed | 10-REVIEW-FIX.md (not in the current review) |
+| CR-07 | critical | fixed | 10-REVIEW-FIX.md (not in the current review) |
+| WR-01 | warning | fixed | 10-REVIEW-FIX.md (not in the current review) |
+| WR-02 | warning | fixed | 10-REVIEW-FIX.md (not in the current review) |
+| WR-03 | warning | fixed | 10-REVIEW-FIX.md (not in the current review) |
 
 Dispositions: `open` (recorded, not yet triaged), `fixed`, `skipped`, `deferred`.
 Set `deferred` by hand and put the reason in the Source cell; both are preserved. A `|` in the reason is kept as prose and escaped on the next run.

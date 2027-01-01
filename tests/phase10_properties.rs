@@ -411,6 +411,41 @@ mod saved_coverage {
         })]
 
         #[test]
+        fn diff_pin_exact_profile_and_supplied_contents(
+            original in 100u32..200,
+            changed in 200u32..300,
+            has_pin in any::<bool>(),
+        ) {
+            let fixture = store_fixture();
+            let installation = fixture.directory.path().join("flatpak-system");
+            deploy(&installation, APP, "stable");
+            let saved = capture(&fixture, &installation, "left", &row(APP, "stable", "1.0", "origin"));
+            let value = |number: u32| json!({"key":"compiler","op":"set","value":number.to_string()});
+            let mut profiles = vec![revision("other", "r1", Value::Null, &[value(original)])];
+            if has_pin {
+                profiles.push(revision("team", "r1", Value::Null, &[value(changed)]));
+            }
+            fixture.write(&json!({
+                "profiles": profiles,
+                "targets": [{"target_id":"left","kind":"vm","assignment":pin("other","r1")}],
+            }));
+            let report = output_json(fixture.run(&[
+                "diff", &saved, "desired", "--input", "intent.json", "--format", "json",
+            ]));
+            prop_assert_eq!(&report["before"]["target"]["profile_id"], "team");
+            prop_assert!(!report["rows"].as_array().unwrap().is_empty());
+            let intent = &report["intent"]["before"];
+            if has_pin {
+                prop_assert_eq!(&intent["revision"], &pin("team", "r1"));
+                prop_assert_eq!(&intent["entries"]["compiler"]["value"], &json!(changed.to_string()));
+                prop_assert_eq!(&intent["source"], "supplied-declaration");
+            } else {
+                prop_assert_eq!(&intent["source"], "unknown");
+                prop_assert!(intent["entries"].get("compiler").is_none());
+            }
+        }
+
+        #[test]
         fn diff_coverage_absent_side(
             different_target in any::<bool>(),
             different_population in any::<bool>(),

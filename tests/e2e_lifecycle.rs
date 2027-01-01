@@ -2245,6 +2245,118 @@ fn test_diff_cli_saved_identity() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn test_diff_cli_historical_intent() {
+    use serde_json::{Value, json};
+
+    let fixture = scan_root();
+    let root = fixture.path();
+    let mut help = diff_command(root);
+    help.args(["diff", "--help"]);
+    let help = bounded_fixture_output(help);
+    assert!(help.status.success(), "{}", outputs(&help));
+    assert!(
+        String::from_utf8_lossy(&help.stdout).contains("desired"),
+        "diff help must advertise comparing a saved capture against desired intent"
+    );
+
+    let mut declaration = history_pin_declaration("base", "r1");
+    declaration["profiles"][0]["entries"] = json!([
+        {"key": "compiler", "op": "set", "value": "1.80.0"},
+    ]);
+    write_preview_fixture(root, &declaration);
+    let capture = |target: &str| {
+        let result: Value = serde_json::from_str(&scan_stdout(
+            root,
+            &[
+                "--include",
+                "directories",
+                "--save",
+                "--format",
+                "json",
+                "--profile-input",
+                root.join("intent.json").to_str().unwrap(),
+                "--target",
+                target,
+            ],
+        ))
+        .unwrap();
+        result["saved"]["reference"].as_str().unwrap().to_owned()
+    };
+    let first = capture("workstation");
+    let run = |before: &str, after: &str, input: Option<&str>, format: &str| {
+        let mut command = diff_command(root);
+        command.args(["diff", before, after, "--format", format]);
+        if let Some(input) = input {
+            command.args(["--input", input]);
+        }
+        bounded_fixture_output(command)
+    };
+    let report = |after, input| preview_json(run(&first, after, input, "json"));
+    let original = report("desired", Some("intent.json"));
+    assert_eq!(
+        original["intent"]["before"]["source"],
+        "supplied-declaration"
+    );
+    assert_eq!(
+        original["intent"]["before"]["revision"]["revision_id"],
+        "r1"
+    );
+    assert_eq!(
+        original["intent"]["before"]["entries"]["compiler"]["value"],
+        "1.80.0"
+    );
+    assert!(!original["rows"].as_array().unwrap().is_empty());
+
+    declaration["targets"][0]["assignment"]["revision_id"] = json!("r2");
+    write_preview_fixture(root, &declaration);
+    let second = capture("workstation");
+    let plain = save_directories(root);
+    let plain = plain["saved"]["reference"].as_str().unwrap();
+    let store = root.join("state/eidetic/history");
+    let inventory = diff_inventory(&store);
+    assert_eq!(report("desired", Some("intent.json")), original);
+    let pair = report(&second, Some("intent.json"));
+    assert_eq!(pair["intent"]["before"]["revision"]["revision_id"], "r1");
+    assert_eq!(pair["intent"]["after"]["revision"]["revision_id"], "r2");
+    let missing = report("desired", None);
+    assert_eq!(missing["intent"]["before"]["source"], "unknown");
+    assert_eq!(missing["rows"], original["rows"]);
+    let alt = report("revision:base/r2", Some("intent.json"));
+    assert_eq!(alt["intent"]["before"]["source"], "supplied-declaration");
+    assert_eq!(alt["intent"]["hypothetical"]["source"], "hypothetical");
+    assert_eq!(
+        alt["intent"]["hypothetical"]["revision"]["revision_id"],
+        "r2"
+    );
+    let unassigned = preview_json(run(plain, "revision:base/r2", Some("intent.json"), "json"));
+    assert_eq!(unassigned["intent"]["before"]["source"], "unknown");
+    assert_eq!(
+        unassigned["intent"]["hypothetical"],
+        alt["intent"]["hypothetical"]
+    );
+    let text = run(&first, "desired", Some("intent.json"), "text");
+    assert!(text.status.success(), "{}", outputs(&text));
+    assert!(String::from_utf8_lossy(&text.stdout).contains("base/r1 (supplied-declaration)"));
+
+    declaration["profiles"].as_array_mut().unwrap().remove(0);
+    write_preview_fixture(root, &declaration);
+    let absent = report("desired", Some("intent.json"));
+    assert_eq!(absent["intent"]["before"]["source"], "unknown");
+    assert_eq!(absent["rows"], original["rows"]);
+    let unknown = run(&first, "revision:base/r1", Some("intent.json"), "json");
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(unknown.stdout.is_empty());
+    fs::write(root.join("intent.json"), b"malformed declaration").unwrap();
+    for input in ["missing.json", "intent.json"] {
+        let invalid = run(&first, "desired", Some(input), "json");
+        assert_eq!(invalid.status.code(), Some(2));
+        assert!(invalid.stdout.is_empty());
+    }
+    assert_eq!(diff_inventory(&store), inventory);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn test_diff_cli_coverage_recovery() {
     fn projects(report: &serde_json::Value) -> &serde_json::Value {
         report["coverage"]

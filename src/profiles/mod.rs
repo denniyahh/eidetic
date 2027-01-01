@@ -294,3 +294,80 @@ fn render_text(report: &ResolveReport) -> String {
     }
     text
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use edit::{EditOperation, EditRequest};
+    use serde_json::json;
+    use std::fs;
+
+    const INPUT: &[u8] = br#"{"profiles":[
+        {"profile_id":"base","revision_id":"r1","entries":[{"key":"compiler","op":"set","value":"clang"}]},
+        {"profile_id":"leaf","revision_id":"r1","entries":[{"key":"keep","op":"omit"}]}
+    ]}"#;
+
+    fn request(mapping: Option<&Path>) -> EditRequest<'_> {
+        EditRequest {
+            operation: EditOperation::Copy,
+            from: Some("revision:base/r1"),
+            mapping,
+            key: "compiler",
+            profile: "leaf",
+            revision: "r1",
+            new_revision: "next",
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn edit_confirm_binds_complete_mapping() {
+        let directory = tempfile::tempdir().unwrap();
+        let input = directory.path().join("input.json");
+        let mapping = directory.path().join("mapping.json");
+        let destination = directory.path().canonicalize().unwrap().join("new.json");
+        fs::write(&input, INPUT).unwrap();
+        let mapped_request = request(Some(&mapping));
+        let sanitizer = crate::sanitizer::Sanitizer::new();
+        let safe = |value: &str| screen_profile_token(&sanitizer, value, "profiles/edit");
+        let reload = || prepare_edit(&input, &mapped_request, &safe);
+
+        let empty = json!({"schema_revision":1});
+        fs::write(&mapping, empty.to_string()).unwrap();
+        let unmapped = prepare_edit(&input, &request(None), &safe).unwrap();
+        assert_ne!(
+            reload().unwrap().preview.review_token,
+            unmapped.preview.review_token
+        );
+
+        let observed = json!({"target":"this-machine","collector":"rustup","scope":"user",
+            "class":"language-runtimes","name":"stable","slot":null,"field":"versions"});
+        let field = json!({"capture_id":"a".repeat(24),"target":{"kind":"local-unassigned"},
+            "revision":{"profile_id":"base","revision_id":"r1"},"key":"unrelated","observed":observed});
+        let mapping_value = json!({"schema_revision":1,"fields":[field]});
+        fs::write(&mapping, mapping_value.to_string()).unwrap();
+        let original = reload().unwrap();
+        let token = &original.preview.review_token;
+        let mut changed = mapping_value.clone();
+        changed["fields"][0]["key"] = json!("other");
+        fs::write(&mapping, changed.to_string()).unwrap();
+        assert_eq!(reload().unwrap().bytes, original.bytes);
+        assert_eq!(
+            save::confirm(&destination, token, reload).err(),
+            Some("profiles.edit.stale-review")
+        );
+        assert!(!destination.exists());
+        fs::write(&mapping, mapping_value.to_string()).unwrap();
+        assert_eq!(
+            save::confirm(&destination, token, reload).unwrap().bytes,
+            original.bytes
+        );
+
+        let marker = ["ghp_", "Aa0123456789Bb0123456789Cc0123456789"].concat();
+        assert!(safe("stable") && !safe(&marker));
+        changed["fields"][0]["observed"]["name"] = json!(marker);
+        fs::write(&mapping, changed.to_string()).unwrap();
+        assert!(fs::read_to_string(&mapping).unwrap().contains(&marker));
+        assert!(reload().is_err());
+    }
+}

@@ -1512,3 +1512,67 @@ proptest! {
         prop_assert_eq!(prepared_edit(&cyclic, &repeat).err(), Some("profiles.cycle"));
     }
 }
+
+#[path = "../src/profiles/save.rs"]
+mod save;
+
+proptest! {
+    #[test]
+    fn edit_publish_fresh_or_occupied(
+        winner in prop::collection::vec(any::<u8>(), 0..64),
+        collision in 0..3u8,
+        value in any::<u16>(),
+    ) {
+        use edit::{EditOperation, EditRequest, Review};
+
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let input = root.join("intent.json");
+        let destination = root.join("successor.json");
+        let original = serde_json::to_vec(&json!({"profiles":[
+            {"profile_id":"base","revision_id":"r1","entries":[
+                {"key":"compiler","op":"set","value":format!("v{value}")}
+            ]}
+        ]})).unwrap();
+        fs::write(&input, &original).unwrap();
+        let request = EditRequest {
+            operation: EditOperation::Omit,
+            from: None,
+            mapping: None,
+            key: "compiler",
+            profile: "base",
+            revision: "r1",
+            new_revision: "next",
+        };
+        let reload = || {
+            edit::prepare(input::read_declaration(&input)?, &request, &|_| true, |_, _, _| {
+                Ok(Review::default())
+            })
+        };
+        let reviewed = reload().unwrap();
+        if collision == 1 {
+            fs::write(&destination, &winner).unwrap();
+        }
+
+        let first_read = std::cell::Cell::new(true);
+        let result = save::confirm(&destination, &reviewed.preview.review_token, || {
+            if !first_read.replace(false) && collision == 2 {
+                let mut other = fs::OpenOptions::new().write(true).create_new(true)
+                    .open(&destination).unwrap();
+                std::io::Write::write_all(&mut other, &winner).unwrap();
+            }
+            reload()
+        });
+        if collision != 0 {
+            prop_assert_eq!(result.err(), Some("profiles.edit.destination-occupied"));
+            prop_assert_eq!(fs::read(&destination).unwrap(), winner);
+        } else {
+            prop_assert!(result.is_ok());
+            let installed = fs::read(&destination).unwrap();
+            prop_assert!(input::parse_declaration(&installed).is_ok());
+            prop_assert_eq!(installed, reviewed.bytes);
+        }
+        prop_assert_eq!(fs::read(&input).unwrap(), original);
+        prop_assert_eq!(root.read_dir().unwrap().count(), 2);
+    }
+}

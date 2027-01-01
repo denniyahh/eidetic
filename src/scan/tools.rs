@@ -96,6 +96,14 @@ const VERSION_LIMIT: Duration = Duration::from_secs(5);
 /// The directories of mise that hold a language runtime. The others hold tools.
 const MISE_RUNTIMES: [&str; 7] = ["node", "python", "go", "java", "ruby", "deno", "bun"];
 
+pub(crate) fn mise_class(tool: &str) -> ItemClass {
+    if MISE_RUNTIMES.contains(&tool) {
+        ItemClass::LanguageRuntimes
+    } else {
+        ItemClass::DevelopmentTools
+    }
+}
+
 const RECEIPT_NAME: &str = "INSTALL_RECEIPT.json";
 const MAX_RECEIPT_BYTES: u64 = 1024 * 1024;
 const MAX_RECEIPT_TOTAL_BYTES: u64 = 2 * MAX_RECEIPT_BYTES;
@@ -482,11 +490,7 @@ fn mise_once(work: &mut ProviderWork<'_>, installs: &Path) -> Collected {
             if versions.is_empty() && whole {
                 return None;
             }
-            let class = if MISE_RUNTIMES.contains(&tool.as_str()) {
-                ItemClass::LanguageRuntimes
-            } else {
-                ItemClass::DevelopmentTools
-            };
+            let class = mise_class(&tool);
             let name = RawId::provider(tool, IdRule::Package);
             Some(runtime(
                 MISE_AT,

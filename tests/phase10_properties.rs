@@ -500,6 +500,351 @@ mod saved_coverage {
         }]})
     }
 
+    #[test]
+    fn issue39_reuse_mapping_across_checked_captures() {
+        let fixture = store_fixture();
+        declare_mapping_settings(&fixture);
+        fake_version_output(&fixture, "python3", "Python 3.14.1\n");
+        let python = runtime_identity("python", "python");
+        let mut fields = vec![];
+        for _ in 0..3 {
+            let mut field = mapping_edge(&capture_providers(&fixture, "", &["python"]));
+            field["observed"] = python.clone();
+            fields.push(field);
+        }
+        let saved = format!("id:{}", fields[0]["capture_id"].as_str().unwrap());
+        let omit = || {
+            fixture.run(&[
+                "profiles",
+                "edit",
+                "--operation",
+                "omit",
+                "--key",
+                "setting",
+                "--profile",
+                "team",
+                "--revision",
+                "r1",
+                "--new-revision",
+                "next",
+                "--input",
+                "intent.json",
+                "--mapping",
+                "mapping.json",
+                "--format",
+                "json",
+            ])
+        };
+        let mut mapping = json!({"schema_revision":1,"fields":fields});
+        let run = |mapping: &Value| output_json(mapped(&fixture, &saved, &mapping.to_string()));
+        assert_eq!(explanation(&run(&mapping), &python)["selectable"], true);
+        assert_eq!(
+            output_json(copy_observation(&fixture, &saved))["source"]["value"],
+            "3.14.1"
+        );
+        output_json(omit());
+        mapping["fields"][1]["capture_id"] = json!("aB3dE6gH9jK2mN5pQ8rS1tU4");
+        assert_eq!(explanation(&run(&mapping), &python)["selectable"], false);
+        assert_eq!(omit().stderr, b"profiles.unsafe-input\n");
+    }
+
+    #[test]
+    fn issue39_uncollected_provider_is_not_absent() {
+        let fixture = store_fixture();
+        declare_mapping_settings(&fixture);
+        fake_version_output(&fixture, "python3", "Python 3.14.1\n");
+        let saved = capture_providers(&fixture, "", &["python"]);
+        let flatpak = mapping_edge(&saved);
+        let mut direct = flatpak.clone();
+        direct["observed"] = runtime_identity("python", "python");
+        for (a, b) in [(&direct, &flatpak), (&flatpak, &direct)] {
+            let report = output_json(mapped(
+                &fixture,
+                &saved,
+                &with_alternative(a, &b["observed"]).to_string(),
+            ));
+            let row = explanation(&report, &direct["observed"]);
+            assert_eq!(row["verdict"], "unknown");
+            assert_eq!(row["selectable"], false);
+            assert!(!copy_observation(&fixture, &saved).status.success());
+        }
+    }
+
+    #[test]
+    fn issue39_dependency_limits_preserve_observations() {
+        let fixture = store_fixture();
+        declare_mapping_settings(&fixture);
+        let saved = capture_providers(&fixture, "", &["flatpak"]);
+        let entries: Vec<_> = (0..100)
+            .map(|n| json!({"key":format!("k{n}"),"op":"set","value":"1"}))
+            .collect();
+        fixture.write(&json!({"profiles":[revision("team","r1",Value::Null,&entries)]}));
+        let ep = |n| json!({"revision":pin("team","r1"),"key":format!("k{n}")});
+        let edge = |i, j| json!({"from":ep(i),"to":ep(j)});
+        let check = |edges: Vec<Value>| {
+            let m = json!({"schema_revision":1,"dependencies":edges});
+            let report = output_json(mapped(&fixture, &saved, &m.to_string()));
+            assert!(!report["coverage"].as_array().unwrap().is_empty());
+            report["intent"]["dependencies"][0]["state"].clone()
+        };
+        assert_eq!(
+            check((0..49).map(|i| edge(i * 2, i * 2 + 1)).collect()),
+            "known"
+        );
+        assert_eq!(
+            check((0..50).map(|i| edge(i * 2, i * 2 + 1)).collect()),
+            "unknown"
+        );
+        assert_eq!(check(vec![edge(0, 1), edge(1, 2), edge(2, 0)]), "unknown");
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: ProptestConfig::default().cases.min(6),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+        #[test]
+        fn property_edit_issue39_longer_dependency_cycles(length in 3usize..15, across in any::<bool>()) {
+            check_cycle(length, across);
+        }
+    }
+
+    #[test]
+    fn issue39_cycle_returns_through_another_revision() {
+        check_cycle(3, true);
+    }
+
+    fn check_cycle(length: usize, across: bool) {
+        let fixture = store_fixture();
+        let entries: Vec<_> = (0..length)
+            .map(|n| json!({"key":format!("k{n}"),"op":"set","value":"1"}))
+            .collect();
+        fixture.write(&json!({
+            "profiles":[revision("team","r1",Value::Null,&entries), revision("other","r1",Value::Null,&entries)],
+            "targets":[{"target_id":"left","kind":"vm","assignment":pin("team","r1")}]
+        }));
+        let saved = capture_providers(&fixture, "", &["flatpak"]);
+        let endpoint = |i| {
+            let profile = if across && i != 0 { "other" } else { "team" };
+            json!({"revision":pin(profile,"r1"),"key":format!("k{i}")})
+        };
+        let link = |i, j| json!({"from":endpoint(i),"to":endpoint(j)});
+        let mut edges: Vec<Value> = (1..length).map(|i| link(i - 1, i)).collect();
+        let check = |edges: &[Value], expected: &[Value]| {
+            let mapping = json!({"schema_revision":1,"dependencies":edges});
+            let report = output_json(mapped(&fixture, &saved, &mapping.to_string()));
+            let dependencies = &report["intent"]["dependencies"][0];
+            let state = if expected.is_empty() {
+                "unknown"
+            } else {
+                "known"
+            };
+            assert_eq!(dependencies["state"], state);
+            let shown = dependencies["edges"].as_array().unwrap();
+            assert_eq!(shown.len(), expected.len());
+            for edge in expected {
+                assert!(shown.contains(edge), "missing {edge} in {shown:?}");
+            }
+            fixture.run(&[
+                "profiles",
+                "edit",
+                "--operation",
+                "omit",
+                "--key",
+                "k0",
+                "--profile",
+                "team",
+                "--revision",
+                "r1",
+                "--new-revision",
+                "next",
+                "--input",
+                "intent.json",
+                "--mapping",
+                "mapping.json",
+                "--format",
+                "json",
+            ])
+        };
+        // Only k0 belongs to the selected revision on a cross-revision path.
+        let incident = if across { &edges[..1] } else { &edges[..] };
+        assert!(check(&edges, incident).status.success());
+        if across && length == 3 {
+            let incoming = [link(2, 1), link(1, 0)];
+            assert!(check(&incoming, &incoming[1..]).status.success());
+            let both = [link(2, 0), link(0, 1)];
+            assert!(check(&both, &both).status.success());
+        }
+        edges.push(link(length - 1, 0));
+        let rejected = check(&edges, &[]);
+        assert_eq!(rejected.stderr, b"profiles.edit.invalid-dependencies\n");
+        assert!(rejected.stdout.is_empty());
+    }
+
+    fn check_alternative_key_conflict(variant: u8) {
+        let fixture = store_fixture();
+        declare_mapping_settings(&fixture);
+        let installation = fixture.directory.path().join("flatpak-system");
+        deploy(&installation, APP, "stable");
+        fake_version_output(&fixture, "python3", "Python 3.14.1\n");
+        let saved = capture_providers(
+            &fixture,
+            &row(APP, "stable", "2.0", "origin"),
+            &["python", "flatpak"],
+        );
+        let mut field = mapping_edge(&saved);
+        let flatpak = field["observed"].clone();
+        let python = runtime_identity("python", "python");
+        field["observed"] = python.clone();
+        let mut map = with_alternative(&field, &flatpak);
+        let edge = &mut map["alternatives"][0];
+        match variant {
+            0 => {
+                edge["expected"]["field"] = json!("origin");
+                edge["alternative"]["field"] = json!("origin");
+            }
+            1 => {
+                edge["expected"] = flatpak.clone();
+                edge["expected"]["name"] = json!("org.example.Other");
+            }
+            _ => {
+                edge["expected"] = flatpak.clone();
+                edge["expected"]["slot"] = json!("x86_64/beta");
+            }
+        }
+        let mut unrelated = map.clone();
+        unrelated["alternatives"][0]["key"] = json!("competing");
+        let mut stale = map.clone();
+        stale["alternatives"][0]["revision"] = pin("team", "old");
+        for (input, selectable) in [(unrelated, true), (stale, true), (map, false)] {
+            let report = output_json(mapped(&fixture, &saved, &input.to_string()));
+            let direct = explanation(&report, &python);
+            assert_eq!(direct["selectable"], selectable);
+            let edit = copy_observation(&fixture, &saved);
+            if selectable {
+                assert_eq!(output_json(edit)["source"]["value"], "3.14.1");
+            } else {
+                assert_eq!(direct["reason"], "mapping-ambiguous");
+                assert_eq!(edit.stderr, b"profiles.edit.unselectable\n");
+                assert!(edit.stdout.is_empty());
+            }
+        }
+    }
+
+    fn check_split_filter(reverse: bool) {
+        let fixture = store_fixture();
+        declare_mapping_settings(&fixture);
+        let save = |prefix: &str, versions: &[&str]| {
+            let root = fixture.directory.path().join(prefix);
+            fs::create_dir_all(root.join("Caskroom")).unwrap();
+            for version in versions {
+                let entry = root.join("Cellar/example-tool").join(version);
+                fs::create_dir_all(&entry).unwrap();
+                fs::write(
+                    entry.join("INSTALL_RECEIPT.json"),
+                    r#"{"installed_on_request":true,"source":{"tap":"example/tap"}}"#,
+                )
+                .unwrap();
+            }
+            let mut cmd = fixture.command();
+            cmd.env("HOMEBREW_PREFIX", root).args([
+                "scan",
+                "--include",
+                "homebrew",
+                "--save",
+                "--profile-input",
+                "intent.json",
+                "--target",
+                "left",
+                "--format",
+                "json",
+            ]);
+            output_json(fixture.output(cmd))["saved"]["reference"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let many = save("many", &["1.0", "2.0"]);
+        let one = save("one", &["1.0"]);
+        let mut field = mapping_edge(&one);
+        field["observed"] = json!({"target":"this-machine","collector":"homebrew","scope":"system","class":"development-tools","name":"example-tool","slot":null,"field":"versions"});
+        fs::write(
+            fixture.directory.path().join("mapping.json"),
+            json!({"schema_revision":1,"fields":[field]}).to_string(),
+        )
+        .unwrap();
+        let (before, after, one_side, many_side) = if reverse {
+            (&one, &many, "before", "after")
+        } else {
+            (&many, &one, "after", "before")
+        };
+        for (reason, side, fact_reason) in [
+            ("ambiguous-observation", many_side, "ambiguous-observation"),
+            ("matches-declared-value", one_side, "different-population"),
+        ] {
+            let run = |format| {
+                compare_mapping(
+                    &fixture,
+                    before,
+                    after,
+                    &["--reason", reason, "--format", format],
+                )
+            };
+            let report = output_json(run("json"));
+            assert_eq!(report["rows"].as_array().unwrap().len(), 1);
+            assert_eq!(report["reason_counts"], json!({(fact_reason):1}));
+            let explanations = report["intent"]["observations"].as_array().unwrap();
+            assert_eq!(explanations.len(), 1);
+            assert_eq!(explanations[0]["side"], side);
+            let text = run("text");
+            assert!(text.status.success());
+            let text = String::from_utf8(text.stdout).unwrap();
+            for (label, key) in [
+                ("Reasons: ", "reason_counts"),
+                ("Intent reasons: ", "intent_reason_counts"),
+            ] {
+                let counts: Value = serde_json::from_str(
+                    text.lines()
+                        .find_map(|line| line.strip_prefix(label))
+                        .unwrap(),
+                )
+                .unwrap();
+                assert_eq!(counts, report[key]);
+            }
+        }
+    }
+
+    #[test]
+    fn issue40_conflicting_key_and_split_rows() {
+        for variant in 0..3 {
+            check_alternative_key_conflict(variant);
+        }
+    }
+
+    #[test]
+    fn issue40_same_target_split_filters() {
+        for reverse in [false, true] {
+            check_split_filter(reverse);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: ProptestConfig::default().cases.min(3),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+        #[test]
+        fn property_edit_issue40_alternative_key(variant in 0u8..3) {
+            check_alternative_key_conflict(variant);
+        }
+        #[test]
+        fn property_diff_issue40_population_side(reverse in any::<bool>()) {
+            check_split_filter(reverse);
+        }
+    }
+
     fn check_competing_providers(version: &str, duplicate_first: bool) {
         let fixture = store_fixture();
         declare_mapping_settings(&fixture);
@@ -643,7 +988,7 @@ mod saved_coverage {
         ));
         assert_eq!(
             explanation(&report, &direct["observed"])["selectable"],
-            true
+            false
         );
 
         fake_version_output(&fixture, "python3", "invalid version output\n");

@@ -4,7 +4,7 @@ use super::resolve::{
 };
 use crate::cli::DiffInputs;
 #[cfg(target_os = "linux")]
-use crate::scan::history::compare::{Observation, ScopeFacts};
+use crate::scan::history::compare::Observation;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -233,7 +233,7 @@ fn compare_observed(
         .map(|pin| parse_pin(pin, &safe))
         .transpose()?;
     let second = (after != "desired" && alternate.is_none()).then_some(after);
-    let mut facts = read_observations(before, second)?;
+    let (mut facts, capture_ids) = read_observations(before, second)?;
     let projection_gaps = report::screen_retained(&mut facts, screen);
     let catalog = inputs
         .input
@@ -293,9 +293,10 @@ fn compare_observed(
         observations: Vec::new(),
         dependencies: Vec::new(),
     };
-    let dependencies_valid = catalog
-        .as_ref()
-        .is_some_and(|catalog| mapping.dependencies_allow_copy(catalog, screen));
+    let dependencies_valid = mapping.ids_safe_for_edit(Some(&capture_ids), screen)?
+        && catalog
+            .as_ref()
+            .is_some_and(|catalog| mapping.dependencies_allow_copy(catalog, screen));
     for side in [
         ObservationSide::Before,
         ObservationSide::After,
@@ -350,16 +351,6 @@ fn explain_observation(
     let evidence = mapping
         .for_observation(facts, after, revision, dependencies_valid)
         .expect("intent side has a retained observation");
-    let absence: BTreeMap<_, &ScopeFacts> = facts
-        .coverage
-        .iter()
-        .filter_map(|scope| {
-            let facts = if after { &scope.after } else { &scope.before };
-            facts
-                .as_ref()
-                .map(|facts| ((scope.at.collector, scope.at.scope), facts))
-        })
-        .collect();
     evidence
         .identities()
         .map(|observed| {
@@ -388,10 +379,7 @@ fn explain_observation(
             let binding = evidence.binding(observed, safe);
             match binding {
                 Binding::Field(key) => {
-                    let proven_absent = evidence.proves_absence(observed)
-                        && absence
-                            .get(&(observed.collector, observed.scope))
-                            .is_some_and(|scope| scope.absence_eligible);
+                    let proven_absent = evidence.proves_absence(observed);
                     let scalar = evidence.unique_scalar(observed, safe);
                     let selectable =
                         historically_bound && evidence.select_scalar(key, safe).is_some();

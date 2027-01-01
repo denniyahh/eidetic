@@ -270,7 +270,7 @@ pub(super) fn compare(
     format: ScanFormat,
     output: &mut dyn Write,
 ) -> Result<(), &'static str> {
-    let (before, after) = read_pair(before, Some(after))?;
+    let (before, after, _) = read_pair(before, Some(after))?;
     let rendered = compare::between(&before, after.as_ref().unwrap_or(&before))?.render(format)?;
     output
         .write_all(rendered.as_bytes())
@@ -278,19 +278,53 @@ pub(super) fn compare(
         .map_err(|_| "history.output-error")
 }
 
+/// Opaque membership proof for identifiers from one checked catalog generation.
+pub(crate) struct CaptureIds(std::collections::BTreeSet<String>);
+
+impl CaptureIds {
+    pub(crate) fn load() -> Result<Self, &'static str> {
+        Ok(Self::from_reader(store::Reader::open()?))
+    }
+
+    fn from_reader(reader: store::Reader) -> Self {
+        Self(
+            reader
+                .catalog
+                .captures
+                .into_iter()
+                .map(|capture| capture.id)
+                .collect(),
+        )
+    }
+
+    pub(crate) fn contains(&self, id: &str) -> bool {
+        self.0.contains(id)
+    }
+}
+
 pub(crate) fn read_observations(
     before: &str,
     after: Option<&str>,
-) -> Result<RetainedReport, &'static str> {
-    let (first, second) = read_pair(before, after)?;
+) -> Result<(RetainedReport, CaptureIds), &'static str> {
+    let (first, second, reader) = read_pair(before, after)?;
     let second = after.map(|_| second.as_ref().unwrap_or(&first));
-    compare::retained(&first, second)
+    Ok((
+        compare::retained(&first, second)?,
+        CaptureIds::from_reader(reader),
+    ))
 }
 
 fn read_pair(
     before: &str,
     after: Option<&str>,
-) -> Result<(codec::StoredSnapshot, Option<codec::StoredSnapshot>), &'static str> {
+) -> Result<
+    (
+        codec::StoredSnapshot,
+        Option<codec::StoredSnapshot>,
+        store::Reader,
+    ),
+    &'static str,
+> {
     let before_selector = Selector::parse(before)?;
     let after_selector = after.map(Selector::parse).transpose()?;
     let reader = store::Reader::open()?;
@@ -303,7 +337,7 @@ fn read_pair(
         .filter(|id| *id != before_id)
         .map(|id| reader.read_capture(id))
         .transpose()?;
-    Ok((before, after))
+    Ok((before, after, reader))
 }
 
 pub(super) fn name_baseline(

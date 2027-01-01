@@ -8,7 +8,7 @@ use crate::records::live::{
     Collector, IdRule, ItemClass, LiveKey, LiveScope, LiveTarget, PresenceKind,
 };
 use crate::scan::history::compare::{Fact, RetainedField, Value};
-use crate::scan::history::{RetainedReport, Target};
+use crate::scan::history::{CaptureIds, RetainedReport, Target};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -308,6 +308,15 @@ impl Mapping {
                         .map(|fact| (ObservedIdentity::new(&row.key, row.field), fact))
                 })
                 .collect(),
+            complete_scopes: report
+                .coverage
+                .iter()
+                .filter(|scope| {
+                    let facts = if after { &scope.after } else { &scope.before };
+                    facts.as_ref().is_some_and(|facts| facts.absence_eligible)
+                })
+                .map(|scope| (scope.at.collector, scope.at.scope))
+                .collect(),
             duplicate_scopes: report
                 .coverage
                 .iter()
@@ -375,6 +384,35 @@ impl Mapping {
         Some(evidence)
     }
 
+    /// Unselected IDs also participate in confirmation. Only exempt opaque
+    /// identifiers known to the catalog, never arbitrary high-entropy input.
+    pub(in crate::profiles) fn ids_safe_for_edit(
+        &self,
+        checked: Option<&CaptureIds>,
+        safe: &impl Fn(&str) -> bool,
+    ) -> Result<bool, &'static str> {
+        let ids = self
+            .fields
+            .iter()
+            .map(|e| e.capture_id.as_str())
+            .chain(self.alternatives.iter().map(|e| e.capture_id.as_str()))
+            .chain(self.unmanaged.iter().map(|e| e.capture_id.as_str()))
+            .collect::<BTreeSet<_>>();
+        let mut blocked = ids.into_iter().filter(|id| !safe(id)).peekable();
+        if blocked.peek().is_none() {
+            return Ok(true);
+        }
+        let loaded;
+        let catalog = match checked {
+            Some(ids) => ids,
+            None => {
+                loaded = CaptureIds::load()?;
+                &loaded
+            }
+        };
+        Ok(blocked.all(|id| catalog.contains(id)))
+    }
+
     pub(in crate::profiles) fn dependencies_for(
         &self,
         catalog: Option<&Catalog>,
@@ -384,16 +422,40 @@ impl Mapping {
         let Some((catalog, revision)) = catalog.zip(revision) else {
             return Ok(DependencyEvidence::new(Vec::new(), false));
         };
+        // A path can leave this revision and return via an edge entirely
+        // within another revision. Validate complete connected components
+        // before projecting just the incident edges for this side.
+        let mut neighbors = BTreeMap::<_, Vec<_>>::new();
+        for edge in &self.dependencies {
+            neighbors.entry(&edge.from).or_default().push(&edge.to);
+            neighbors.entry(&edge.to).or_default().push(&edge.from);
+        }
+        let mut pending: Vec<_> = neighbors
+            .keys()
+            .copied()
+            .filter(|endpoint| &endpoint.revision == revision)
+            .collect();
+        let mut reached = BTreeSet::new();
+        while let Some(endpoint) = pending.pop() {
+            if reached.insert(endpoint) {
+                pending.extend(&neighbors[endpoint]);
+            }
+        }
+        let mut remaining = PREVIEW_LIMIT;
         let checked = self.check_dependencies(
             catalog,
             safe,
             self.dependencies
                 .iter()
-                .filter(|edge| &edge.from.revision == revision || &edge.to.revision == revision),
-            &mut 10_000,
+                .filter(|edge| reached.contains(&edge.from)),
+            &mut remaining,
             false,
-        )?;
-        Ok(checked.evidence())
+        );
+        match checked {
+            Ok(checked) => Ok(checked.evidence(revision)),
+            Err(TOO_LARGE) => Ok(DependencyEvidence::new(Vec::new(), true)),
+            Err(error) => Err(error),
+        }
     }
 
     pub(in crate::profiles) fn dependencies_allow_copy(
@@ -445,10 +507,9 @@ impl Mapping {
                 }
                 checked.invalid |= checked.settings[endpoint].is_none();
             }
-            checked.invalid |= edge.from == edge.to
-                || pairs.contains(&(&edge.to, &edge.from))
-                || !pairs.insert((&edge.from, &edge.to));
+            checked.invalid |= !pairs.insert((&edge.from, &edge.to));
         }
+        checked.invalid |= has_cycle(&pairs);
         checked.edges = pairs;
         Ok(checked)
     }
@@ -480,8 +541,10 @@ pub(super) enum Binding<'a> {
     Ambiguous,
 }
 
+#[derive(Default)]
 pub(in crate::profiles) struct SideEvidence<'a> {
     observations: BTreeMap<ObservedIdentity, &'a Fact>,
+    complete_scopes: BTreeSet<(Collector, LiveScope)>,
     duplicate_scopes: BTreeSet<(Collector, LiveScope)>,
     fields: BTreeMap<&'a ObservedIdentity, Vec<&'a str>>,
     keys: BTreeMap<&'a str, Option<&'a ObservedIdentity>>,
@@ -511,7 +574,11 @@ impl<'a> SideEvidence<'a> {
     }
 
     pub(super) fn proves_absence(&self, identity: &ObservedIdentity) -> bool {
-        if !identity.complete_slot() {
+        if !identity.complete_slot()
+            || !self
+                .complete_scopes
+                .contains(&(identity.collector, identity.scope))
+        {
             return false;
         }
         match self.presence(identity) {
@@ -521,15 +588,15 @@ impl<'a> SideEvidence<'a> {
             // Only enumerating collectors can certify an unrecorded
             // component. Runtime probes report one executable, and project
             // searches cover selected roots and supported manifests.
-            None => matches!(
-                identity.collector,
+            None => match identity.collector {
                 Collector::RpmOstree
-                    | Collector::Flatpak
-                    | Collector::Homebrew
-                    | Collector::Rustup
-                    | Collector::Mise
-                    | Collector::UserServices
-            ),
+                | Collector::Flatpak
+                | Collector::Homebrew
+                | Collector::Rustup => true,
+                Collector::Mise => crate::scan::mise_class(&identity.name) == identity.class,
+                Collector::UserServices => crate::scan::listed_unit(&identity.name),
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -548,22 +615,6 @@ impl<'a> SideEvidence<'a> {
         match self.presence(identity) {
             Some(Fact::Known(Value::Present(present))) => *present,
             Some(Fact::Known(Value::Presence(kind))) => *kind != PresenceKind::Absent,
-            _ => false,
-        }
-    }
-
-    fn no_provider_evidence(&self, identity: &ObservedIdentity) -> bool {
-        if self
-            .duplicate_scopes
-            .contains(&(identity.collector, identity.scope))
-        {
-            return false;
-        }
-        match self.presence(identity) {
-            None => self.fact(identity).is_none(),
-            Some(Fact::Known(Value::Present(false) | Value::Presence(PresenceKind::Absent))) => {
-                true
-            }
             _ => false,
         }
     }
@@ -615,11 +666,11 @@ impl<'a> SideEvidence<'a> {
         {
             return Err(());
         }
-        if self.no_provider_evidence(&edge.alternative) {
+        if self.proves_absence(&edge.alternative) {
             return Ok(false);
         }
         if !self.is_present(&edge.alternative)
-            || !self.no_provider_evidence(&edge.expected)
+            || !self.proves_absence(&edge.expected)
             || self.unique_scalar(&edge.alternative, safe).is_none()
         {
             return Err(());
@@ -637,6 +688,15 @@ impl<'a> SideEvidence<'a> {
         };
         if let Some(count) = self.management_counts.get(&id.component())
             && (*count != 1 || self.managed.contains(&id.component()))
+        {
+            return Binding::Ambiguous;
+        }
+        // A same-key alternative must name this exact field as its expected
+        // provider. An edge attached to another identity cannot silently
+        // leave the direct field eligible for adoption.
+        if let Some(key) = key
+            && self.alternative_keys.contains_key(key)
+            && !matches!(self.relationships.get(id), Some(Relation::Expected(edge)) if edge.key == key)
         {
             return Binding::Ambiguous;
         }
@@ -767,12 +827,44 @@ struct CheckedDependencies<'a> {
     invalid: bool,
 }
 
+// Remove roots iteratively so long chains cannot exhaust the stack.
+// The mapping's edge limit bounds both maps and the number of visits.
+fn has_cycle(edges: &BTreeSet<(&Endpoint, &Endpoint)>) -> bool {
+    let mut outgoing = BTreeMap::<_, Vec<_>>::new();
+    let mut incoming = BTreeMap::<_, usize>::new();
+    for &(from, to) in edges {
+        outgoing.entry(from).or_default().push(to);
+        *incoming.entry(to).or_default() += 1;
+    }
+    let mut roots: Vec<_> = outgoing
+        .keys()
+        .copied()
+        .filter(|key| !incoming.contains_key(key))
+        .collect();
+    while let Some(root) = roots.pop() {
+        if let Some(children) = outgoing.remove(root) {
+            for child in children {
+                let count = incoming.get_mut(child).expect("each edge was counted");
+                *count -= 1;
+                if *count == 0 {
+                    roots.push(child);
+                }
+            }
+        }
+    }
+    !outgoing.is_empty()
+}
+
 impl CheckedDependencies<'_> {
-    fn evidence(&self) -> DependencyEvidence {
-        let edges = self.edges.iter().map(|&(from, to)| DependencyEdge {
-            from: from.clone(),
-            to: to.clone(),
-        });
+    fn evidence(&self, revision: &RevisionRef) -> DependencyEvidence {
+        let edges = self
+            .edges
+            .iter()
+            .filter(|(from, to)| &from.revision == revision || &to.revision == revision)
+            .map(|&(from, to)| DependencyEdge {
+                from: from.clone(),
+                to: to.clone(),
+            });
         DependencyEvidence::new(
             if self.invalid {
                 Vec::new()
@@ -883,8 +975,13 @@ pub(in crate::profiles) fn review_edit(
         },
         work,
     )?;
-    let selection = if let Some(selector) = selector {
-        let report = crate::scan::history::read_observations(selector, None)?;
+    let source = selector
+        .map(|selector| crate::scan::history::read_observations(selector, None))
+        .transpose()?;
+    if !mapping.ids_safe_for_edit(source.as_ref().map(|(_, ids)| ids), safe)? {
+        return Err("profiles.unsafe-input");
+    }
+    let selection = if let Some((report, _)) = source {
         let capture = &report.before;
         let Target::Declared {
             target_id,
@@ -931,31 +1028,6 @@ pub(in crate::profiles) fn review_edit(
     } else {
         None
     };
-    // Only the ID returned by the checked history reader is known to be
-    // generated by the store. Screen all other caller-supplied IDs.
-    let checked_id = selection
-        .as_ref()
-        .and_then(|source| source.capture_id.as_deref());
-    if !mapping
-        .fields
-        .iter()
-        .map(|edge| edge.capture_id.as_str())
-        .chain(
-            mapping
-                .alternatives
-                .iter()
-                .map(|edge| edge.capture_id.as_str()),
-        )
-        .chain(
-            mapping
-                .unmanaged
-                .iter()
-                .map(|edge| edge.capture_id.as_str()),
-        )
-        .all(|id| Some(id) == checked_id || safe(id))
-    {
-        return Err("profiles.unsafe-input");
-    }
     Ok(Review {
         selection,
         dependencies,
@@ -970,6 +1042,56 @@ mod tests {
     use super::*;
     use crate::records::live::SafeId;
     use crate::sanitizer::Sanitizer;
+
+    #[test]
+    fn diff_screened_selection_issue39_absence_requires_coverage_and_collector_membership() {
+        let mut evidence = SideEvidence::default();
+        for (collector, class, name, eligible) in [
+            (Collector::Mise, ItemClass::LanguageRuntimes, "go", true),
+            (Collector::Mise, ItemClass::DevelopmentTools, "go", false),
+            (Collector::Mise, ItemClass::DevelopmentTools, "tool", true),
+            (
+                Collector::UserServices,
+                ItemClass::Services,
+                "a.service",
+                true,
+            ),
+            (
+                Collector::UserServices,
+                ItemClass::Services,
+                "a@.service",
+                true,
+            ),
+            (
+                Collector::UserServices,
+                ItemClass::Services,
+                "a@instance.service",
+                false,
+            ),
+            (
+                Collector::UserServices,
+                ItemClass::Services,
+                "a.target",
+                false,
+            ),
+        ] {
+            let id = ObservedIdentity {
+                target: LiveTarget::ThisMachine,
+                collector,
+                scope: LiveScope::User,
+                class,
+                name: name.into(),
+                slot: None,
+                field: RetainedField::Presence,
+            };
+            evidence.complete_scopes.clear();
+            assert!(!evidence.proves_absence(&id));
+            evidence
+                .complete_scopes
+                .insert((collector, LiveScope::User));
+            assert_eq!(evidence.proves_absence(&id), eligible, "{name}");
+        }
+    }
 
     #[test]
     fn diff_screened_selection() {
@@ -997,15 +1119,9 @@ mod tests {
         };
         let mut evidence = SideEvidence {
             observations: BTreeMap::from([(identity.clone(), &allowed)]),
-            duplicate_scopes: BTreeSet::new(),
             fields: BTreeMap::from([(&identity, vec!["compiler"])]),
             keys: BTreeMap::from([("compiler", Some(&identity))]),
-            relationships: BTreeMap::new(),
-            relationship_keys: BTreeMap::new(),
-            alternative_keys: BTreeMap::new(),
-            managed: BTreeSet::new(),
-            management_counts: BTreeMap::new(),
-            invalid_dependencies: false,
+            ..SideEvidence::default()
         };
         assert_eq!(evidence.select_scalar("compiler", &screen), Some("1.2.0"));
         assert_eq!(retained_value_gap(&allowed, &screen), None);
@@ -1036,15 +1152,9 @@ mod tests {
         identity.name = marker;
         let evidence = SideEvidence {
             observations: BTreeMap::from([(identity.clone(), &allowed)]),
-            duplicate_scopes: BTreeSet::new(),
             fields: BTreeMap::from([(&identity, vec!["compiler"])]),
             keys: BTreeMap::from([("compiler", Some(&identity))]),
-            relationships: BTreeMap::new(),
-            relationship_keys: BTreeMap::new(),
-            alternative_keys: BTreeMap::new(),
-            managed: BTreeSet::new(),
-            management_counts: BTreeMap::new(),
-            invalid_dependencies: false,
+            ..SideEvidence::default()
         };
         assert_eq!(evidence.select_scalar("compiler", &|_| true), Some("1.2.0"));
         assert_eq!(evidence.select_scalar("compiler", &screen), None);

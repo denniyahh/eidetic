@@ -33,7 +33,7 @@ jobs:
         run: |
           set -o pipefail
           results="$RUNNER_TEMP/property-tests.log"
-          cargo test --locked --test '*_properties' | tee "$results"
+          cargo test --locked --test '*_properties' -- --test-threads=1 | tee "$results"
           if ! grep -Eq '^test result: ok[.] [1-9][0-9]* passed;' "$results"; then
             echo "::error::No property tests passed"
             exit 1

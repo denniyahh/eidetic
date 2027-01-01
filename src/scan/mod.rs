@@ -17,6 +17,18 @@ mod tests;
 mod tools;
 mod units;
 
+#[cfg(target_os = "linux")]
+pub(crate) use tools::mise_class;
+
+#[cfg(target_os = "linux")]
+pub(crate) fn listed_unit(name: &str) -> bool {
+    use units::UnitName;
+    matches!(
+        units::unit_name(name),
+        Some(UnitName::Plain | UnitName::Template | UnitName::Autostart)
+    )
+}
+
 use self::coverage::scope::Stability;
 use self::coverage::{Collected, CoverageReason};
 use self::engine::{Budget, SETTLE_GRACE};

@@ -895,6 +895,50 @@ mod saved_coverage {
         }
     }
 
+    fn check_singleton_probes(unmatched: [&str; 2]) {
+        let fixture = store_fixture();
+        declare_mapping_settings(&fixture);
+        fake_version_output(&fixture, "python3", "Python 3.14.1\n");
+        fake_version_output(&fixture, "node", "v22.1.0\n");
+        let saved = capture_providers(&fixture, "", &["python", "node", "flatpak"]);
+        for (collector, unmatched) in ["python", "node"].into_iter().zip(unmatched) {
+            for (name, reason, selectable) in [
+                (collector, "contradicts-declared-value", true),
+                (unmatched, "observation-unavailable", false),
+            ] {
+                let mut edge = mapping_edge(&saved);
+                edge["observed"] = runtime_identity(collector, name);
+                let report = output_json(mapped(
+                    &fixture,
+                    &saved,
+                    &json!({"schema_revision":1, "fields":[edge]}).to_string(),
+                ));
+                assert!(report["coverage"].as_array().unwrap().iter().any(|scope| {
+                    scope["collector"] == collector && scope["before"]["absence_eligible"] == true
+                }));
+                let result = explanation(&report, &edge["observed"]);
+                assert_eq!(result["reason"], reason, "{collector}/{name}");
+                assert_eq!(result["selectable"], selectable);
+            }
+        }
+        let edge = mapping_edge(&saved);
+        let report = output_json(mapped(
+            &fixture,
+            &saved,
+            &json!({"schema_revision":1, "fields":[edge]}).to_string(),
+        ));
+        assert_eq!(system_scope(&report)["before"]["absence_eligible"], true);
+        assert_eq!(
+            explanation(&report, &edge["observed"])["reason"],
+            "required-observation-absent"
+        );
+    }
+
+    #[test]
+    fn issue37_cr09_singleton_probes_cannot_prove_other_names_absent() {
+        check_singleton_probes(["python3", "nodejs"]);
+    }
+
     #[test]
     fn issue36_repin_preserves_fact_alignment() {
         let fixture = store_fixture();
@@ -1250,6 +1294,14 @@ mod saved_coverage {
             duplicate_first in any::<bool>(),
         ) {
             check_competing_providers(&format!("{number}.0"), duplicate_first);
+        }
+
+        #[test]
+        fn property_diff_singleton_probes_do_not_enumerate_names(
+            python in "python[0-9]{1,3}",
+            node in "nodejs[0-9]{1,3}",
+        ) {
+            check_singleton_probes([&python, &node]);
         }
 
         #[test]

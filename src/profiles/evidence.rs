@@ -492,11 +492,17 @@ impl<'a> SideEvidence<'a> {
             // The retained decoder checks fixed-path records against the
             // same label lists the collectors use.
             Some(Fact::Known(Value::Presence(PresenceKind::Absent))) => true,
-            // Complete project searches only cover selected roots and
-            // supported manifests within the search limits.
-            None => !matches!(
+            // Only enumerating collectors can certify an unrecorded
+            // component. Runtime probes report one executable, and project
+            // searches cover selected roots and supported manifests.
+            None => matches!(
                 identity.collector,
-                Collector::Config | Collector::Directories | Collector::Projects
+                Collector::RpmOstree
+                    | Collector::Flatpak
+                    | Collector::Homebrew
+                    | Collector::Rustup
+                    | Collector::Mise
+                    | Collector::UserServices
             ),
             _ => false,
         }

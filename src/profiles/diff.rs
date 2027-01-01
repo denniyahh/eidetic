@@ -7,7 +7,12 @@ use crate::cli::DiffInputs;
 use crate::scan::history::compare::{Observation, ScopeFacts};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::{self, Write as _};
+use std::fmt;
+
+mod report;
+#[cfg(target_os = "linux")]
+use report::ObservedReport;
+use report::{DeclaredReport, Filters};
 
 #[cfg(target_os = "linux")]
 #[path = "evidence.rs"]
@@ -24,6 +29,15 @@ pub(super) fn compare(
     after: &str,
     screen: &impl Fn(&str) -> bool,
 ) -> Result<DiffReport, &'static str> {
+    let filters = Filters::parse(inputs, screen)?;
+    for path in [inputs.input.as_deref(), inputs.mapping.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        if !screen(&path.to_string_lossy()) {
+            return Err("diff.invalid-path");
+        }
+    }
     if [before, after].into_iter().any(saved_selector) {
         if before.starts_with("revision:")
             || before.starts_with("target:")
@@ -33,7 +47,7 @@ pub(super) fn compare(
         }
         #[cfg(target_os = "linux")]
         {
-            return compare_observed(inputs, before, after, screen)
+            return compare_observed(inputs, before, after, screen, &filters)
                 .map(|report| DiffReport::Observed(Box::new(report)));
         }
         #[cfg(not(target_os = "linux"))]
@@ -52,7 +66,7 @@ pub(super) fn compare(
     let catalog = Catalog::new(read_declaration(path)?)?;
     let before = before.resolve(&catalog, &safe)?;
     let after = after.resolve(&catalog, &safe)?;
-    DeclaredReport::new(&catalog, [before, after], &safe)
+    DeclaredReport::new(&catalog, [before, after], &safe, &filters)
         .map(|report| DiffReport::Declared(Box::new(report)))
 }
 
@@ -80,15 +94,8 @@ impl DiffReport {
 
 #[cfg(target_os = "linux")]
 #[derive(Serialize)]
-pub(super) struct ObservedReport {
-    #[serde(flatten)]
-    facts: crate::scan::history::RetainedReport,
-    intent: ObservedIntent,
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Serialize)]
 struct ObservedIntent {
+    mapping_source: &'static str,
     before: IntentSide,
     after: Option<IntentSide>,
     hypothetical: Option<IntentSide>,
@@ -106,12 +113,23 @@ struct IntentSide {
 }
 
 #[cfg(target_os = "linux")]
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum ObservationSide {
     Before,
     After,
     Hypothetical,
+}
+
+#[cfg(target_os = "linux")]
+impl ObservationSide {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Before => "before",
+            Self::After => "after",
+            Self::Hypothetical => "hypothetical",
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -127,6 +145,8 @@ struct SideDependencies {
 struct Explanation {
     side: ObservationSide,
     observed: ObservedIdentity,
+    #[serde(serialize_with = "report::serialize_setting")]
+    setting: report::ObservedSetting,
     verdict: IntentVerdict,
     source: EvidenceSource,
     reason: IntentReason,
@@ -176,72 +196,22 @@ enum IntentReason {
 }
 
 #[cfg(target_os = "linux")]
-impl ObservedReport {
-    fn render_text(&self) -> String {
-        let mut text = self.facts.render_text();
-        for (side, intent) in [
-            ("Before", Some(&self.intent.before)),
-            ("After", self.intent.after.as_ref()),
-            ("Hypothetical", self.intent.hypothetical.as_ref()),
-        ] {
-            let Some(intent) = intent else { continue };
-            if let Some(revision) = &intent.revision {
-                let _ = writeln!(text, "{side} intent: {revision} ({})", intent.source);
-            } else {
-                let _ = writeln!(text, "{side} intent: {}", intent.source);
-            }
-            for (key, fact) in &intent.entries {
-                let _ = writeln!(text, "  {key}: {fact}");
-            }
-            for gap in &intent.gaps {
-                let _ = writeln!(text, "  Gap: {gap}");
-            }
+impl IntentReason {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::HistoricalIntentUnavailable => "historical-intent-unavailable",
+            Self::MappingMissing => "mapping-missing",
+            Self::MappingAmbiguous => "mapping-ambiguous",
+            Self::DeclarationKeyUnavailable => "declaration-key-unavailable",
+            Self::ObservationUnavailable => "observation-unavailable",
+            Self::MatchesDeclaredValue => "matches-declared-value",
+            Self::ContradictsDeclaredValue => "contradicts-declared-value",
+            Self::RequiredObservationAbsent => "required-observation-absent",
+            Self::ExplicitOmission => "explicit-omission",
+            Self::AlternativeCorrespondence => "alternative-correspondence",
+            Self::ExpectedProviderUnavailable => "expected-provider-unavailable",
+            Self::AffirmativeUnmanagedStatus => "affirmative-unmanaged-status",
         }
-        for row in &self.intent.observations {
-            let side = serde_json::to_value(row.side).expect("side serializes");
-            let verdict = serde_json::to_value(&row.verdict).expect("verdict serializes");
-            let reason = serde_json::to_value(&row.reason).expect("reason serializes");
-            let source = serde_json::to_value(&row.source).expect("source serializes");
-            let field = serde_json::to_value(row.observed.field).expect("field serializes");
-            let _ = write!(
-                text,
-                "{} {}/{}/{} slot {} {}: {} ({}, {})",
-                side.as_str().unwrap(),
-                row.observed.collector.name(),
-                row.observed.scope.name(),
-                row.observed.name,
-                row.observed.slot.as_deref().unwrap_or("none"),
-                field.as_str().unwrap(),
-                verdict.as_str().unwrap(),
-                reason.as_str().unwrap(),
-                source.as_str().unwrap(),
-            );
-            if let Some(key) = &row.declaration_key {
-                let _ = write!(text, " | {key}");
-            }
-            if let Some(origin) = &row.origin {
-                let _ = write!(text, " (origin {origin})");
-            }
-            text.push('\n');
-        }
-        for dependencies in &self.intent.dependencies {
-            let side = serde_json::to_value(dependencies.side).expect("side serializes");
-            let _ = writeln!(
-                text,
-                "{} dependencies: {} ({})",
-                side.as_str().unwrap(),
-                dependencies.evidence.state,
-                dependencies.evidence.source,
-            );
-            for (from, to) in dependencies.evidence.edges() {
-                let _ = writeln!(
-                    text,
-                    "  {}/{} -> {}/{}",
-                    from.revision, from.key, to.revision, to.key
-                );
-            }
-        }
-        text
     }
 }
 
@@ -251,6 +221,7 @@ fn compare_observed(
     before: &str,
     after: &str,
     screen: &impl Fn(&str) -> bool,
+    filters: &Filters,
 ) -> Result<ObservedReport, &'static str> {
     use crate::scan::history::read_observations;
 
@@ -260,7 +231,8 @@ fn compare_observed(
         .map(|pin| parse_pin(pin, &safe))
         .transpose()?;
     let second = (after != "desired" && alternate.is_none()).then_some(after);
-    let facts = read_observations(before, second)?;
+    let mut facts = read_observations(before, second)?;
+    let projection_gaps = report::screen_retained(&mut facts, screen);
     let catalog = inputs
         .input
         .as_deref()
@@ -297,11 +269,16 @@ fn compare_observed(
                 source: "unknown",
                 revision,
                 entries: BTreeMap::new(),
-                gaps: BTreeSet::new(),
+                gaps: BTreeSet::from(["historical-intent-unavailable"]),
             })
         }
     };
     let mut intent = ObservedIntent {
+        mapping_source: if inputs.mapping.is_some() {
+            "supplied-mapping"
+        } else {
+            "none"
+        },
         before: historical(&facts.before)?,
         after: facts.after.as_ref().map(historical).transpose()?,
         hypothetical: alternate
@@ -333,7 +310,7 @@ fn compare_observed(
                 &facts,
                 &mapping,
                 &dependencies,
-                &safe,
+                screen,
             ));
             intent.dependencies.push(SideDependencies {
                 side,
@@ -341,7 +318,7 @@ fn compare_observed(
             });
         }
     }
-    Ok(ObservedReport { facts, intent })
+    Ok(ObservedReport::new(facts, intent, filters, projection_gaps))
 }
 
 #[cfg(target_os = "linux")]
@@ -377,6 +354,14 @@ fn explain_observation(
             let mut row = Explanation {
                 side,
                 observed: observed.clone(),
+                setting: report::ObservedSetting::new(
+                    observed.clone(),
+                    if after {
+                        facts.after.as_ref().unwrap()
+                    } else {
+                        &facts.before
+                    },
+                ),
                 verdict: IntentVerdict::Unknown,
                 source: EvidenceSource::Unknown,
                 reason: IntentReason::HistoricalIntentUnavailable,
@@ -573,39 +558,11 @@ struct ResolvedSide {
 }
 
 #[derive(Serialize)]
-pub(super) struct DeclaredReport {
-    schema_revision: u32,
-    before: Side,
-    after: Side,
-    rows: Vec<Row>,
-    coverage: &'static str,
-    gaps: BTreeSet<&'static str>,
-    counts: Counts,
-}
-
-#[derive(Serialize)]
 struct Side {
     revision: RevisionRef,
     source: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     target_id: Option<String>,
-}
-
-#[derive(Serialize)]
-struct Row {
-    key: String,
-    before: Fact,
-    after: Fact,
-    verdict: &'static str,
-    reason: &'static str,
-}
-
-#[derive(Default, Serialize)]
-struct Counts {
-    equal: usize,
-    value_changed: usize,
-    provenance_changed: usize,
-    unknown: usize,
 }
 
 #[derive(Default, Serialize)]
@@ -632,74 +589,6 @@ enum Fact {
 struct Detail {
     origin: RevisionRef,
     provenance: &'static str,
-}
-
-impl DeclaredReport {
-    fn new(
-        catalog: &Catalog,
-        [before, after]: [ResolvedSide; 2],
-        safe: &impl Fn(&str) -> bool,
-    ) -> Result<Self, &'static str> {
-        let mut facts = BTreeMap::<String, [Fact; 2]>::new();
-        let mut gaps = BTreeSet::new();
-        for (index, report) in [&before.intent, &after.intent].into_iter().enumerate() {
-            for (key, fact) in screened_entries(catalog, report, safe, &mut gaps)? {
-                facts.entry(key).or_default()[index] = fact;
-            }
-        }
-
-        let mut counts = Counts::default();
-        let rows = facts
-            .into_iter()
-            .map(|(key, [before, after])| {
-                let (verdict, reason) = compare_facts(&before, &after, &mut counts);
-                Row {
-                    key,
-                    before,
-                    after,
-                    verdict,
-                    reason,
-                }
-            })
-            .collect();
-        Ok(Self {
-            schema_revision: 1,
-            before: before.side,
-            after: after.side,
-            rows,
-            coverage: if gaps.is_empty() {
-                "complete"
-            } else {
-                "partial"
-            },
-            gaps,
-            counts,
-        })
-    }
-
-    pub fn render_text(&self) -> String {
-        let mut text = format!("Declared intent diff (schema {})\n", self.schema_revision);
-        let _ = writeln!(text, "Before: {}", self.before);
-        let _ = writeln!(text, "After: {}", self.after);
-        let _ = writeln!(text, "Coverage: {}", self.coverage);
-        for gap in &self.gaps {
-            let _ = writeln!(text, "Gap: {gap}");
-        }
-        for row in &self.rows {
-            let _ = writeln!(
-                text,
-                "{}: {} ({}) | {} -> {}",
-                row.key, row.verdict, row.reason, row.before, row.after
-            );
-        }
-        let counts = &self.counts;
-        let _ = writeln!(
-            text,
-            "Counts: {} equal, {} value-changed, {} provenance-changed, {} unknown",
-            counts.equal, counts.value_changed, counts.provenance_changed, counts.unknown
-        );
-        text
-    }
 }
 
 fn screened_entries(
@@ -764,42 +653,6 @@ fn screen_entry(
             }
         }
         EntryState::Omitted => Fact::Omitted { detail },
-    }
-}
-
-fn compare_facts(before: &Fact, after: &Fact, counts: &mut Counts) -> (&'static str, &'static str) {
-    let matched = match (before, after) {
-        (Fact::Withheld { .. }, _) | (_, Fact::Withheld { .. }) => {
-            counts.unknown += 1;
-            return ("unknown", "withheld-evidence");
-        }
-        (
-            Fact::Set {
-                value: left,
-                detail: a,
-            },
-            Fact::Set {
-                value: right,
-                detail: b,
-            },
-        ) if left == right => Some(a.origin == b.origin),
-        (Fact::Omitted { detail: a }, Fact::Omitted { detail: b }) => Some(a.origin == b.origin),
-        // Every row starts with an entry on at least one side.
-        _ => None,
-    };
-    match matched {
-        Some(true) => {
-            counts.equal += 1;
-            ("equal", "same-state-and-origin")
-        }
-        Some(false) => {
-            counts.provenance_changed += 1;
-            ("provenance-changed", "different-origin")
-        }
-        None => {
-            counts.value_changed += 1;
-            ("value-changed", "different-declared-state")
-        }
     }
 }
 

@@ -48,12 +48,21 @@ pub struct DiffArgs {
     /// Second revision, target or saved observation selector
     #[arg(allow_hyphen_values = true)]
     pub after: String,
-    /// Path to the JSON declaration
-    #[arg(long, value_name = "FILE")]
-    pub input: Option<PathBuf>,
+    #[command(flatten)]
+    pub input: DiffInputs,
     /// Output format
     #[arg(long, value_enum, default_value = "text")]
     pub format: ProfilesFormat,
+}
+
+#[derive(Args, Debug)]
+pub struct DiffInputs {
+    /// Path to the JSON declaration
+    #[arg(long, value_name = "FILE")]
+    pub input: Option<PathBuf>,
+    /// Path to optional JSON mapping evidence for saved observations
+    #[arg(long, value_name = "FILE")]
+    pub mapping: Option<PathBuf>,
 }
 
 #[derive(Args, Debug)]

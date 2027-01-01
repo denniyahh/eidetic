@@ -2,15 +2,26 @@ use super::input::{RevisionRef, read_declaration, validate_token};
 use super::resolve::{
     Catalog, EffectiveEntry, EntryState, ResolveReport, resolve_revision, resolve_target,
 };
+use crate::cli::DiffInputs;
+#[cfg(target_os = "linux")]
+use crate::scan::history::compare::{
+    Fact as ObservedFact, Observation, ScopeFacts, Value as ObservedValue,
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
-use std::path::PathBuf;
+
+#[cfg(target_os = "linux")]
+#[path = "evidence.rs"]
+pub(super) mod evidence;
+
+#[cfg(target_os = "linux")]
+use evidence::{FieldBindings, Mapping, ObservedIdentity};
 
 const INVALID_SELECTOR: &str = "diff.invalid-selector";
 
 pub(super) fn compare(
-    path: &Option<PathBuf>,
+    inputs: &DiffInputs,
     before: &str,
     after: &str,
     screen: &impl Fn(&str) -> bool,
@@ -24,12 +35,15 @@ pub(super) fn compare(
         }
         #[cfg(target_os = "linux")]
         {
-            return compare_observed(path, before, after, screen).map(DiffReport::Observed);
+            return compare_observed(inputs, before, after, screen).map(DiffReport::Observed);
         }
         #[cfg(not(target_os = "linux"))]
         return Err("history.unsupported");
     }
-    let path = path.as_deref().ok_or("diff.input-required")?;
+    if inputs.mapping.is_some() {
+        return Err("diff.unexpected-mapping");
+    }
+    let path = inputs.input.as_deref().ok_or("diff.input-required")?;
     let safe = |token: &str| validate_token(token).is_ok() && screen(token);
     let before = Selector::parse(before, &safe)?;
     let after = Selector::parse(after, &safe)?;
@@ -78,6 +92,7 @@ struct ObservedIntent {
     before: IntentSide,
     after: Option<IntentSide>,
     hypothetical: Option<IntentSide>,
+    observations: Vec<Explanation>,
 }
 
 #[cfg(target_os = "linux")]
@@ -87,6 +102,62 @@ struct IntentSide {
     revision: Option<RevisionRef>,
     entries: BTreeMap<String, Fact>,
     gaps: BTreeSet<&'static str>,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum ObservationSide {
+    Before,
+    After,
+    Hypothetical,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Serialize)]
+struct Explanation {
+    side: ObservationSide,
+    observed: ObservedIdentity,
+    verdict: IntentVerdict,
+    source: EvidenceSource,
+    reason: IntentReason,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    declaration_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<RevisionRef>,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum IntentVerdict {
+    Intentional,
+    Drift,
+    Omitted,
+    Unknown,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum EvidenceSource {
+    SuppliedMapping,
+    Unknown,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum IntentReason {
+    HistoricalIntentUnavailable,
+    MappingMissing,
+    MappingAmbiguous,
+    DeclarationKeyUnavailable,
+    ObservationUnavailable,
+    MatchesDeclaredValue,
+    ContradictsDeclaredValue,
+    RequiredObservationAbsent,
+    ExplicitOmission,
 }
 
 #[cfg(target_os = "linux")]
@@ -111,13 +182,40 @@ impl ObservedReport {
                 let _ = writeln!(text, "  Gap: {gap}");
             }
         }
+        for row in &self.intent.observations {
+            let side = serde_json::to_value(row.side).expect("side serializes");
+            let verdict = serde_json::to_value(&row.verdict).expect("verdict serializes");
+            let reason = serde_json::to_value(&row.reason).expect("reason serializes");
+            let source = serde_json::to_value(&row.source).expect("source serializes");
+            let field = serde_json::to_value(row.observed.field).expect("field serializes");
+            let _ = write!(
+                text,
+                "{} {}/{}/{} slot {} {}: {} ({}, {})",
+                side.as_str().unwrap(),
+                row.observed.collector.name(),
+                row.observed.scope.name(),
+                row.observed.name,
+                row.observed.slot.as_deref().unwrap_or("none"),
+                field.as_str().unwrap(),
+                verdict.as_str().unwrap(),
+                reason.as_str().unwrap(),
+                source.as_str().unwrap(),
+            );
+            if let Some(key) = &row.declaration_key {
+                let _ = write!(text, " | {key}");
+            }
+            if let Some(origin) = &row.origin {
+                let _ = write!(text, " (origin {origin})");
+            }
+            text.push('\n');
+        }
         text
     }
 }
 
 #[cfg(target_os = "linux")]
 fn compare_observed(
-    path: &Option<PathBuf>,
+    inputs: &DiffInputs,
     before: &str,
     after: &str,
     screen: &impl Fn(&str) -> bool,
@@ -131,11 +229,18 @@ fn compare_observed(
         .transpose()?;
     let second = (after != "desired" && alternate.is_none()).then_some(after);
     let facts = read_observations(before, second)?;
-    let catalog = path
+    let catalog = inputs
+        .input
         .as_deref()
         .map(|path| Catalog::new(read_declaration(path)?))
         .transpose()?;
-    let historical = |observation: &crate::scan::history::compare::Observation<'_>| {
+    let mapping = inputs
+        .mapping
+        .as_deref()
+        .map(|path| Mapping::read(path, screen))
+        .transpose()?
+        .unwrap_or_default();
+    let historical = |observation: &Observation<'_>| {
         use crate::scan::history::Target;
 
         let revision = match observation.target.as_ref() {
@@ -164,7 +269,7 @@ fn compare_observed(
             })
         }
     };
-    let intent = ObservedIntent {
+    let mut intent = ObservedIntent {
         before: historical(&facts.before)?,
         after: facts.after.as_ref().map(historical).transpose()?,
         hypothetical: alternate
@@ -174,8 +279,170 @@ fn compare_observed(
                 resolved_intent(catalog, pin, "hypothetical", &safe)
             })
             .transpose()?,
+        observations: Vec::new(),
     };
+    for side in [
+        ObservationSide::Before,
+        ObservationSide::After,
+        ObservationSide::Hypothetical,
+    ] {
+        let pair = match side {
+            ObservationSide::Before => Some((&facts.before, &intent.before)),
+            ObservationSide::After => facts.after.as_ref().zip(intent.after.as_ref()),
+            ObservationSide::Hypothetical => {
+                intent.hypothetical.as_ref().map(|pin| (&facts.before, pin))
+            }
+        };
+        if let Some((capture, pin)) = pair {
+            explain_observation(
+                side,
+                capture,
+                pin,
+                &facts,
+                &mapping,
+                &safe,
+                &mut intent.observations,
+            );
+        }
+    }
     Ok(ObservedReport { facts, intent })
+}
+
+#[cfg(target_os = "linux")]
+fn explain_observation(
+    side: ObservationSide,
+    capture: &Observation<'_>,
+    intent: &IntentSide,
+    facts: &crate::scan::history::RetainedReport,
+    mapping: &Mapping,
+    safe: &impl Fn(&str) -> bool,
+    explanations: &mut Vec<Explanation>,
+) {
+    let after = matches!(side, ObservationSide::After);
+    let bindings = intent
+        .revision
+        .as_ref()
+        .filter(|_| intent.source != "unknown")
+        .map(|revision| mapping.fields_for(capture, revision));
+    let observations: BTreeMap<_, _> = facts
+        .rows
+        .iter()
+        .filter_map(|row| {
+            let fact = if after { &row.after } else { &row.before };
+            fact.as_ref()
+                .map(|fact| (ObservedIdentity::new(&row.key, row.field), fact))
+        })
+        .collect();
+    let keys: BTreeSet<_> = observations
+        .keys()
+        .map(ObservedIdentity::component)
+        .collect();
+    let absence: BTreeMap<_, &ScopeFacts> = facts
+        .coverage
+        .iter()
+        .filter_map(|scope| {
+            let facts = if after { &scope.after } else { &scope.before };
+            facts
+                .as_ref()
+                .map(|facts| ((scope.at.collector, scope.at.scope), facts))
+        })
+        .collect();
+    let missing = bindings
+        .iter()
+        .flat_map(FieldBindings::iter)
+        .filter(|identity| !observations.contains_key(identity));
+    for observed in observations.keys().chain(missing) {
+        let fact = observations.get(observed).copied();
+        let proven_absent = !keys.contains(&observed.component())
+            && absence
+                .get(&(observed.collector, observed.scope))
+                .is_some_and(|scope| scope.absence_eligible);
+        let mut row = Explanation {
+            side,
+            observed: observed.clone(),
+            verdict: IntentVerdict::Unknown,
+            source: EvidenceSource::Unknown,
+            reason: IntentReason::HistoricalIntentUnavailable,
+            declaration_key: None,
+            origin: None,
+        };
+        if let Some(bindings) = &bindings {
+            match bindings.key(observed) {
+                Ok(Some(key)) => row.explain_field(key, &intent.entries, fact, proven_absent, safe),
+                Ok(None) => row.reason = IntentReason::MappingMissing,
+                Err(()) => row.reason = IntentReason::MappingAmbiguous,
+            }
+        }
+        explanations.push(row);
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Explanation {
+    fn explain_field(
+        &mut self,
+        key: &str,
+        entries: &BTreeMap<String, Fact>,
+        fact: Option<&ObservedFact>,
+        proven_absent: bool,
+        safe: &impl Fn(&str) -> bool,
+    ) {
+        self.source = EvidenceSource::SuppliedMapping;
+        self.declaration_key = Some(key.into());
+        let (verdict, reason, origin) = match entries.get(key) {
+            Some(Fact::Omitted { detail }) => (
+                IntentVerdict::Omitted,
+                IntentReason::ExplicitOmission,
+                Some(&detail.origin),
+            ),
+            Some(Fact::Set { value, detail }) => {
+                let scalar = fact.and_then(|fact| observed_scalar(fact, &self.observed, safe));
+                let (verdict, reason) = match scalar {
+                    Some(observed) if observed == value => (
+                        IntentVerdict::Intentional,
+                        IntentReason::MatchesDeclaredValue,
+                    ),
+                    Some(_) => (IntentVerdict::Drift, IntentReason::ContradictsDeclaredValue),
+                    None if proven_absent && self.observed.complete_slot() => (
+                        IntentVerdict::Drift,
+                        IntentReason::RequiredObservationAbsent,
+                    ),
+                    None => (IntentVerdict::Unknown, IntentReason::ObservationUnavailable),
+                };
+                (verdict, reason, Some(&detail.origin))
+            }
+            _ => (
+                IntentVerdict::Unknown,
+                IntentReason::DeclarationKeyUnavailable,
+                None,
+            ),
+        };
+        self.verdict = verdict;
+        self.reason = reason;
+        self.origin = origin.cloned();
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn observed_scalar<'a>(
+    fact: &'a ObservedFact,
+    observed: &ObservedIdentity,
+    safe: &impl Fn(&str) -> bool,
+) -> Option<&'a str> {
+    if !observed.complete_slot() {
+        return None;
+    }
+    let value = match fact {
+        ObservedFact::Known(ObservedValue::Label(label)) => label,
+        ObservedFact::Known(ObservedValue::Versions(versions)) => {
+            let [one] = versions.as_slice() else {
+                return None;
+            };
+            one
+        }
+        _ => return None,
+    };
+    safe(value.as_str()).then_some(value.as_str())
 }
 
 #[cfg(target_os = "linux")]

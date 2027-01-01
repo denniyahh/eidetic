@@ -1,163 +1,236 @@
 ---
-last_mapped_commit: 4c989438704756ce0fc9ee95f24d3f493f6606d3
-last_mapped_at: 2026-11-21
+last_mapped_commit: e7b959ba762ea2c4e7a67d418d68c038f2a02ac1
+last_mapped_at: 2027-01-01
 ---
 # Codebase Concerns
 
-**Analysis Date:** 2026-11-21
+**Analysis Date:** 2027-01-01
+
+Method: static reading of the tree at `e7b959b` plus open GitHub issues. Nothing was built or run. "Confirmed in source" means the code path was read, not reproduced.
 
 ## Tech Debt
 
-**Monolithic sync module:**
-- Issue: `src/sync/mod.rs` is 19,867 lines (production code plus ~147 inline `#[test]` functions), about 57% of all Rust in the repo. Scan, render, merge, push, remote clone and path-safety logic share one file.
-- Files: `src/sync/mod.rs`, siblings `src/sync/merge.rs`, `src/sync/staging.rs`, `src/sync/state.rs`
-- Impact: Hard to review, slow to navigate, high merge-conflict rate across phase branches; graph/grep results are dominated by this file.
-- Fix approach: Split by responsibility (scan/classify, push, pull, remote/git plumbing, path safety) into submodules under `src/sync/`; move inline tests into per-submodule `#[cfg(test)]` blocks. Refactor with the full suite green before and after.
+**CI runs only a selection of the tests (highest priority):**
+- Issue: `.github/workflows/property-tests.yml` runs the `*_properties` targets, `naming`, a few `--bin eidetic` filters (`records::fixtures::`, `scan::`, `records::live_tests::`, `process::tests::test_capped_`, Phase 10 guards) and four prefixes of `tests/e2e_lifecycle.rs`. No workflow runs the full suite, `cargo clippy` or `cargo fmt --check`.
+- Files: `.github/workflows/property-tests.yml`, `src/sync/`, `src/sanitizer/`, `src/audit/`, `src/init.rs`, `tests/e2e_lifecycle.rs`
+- Impact: The sync, sanitizer, audit, init, template, manifest and TypeSafe unit tests (about 430 `#[test]` in `src/sync/` alone) and about 207 of the 259 top-level `test_` functions in `tests/e2e_lifecycle.rs` can regress with green checks. `scripts/hooks/pre-push` runs cargo-deny only, so they depend on manual runs.
+- Fix approach: Add a Linux job running `cargo test --locked` and `cargo clippy --all-targets -- -D warnings`, with its own time budget (the property jobs already sit near their 10 minute limit, see issue #35). Settle issue #38 first or run history tests single-threaded.
 
-**Exit paths scattered through `main`:**
-- Issue: `src/main.rs` calls `std::process::exit` at ~30 sites (lines 63-484) with a mix of literals `1`/`2` and `EXIT_HARD_FAILURE`.
+**Very large files:**
+- Issue: `src/sync/mod.rs` is 22,177 lines, of which the inline `mod tests` starts at line 5153. `tests/e2e_lifecycle.rs` is 19,327 lines. `src/main.rs` is 2,932 lines and holds command dispatch and the TypeSafe approval flow.
+- Files: `src/sync/mod.rs`, `tests/e2e_lifecycle.rs`, `src/main.rs`
+- Impact: Slow review and navigation, merge conflicts.
+- Fix approach: Move the sync tests to `src/sync/tests/` (the `src/scan/tests/` layout), then split remote/git plumbing, push validation and path safety into submodules. Split the e2e file by command. Keep CI name filters valid when moving tests.
+
+**Binary-only crate, sources re-included by property tests:**
+- Issue: There is no `src/lib.rs`. `tests/phase07_properties.rs`, `tests/phase08_properties.rs`, `tests/phase10_properties.rs` and `tests/naming_properties.rs` compile production files through `#[path = "../src/..."]`.
+- Files: `src/main.rs`, `tests/`
+- Impact: Moving a module or adding a `crate::` dependency to an included file breaks test targets. The tests exercise a second compilation of the code.
+- Fix approach: Add a library target, have `src/main.rs` and the tests use it.
+
+**Exit codes spread across `main`:**
+- Issue: `std::process::exit` is called at many sites in `src/main.rs` (about 45 matching lines under `src/`).
 - Files: `src/main.rs`, `src/cli/mod.rs`
-- Impact: The POSIX exit contract (0 clean / 1 drift / 2 critical, CLI-04) is enforced by convention only; easy to regress.
-- Fix approach: One pure `outcome -> exit code` mapping per command (Pattern 2 in `.planning/phases/03-doctor-cli-hardening/03-RESEARCH.md`), commands return a result, a single exit site in `main`.
+- Impact: The 0/1/2 exit contract is kept by convention.
+- Fix approach: Commands return a typed outcome; one mapping function and one exit site.
 
-**Heavy `unwrap`/`expect` use:**
-- Issue: `src/sync/mod.rs` has ~890 `unwrap()`/`expect(` occurrences, `src/sync/state.rs` ~70, `src/process.rs` ~24 (counts include inline tests; production share not separated).
-- Files: `src/sync/mod.rs`, `src/sync/state.rs`, `src/process.rs`
-- Impact: Any production unwrap is a panic, which bypasses the exit-code contract.
-- Fix approach: Audit non-test occurrences; replace with `?` and typed errors; add `clippy::unwrap_used` for non-test code.
+**Fixture-only code in the production module tree:**
+- Issue: `src/records/mod.rs` puts `#[cfg_attr(not(test), allow(dead_code))]` on `model` because comparison and retention run only in tests. `taxonomy demo` (synthetic data) ships as a command.
+- Files: `src/records/mod.rs`, `src/records/model.rs`, `src/taxonomy/`, `src/main.rs`
+- Impact: The `allow` can hide real dead code in `model`.
+- Fix approach: Gate the fixture-only items with `#[cfg(test)]` or connect them to a live path.
 
-**Semantic gate (Gate 4) is a placeholder:**
-- Issue: `src/semantic/mod.rs` implements `TypeSafeClient` and verdict models, but pipeline wiring, config (`[sync.semantic]`), credential resolution and timeouts are not done.
-- Files: `src/semantic/mod.rs`, `src/main.rs`, `docs/BACKLOG.md` item 1
-- Impact: AGENTS.md policy drift is not audited semantically; fail-closed behaviour (SEC-05) is phase 03 scope.
-- Fix approach: Follow Pattern 5 in `03-RESEARCH.md`; add mock-HTTP tests.
+**Two template trees:**
+- Issue: The legacy `template/` tree mirrors parts of `templates/projects/`. `test_legacy_template_mirror_matches_shipped` in `src/template/mod.rs` pins four files byte for byte (`LEGACY_MIRROR`). The hook copies under `template/scripts/hooks/` are outside that list. `template/scratch/ci-mac.sh` and `check-workflow-budgets.sh` exist only in the legacy tree.
+- Files: `template/`, `templates/projects/`, `src/template/mod.rs`
+- Impact: Edits can land in one copy. That unpinned test is also outside CI.
+- Fix approach: Retire `template/`, or add the hooks to `LEGACY_MIRROR`.
 
-**Duplicated template trees:**
-- Issue: `template/` and `templates/projects/` carry near-identical scripts and hooks (e.g. `template/scratch/new-worktree.sh` and `templates/projects/agents/scratch/new-worktree.sh`, both `pre-commit` hooks).
-- Files: `template/`, `templates/projects/agents/`, `templates/projects/generic/`
-- Impact: Fixes must be applied twice; drift between copies goes unnoticed.
-- Fix approach: Pick one source tree (or generate one from the other) and add a test asserting equality until merged.
+**Stale backlog and docs:**
+- Issue: `docs/BACKLOG.md` item 1 calls TypeSafe pipeline wiring a placeholder, but `src/main.rs` runs it during `sync push` (`typesafe_push_approval`). The proposed `[sync.semantic]` configuration does not exist: endpoint and model are literals in `src/semantic/mod.rs`. `README.md` line 101 advertises Linux, macOS and Windows.
+- Files: `docs/BACKLOG.md`, `README.md`, `src/semantic/mod.rs`
+- Impact: Planning can start from wrong assumptions.
+- Fix approach: Update the backlog item; state platform support per feature.
+
+**Open issues whose fixes appear merged:**
+- Issue: Phase 09 fix commits address selected-executable changes, project label proof and catalog-before-body staging (issues #24 to #26), and `docs/SPECIFICATION.md` covers uncertain baseline recovery (#27), yet those issues are open.
+- Files: `src/scan/history/store.rs`, `docs/SPECIFICATION.md`
+- Impact: The issue list overstates open defects.
+- Fix approach: Re-verify each and close. This audit did not run them.
 
 **Vendored gitleaks config uses deprecated syntax:**
-- Issue: `# TODO: change to [[allowlists]]` on the singular `[allowlist]` table.
-- Files: `src/sanitizer/rules/gitleaks.toml:21`
-- Impact: Breaks when gitleaks drops the old key; also its 16 public example keys trip GitHub secret scanning (handled by `.github/secret_scanning.yml`).
-- Fix approach: Track upstream gitleaks rule updates; migrate on next vendor refresh.
+- Issue: `# TODO: change to [[allowlists]]`.
+- Files: `src/sanitizer/rules/gitleaks.toml` (line 21)
+- Impact: Breaks if upstream drops the old key. Refresh is manual.
+- Fix approach: Script a vendor refresh pinned to a gitleaks tag.
 
 ## Known Bugs
 
-All below are logged in `.planning/todos/pending/`.
+**Unreadable project override counts as missing (issue #20, confirmed in source, high):**
+- Symptoms: `sync push` can publish the file an override protects.
+- Files: `src/sync/mod.rs` (`check_for_override` uses `Path::exists()`)
+- Trigger: Remove search permission on a directory under `.eidetic/overrides/`.
+- Workaround: Keep override directories readable.
+- Fix approach: Mirror `checked_agent_override`, which returns an error. Add an e2e push test with a readable control.
 
-**Init-kept files are published as shared templates (major):**
-- Symptoms: A custom `.gitignore` kept by `ude init` reads "Locally Modified"; the next `ude sync push` overwrites upstream `gitignore.repo` for every project. Same when the template is absent.
-- Files: `src/main.rs`, `src/sync/mod.rs`, `src/sync/state.rs`
-- Trigger: init over a custom `.gitignore`, then push.
-- Workaround: `git revert` upstream.
+**One symlinked managed file stops the whole scan:**
+- Symptoms: `scan_project_capturing_rules` propagates the `read_if_present` refusal with `?`, so status, pull and push fail for all managed files.
+- Files: `src/sync/mod.rs`
+- Trigger: e.g. `.agents/AGENTS.md` as a link to another file (confirmed in source).
+- Workaround: Replace the link with a regular file, or exclude the path.
 
-**One symlinked managed file aborts all sync commands (major):**
-- Symptoms: `scan_project` propagates the symlink refusal with `?`; status/pull/push exit 2 for all managed files. Init still reports the symlink as "kept".
-- Files: `src/sync/mod.rs` (`read_if_present` in `scan_project`), `src/main.rs` (`kept_committed`)
-- Trigger: committed `.agents/AGENTS.md -> ../CLAUDE.md`.
-- Workaround: replace the link with a regular file.
+**History cannot be first created under a setgid parent (issue #31, confirmed in source):**
+- Symptoms: The first `scan --save` returns `history.invalid`.
+- Files: `src/scan/history/store.rs` (`EntryMode::PrivateDirectory` requires mode exactly `0700`; a new directory inherits setgid)
+- Workaround: Clear setgid on the state parent.
 
-**Symlinked project root (major):**
-- Symptoms: `refuse_symlink_under` never checks the root; `ude init --path link` writes into the target and then fails to save `.ude/state.json` (now exits 2, but files are already written).
-- Files: `src/main.rs`, `src/sync/mod.rs`
-- Workaround: pass the canonical path.
+**Parallel `cargo test` can fail with `history.busy` (issue #38, reported, cause unverified):**
+- Files: `src/scan/history/tests.rs`, `src/scan/history/tests/generated_history_cases.rs`
+- Workaround: `--test-threads=1` or nextest.
 
-**Init refusals after writes (minor):** unreadable `.gitignore` or committed file refusal happens after `.gitconfig`/scaffolding are written. Files: `src/main.rs`.
-
-**Home-path placeholder leak (minor, latent):** `{{ user.home }}` followed by `, ; . ) }` is not reversed on push, publishing the pusher's absolute home path. Files: `src/sync/mod.rs`.
-
-**push_updates renders with host home (minor):** `dummy_ctx` from `TemplateContext::detect_for_project` ignores the `user_home`/`xdg_config` arguments. Files: `src/sync/mod.rs` (`push_updates`).
-
-**Doctor audits a fixed allowed_signers path (minor):** reads `$XDG_CONFIG_HOME/git/allowed_signers`, not `gpg.ssh.allowedSignersFile`. Files: `src/audit/mod.rs` (`audit_host`). Reasoned, not reproduced.
+**Reported, not re-checked in this audit:**
+- Ordinary project paths withheld as secrets (issue #17), in `src/scan/projects.rs`. Fails safe with `partial` coverage.
+- User-service comparison reports `different-population` when `XDG_RUNTIME_DIR` is replaced (issue #32), in `src/scan/services.rs`.
 
 ## Security Considerations
 
-**TOCTOU symlink writes:**
-- Risk: Init/sync check symlinks once, then write with link-following APIs; a symlink planted mid-run redirects a write outside the project (reproduced for init).
-- Files: `src/main.rs` (`copy_template_file`, `render_and_write`), `src/sync/staging.rs` (`StagedTransaction`)
-- Current mitigation: pre-flight `refuse_symlink_under`; committed symlinks refused.
-- Recommendations: dir-handle-relative opens with `O_NOFOLLOW`/`openat2 RESOLVE_BENEATH` (cap-std or rustix), with a Windows story.
+**Clone URL passed without `--`:**
+- Risk: `ensure_remote_repo` runs `git clone --depth 1 -b <branch> <remote_url> <target>`. A URL starting with `-` is parsed as an option. `sync.central_repo` can come from a project's manifest.
+- Files: `src/sync/mod.rs` (`ensure_remote_repo`), `src/manifest/mod.rs`
+- Current mitigation: `ls-remote` uses `--`; push calls it first. No guard on the clone itself was found.
+- Recommendations: Insert `--`, and test a dash-prefixed URL against a normal control.
 
-**Missing `--` before clone URL:**
-- Risk: `ensure_remote_repo` runs `git clone --depth 1 -b <branch> <remote_url> <target>`; a manifest URL beginning with `-` is parsed as an option.
-- Files: `src/sync/mod.rs` (`ensure_remote_repo`)
-- Current mitigation: none on clone; `ls-remote`/`push` already use `--`.
-- Recommendations: insert `--`; test with a `-`-prefixed URL plus a normal control.
+**Check-then-write on managed paths:**
+- Risk: Symlink checks are separate from the path-based write or rename, so a link planted in between can redirect it.
+- Files: `src/sync/mod.rs` (`refuse_symlink_under`, `validate_safe_write_target`), `src/sync/staging.rs`, `src/init.rs`
+- Current mitigation: Pre-flight refusal over all targets, re-check at staging. `src/init.rs` states the check is not race-safe. No `openat`/`O_NOFOLLOW` use was found in `src/`.
+- Recommendations: Directory-handle-relative operations (cap-std or rustix).
 
-**Generated projects' pre-commit does not scan secrets:**
-- Risk: Template hooks chain to the developer's global hook for gitleaks; with none or no gitleaks on PATH, commits proceed unscanned.
-- Files: `template/scripts/hooks/pre-commit`, `templates/projects/generic/hooks/pre-commit`
-- Current mitigation: this repo's own `scripts/hooks/pre-commit` with pinned gitleaks in `mise.toml`.
-- Recommendations: template hook runs `gitleaks git --pre-commit --staged --redact` and fails hard when absent.
+**Agent rules leave the machine when TypeSafe is configured:**
+- Risk: With `TYPESAFE_API_KEY` set, `sync push` sends the original and candidate `AGENTS.md` text to `https://api.typesafe.ai`.
+- Files: `src/semantic/mod.rs`, `src/main.rs`
+- Current mitigation: Opt-in by key; pre-send refusal (`typesafe_send_refusal`); key and body on curl stdin; `curl -q`; timeouts; confidence and margin thresholds.
+- Recommendations: Keep the opt-in documented. Depends on a `curl` found on `PATH`.
 
-**Accepted residual: global git redirect keys:**
-- Risk: global `url.*.insteadOf` and other redirect keys can reroute pushes (T-02-77, accepted by operator).
-- Files: `src/sync/mod.rs`; register in `.planning/phases/02-sanitizer-boundaries-security-hardening/`
-- Recommendations: revisit when hermetic git config is extended.
+**Generated projects' pre-commit does not require a secret scan:**
+- Risk: The hook runs the global pre-commit if one is executable; otherwise commits pass unscanned.
+- Files: `templates/projects/generic/hooks/pre-commit`, `template/scripts/hooks/pre-commit`
+- Current mitigation: This repository's own `scripts/hooks/pre-commit` uses pinned gitleaks and fails closed.
+- Recommendations: Have the template hook scan staged changes, or say plainly that it does not.
+
+**Toolchain binaries are executed during scan (accepted):**
+- Risk: `scan` runs `rustc --version` from each real toolchain in the home (T-08-20, accepted by the operator 2026-12-25).
+- Files: `src/scan/tools.rs`, `.planning/phases/08-system-discovery/08-SECURITY.md`
+- Current mitigation: Cleared environment, run from `/`, linked toolchains skipped.
+- Recommendations: Revisit if scans run over untrusted homes.
 
 ## Performance Bottlenecks
 
-**Shallow clone per sync operation:**
-- Problem: `ensure_remote_repo` clones/fetches the template remote with external `git` subprocesses.
-- Files: `src/sync/mod.rs`, `src/process.rs`
-- Cause: subprocess-based git plumbing; not measured.
-- Improvement path: measure first; cache checkout reuse if it shows up.
+No bottleneck has been measured. Candidates:
 
-No measured bottleneck detected.
+**Repeated CLI launches in property tests:**
+- Problem: CI property jobs run near their 10 minute limit (issue #35).
+- Files: `tests/phase10_properties.rs`, `.github/workflows/property-tests.yml`
+- Cause: Properties launch the binary repeatedly.
+- Improvement path: Call a library target directly for pure invariants; keep a smaller CLI set.
+
+**Subprocess git plumbing in sync:**
+- Problem: Remote operations spawn `git` repeatedly and serialize on a cache lock with a 10 second acquire timeout.
+- Files: `src/sync/mod.rs`, `src/process.rs`
+- Cause: External `git`/`gh` by design.
+- Improvement path: Measure before changing.
 
 ## Fragile Areas
 
-**Path-safety and staging:**
-- Files: `src/sync/staging.rs`, `src/sync/mod.rs` (`validate_safe_write_target`, `refuse_symlink_under`, unsafe-path refusal ~line 4053)
-- Why fragile: Several independent guards must agree; review rounds repeatedly reproduced bypasses that green tests missed.
-- Safe modification: Add a reproducing e2e test with a negative control before changing any guard; run external review.
-- Test coverage: unit table at `src/sync/mod.rs` ~7586 and `tests/e2e_lifecycle.rs`.
+**Push path validation:**
+- Files: `src/sync/mod.rs` (`push_updates`, `stage_publication`, `validate_committed_tree`, `push_direct`, `push_pr_branch`), `src/sync/staging.rs`
+- Why fragile: Many guards against hooks and config in the cache checkout must agree.
+- Safe modification: Reproduce with a failing control first, then run the full suite locally (CI does not run these tests).
+- Test coverage: Large inline suite in `src/sync/mod.rs`.
 
-**Sanitizer/entropy detection:**
+**History store and comparison:**
+- Files: `src/scan/history/store.rs`, `src/scan/history/compare.rs`, `src/scan/history/codec.rs`
+- Why fragile: Publication order, exact mode checks, and absence proofs; reviews found several false-removal cases (issues #24, #29).
+- Safe modification: Keep body-then-catalog order; treat missing evidence as unknown; extend `tests/phase09_properties.rs` and `src/scan/history/tests/`.
+
+**Diff and profile-edit eligibility:**
+- Files: `src/profiles/diff.rs`, `src/profiles/evidence.rs`, `src/profiles/diff/report.rs`, `src/profiles/edit.rs`
+- Why fragile: `diff` and `profiles edit` must agree on mapping uniqueness and provider evidence; issues #36, #37, #39 and #40 were all review findings here.
+- Safe modification: Test both commands for each rule, with an eligible positive control.
+
+**Sanitizer thresholds:**
 - Files: `src/sanitizer/entropy.rs`, `src/sanitizer/gitleaks.rs`, `src/sanitizer/mod.rs`
-- Why fragile: Thresholds tuned by sample; 64-char base36 tokens need recalibration (todo 2026-10-23).
-- Safe modification: keep known-positive and known-negative samples in tests for every threshold change.
+- Why fragile: Threshold and boundary tables, shared by sync and by saved or displayed identifiers.
+- Safe modification: Keep known-positive and known-negative samples for every change.
 
-**Platform-conditional code:**
-- Files: `src/` (~458 `cfg(unix)`/`cfg(windows)` lines)
-- Why fragile: Windows paths are not exercised in CI (phase 999.1 backlog).
+**Text-matched CI selections:**
+- Files: `.github/workflows/property-tests.yml`, `src/profiles/tests.rs`
+- Why fragile: Renaming a test or module can drop it from a prefix filter while other matches keep the step green.
+- Safe modification: A full-suite job removes the dependency.
 
 ## Scaling Limits
 
-Not applicable: single-user CLI; managed file set is small (11 files).
+**History store:**
+- Current capacity: 8 MiB catalog, 10,000 captures, 10,000 baselines, 64 MiB per body (`src/scan/history/store.rs`).
+- Limit: Saves fail with `history.limit`. `history` offers only `list`, `baseline` and `compare` (`src/cli/mod.rs`), with no delete or prune. Issue #33 estimates about 98 saves for a 64-root, depth-12 scope from two measurements.
+- Scaling path: Smaller retained evidence or a retention command.
+
+**Orphan bodies:**
+- An interruption between body install and catalog replacement leaves an unreferenced body; no collector was found (`src/scan/history/store.rs`, `publish`).
 
 ## Dependencies at Risk
 
-**Vendored gitleaks rules:** `src/sanitizer/rules/gitleaks.toml` (with `LICENSE-gitleaks`) must be refreshed by hand; no update automation. Migration: scripted vendor refresh pinned to a gitleaks tag.
+**Vendored gitleaks rules:**
+- Risk: Manual refresh, deprecated syntax.
+- Impact: Detection ages.
+- Migration plan: Scripted refresh from a pinned tag (`src/sanitizer/rules/`).
+
+No other at-risk dependency was identified; advisories are checked weekly by `.github/workflows/supply-chain.yml`.
 
 ## Missing Critical Features
 
-**Per-file refused status:** no `SyncStatus` variant for refused files, blocking partial sync (see symlink bug).
-**Project-only override state class:** needed to stop init-kept files from publishing.
-**CI test/lint job:** `.github/workflows/` contains only `hygiene.yml` and `supply-chain.yml`; neither runs tests or clippy (`supply-chain.yml` runs gitleaks and `mise run supply-chain`, which is cargo-deny only). No hook runs them either (`scripts/hooks/pre-push` runs cargo-deny), so tests are run by hand only.
+**Full-suite and lint CI:**
+- Problem: See Tech Debt.
+- Blocks: Trusting a green PR as a regression check.
+
+**History retention:**
+- Problem: No way to delete captures.
+- Blocks: Long-running monitoring (Phase 11) that saves repeatedly.
+
+**Per-file refusal status in sync:**
+- Problem: `SyncStatus` has no refused variant.
+- Blocks: Partial sync when one file is a symlink or unreadable.
+
+**Non-Linux history:**
+- Problem: Saved history, observed copy and project scanning are Linux only (`src/scan/mod.rs`, `src/scan/projects.rs`).
+- Blocks: Cross-platform comparison.
 
 ## Test Coverage Gaps
 
+**Tests outside CI:**
+- What's not tested: Sync, sanitizer, audit, init and TypeSafe behaviour on PRs.
+- Files: `src/sync/mod.rs`, `src/sanitizer/`, `src/audit/`, `src/init.rs`, `tests/e2e_lifecycle.rs`
+- Risk: Data-publishing and security regressions merge unnoticed.
+- Priority: High
+
 **Generated hook behaviour:**
-- What's not tested: commit-msg, pre-commit branch protection, pre-push scrubbing of generated hooks.
-- Files: `template/scripts/hooks/`, `templates/projects/generic/hooks/`; planned `tests/hooks_chaining.rs` (`docs/BACKLOG.md` item 2)
-- Risk: broken hooks ship silently. Priority: High
+- What's not tested: No dedicated suite for commit-msg, branch protection and pre-push scrubbing (`docs/BACKLOG.md` item 2; `tests/hooks_chaining.rs` does not exist).
+- Files: `templates/projects/generic/hooks/`
+- Risk: Broken hooks ship to projects.
+- Priority: Medium
 
-**Live GitHub remote:**
-- What's not tested: `gh` auth failures, rate limits, real push/PR.
-- Files: `src/sync/mod.rs` (`push_to_remote`)
-- Risk: offline fixtures miss real failure modes. Priority: Medium
+**Windows and macOS:**
+- What's not tested: All workflows run on `ubuntu-24.04`. The Windows null device path in `src/process.rs` is marked as never run.
+- Files: `src/process.rs`, `src/sync/`
+- Risk: Platform-specific breakage despite the README claim.
+- Priority: Medium
 
-**Push assertions after init:**
-- What's not tested: `test_init_keeps_uncommitted_gitignore_when_template_is_absent` stops at pull; two push gaps from phase 01 verification (todo 2026-10-22).
-- Files: `tests/e2e_lifecycle.rs`
-- Risk: template-publishing regressions. Priority: High
-
-**Windows runtime:** no Windows execution of sync engine (`.planning/phases/999.1-windows-runtime-checks-for-phase-01-sync-engine`). Priority: Medium
+**Live remotes:**
+- What's not tested: Real `gh` authentication, rate limits and PR creation (`docs/BACKLOG.md` item 3).
+- Files: `src/sync/mod.rs`
+- Risk: Offline fixtures miss real failure modes.
+- Priority: Low
 
 ---
 
-*Concerns audit: 2026-11-21*
+*Concerns audit: 2027-01-01*

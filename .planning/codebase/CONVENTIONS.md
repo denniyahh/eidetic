@@ -1,101 +1,131 @@
 ---
-last_mapped_commit: 4c989438704756ce0fc9ee95f24d3f493f6606d3
-last_mapped_at: 2026-11-21
+last_mapped_commit: e7b959ba762ea2c4e7a67d418d68c038f2a02ac1
+last_mapped_at: 2027-01-01
 ---
 # Coding Conventions
 
-**Analysis Date:** 2026-11-21
+**Analysis Date:** 2027-01-01
 
 ## Naming Patterns
 
 **Files:**
-- One Rust module per directory with `mod.rs` (`src/sync/mod.rs`, `src/sanitizer/mod.rs`); submodules as sibling files (`src/sync/state.rs`, `src/sync/staging.rs`, `src/sync/merge.rs`, `src/sanitizer/entropy.rs`, `src/sanitizer/gitleaks.rs`).
-- Single-file modules sit at `src/` root (`src/process.rs`). All modules are declared `pub mod` in `src/main.rs` (lines 1-8); the crate is a binary only (no `lib.rs`).
-- Shell scripts: kebab-case `.sh` (`scripts/check-personal-artifacts.sh`); git hooks use their git names without extension (`scripts/hooks/pre-commit`, `scripts/hooks/pre-push`).
-- Templates rendered by minijinja end in `.jinja` (`templates/universal/agents/claude/settings.json.jinja`, `template/mise.toml.jinja`).
+- Two module layouts are in use: `<name>/mod.rs` for top-level areas (`src/sync/mod.rs`, `src/scan/mod.rs`, `src/profiles/mod.rs`), and `<name>.rs` plus a `<name>/` directory for a file that grows a child (`src/profiles/diff.rs` with `src/profiles/diff/report.rs`, `src/profiles/edit.rs` with `src/profiles/edit/impact.rs`).
+- Single-file modules at the root: `src/process.rs`, `src/init.rs`, `src/names.rs`.
+- The crate is a binary only (no `src/lib.rs`). Modules are declared in `src/main.rs` lines 1-14. Newer areas are private (`mod profiles; mod records; mod scan; mod taxonomy; mod names;`). Declare new modules private unless something needs `pub`.
+- Test files sit in a `tests/` subdirectory of the module (`src/scan/tests/`, `src/records/tests/`, `src/scan/history/tests/`). History case files are named `<topic>_cases.rs`.
+- The product and command name is `eidetic`. Do not write `ude` anywhere outside `src/names.rs` and the exceptions listed in `tests/naming.rs`; that test fails the build otherwise.
 
 **Functions:**
-- snake_case, verb-first: `load_from_dir`, `save_to_dir`, `stage_to_dir`, `stage_write`, `render_str_checked`, `parameterize_paths`, `refuse_symlink_under`, `read_if_present`.
-- Fallible-variant suffix: `render_str` / `render_str_checked` (`src/template/mod.rs`).
+- snake_case, verb-first: `load_from_dir`, `run_bounded`, `prepare_command`, `resolve_target`, `read_declaration`, `redact_userinfo`.
+- Variant suffixes state the difference: `run_bounded_with_input`, `run_bounded_ignoring_grafts`, `run_capped` (`src/process.rs`), `render_str_checked` (`src/template/mod.rs`).
+- Command entry points are `run` / `run_<verb>`: `scan::run`, `scan::run_history`, `profiles::run`, `profiles::run_diff`, `taxonomy::run_demo`.
+- `run_with(..)` takes injected environment, registry and writer for tests (`src/scan/mod.rs`).
 
 **Variables:**
-- snake_case; `Command` builders named `<purpose>_cmd` (`include_cmd`, `hooks_cmd` in `src/main.rs`; `gpg_format_cmd`, `hooks_path_cmd` in `src/audit/mod.rs`).
-- Constants SCREAMING_SNAKE: `STATE_FILE_REL`, `CURRENT_STATE_VERSION` (`src/sync/state.rs`), `GIT_LOCAL_ENV_VARS` (`src/process.rs`).
+- snake_case. Constants are SCREAMING_SNAKE; resource limits are `MAX_*` with a unit in the name (`MAX_CATALOG`, `MAX_BODY` in `src/scan/history/store.rs`; `MAX_LISTING_BYTES` in `src/sync/mod.rs`). Timeouts are typed `Duration` constants (`LOCAL_TIMEOUT`, `NETWORK_TIMEOUT` in `src/process.rs`).
 
 **Types:**
-- PascalCase structs/enums. Outcome enums are named `*Result` / `*Outcome` / `*Status`: `SyncStatus`, `PushResult`, `PullResult`, `ResolveOutcome` (`src/sync/mod.rs`), `MergeOutcome` (`src/sync/merge.rs`), `SanitizationResult` (`src/sanitizer/mod.rs`), `CheckStatus` (`src/audit/mod.rs`), `SemanticDriftVerdict` (`src/semantic/mod.rs`).
-- Persisted records derive `Debug, Clone, Serialize, Deserialize, PartialEq, Eq` and use `#[serde(default, skip_serializing_if = ...)]` for optional/new fields (`src/sync/state.rs` lines 10-60). Follow this so older `.ude/state.json` files still load.
-- Maps that serialise use `BTreeMap` (deterministic JSON order), not `HashMap`.
+- PascalCase. Error enums end in `Error` (`CappedError`, `PushRemoteError`, `RecordError`, `SignerLineError`).
+- Screened values have their own types, separate from raw ones: `RawItem`/`RawId` versus `SafeId`/`ScanProjection` (`src/records/live.rs`), `CheckedRecord` (`src/records/model.rs`).
+- Deterministic output uses `BTreeMap`/`BTreeSet`. `HashMap` appears only for internal lookups in `src/sync/mod.rs`; never serialise it.
+- Input documents use `#[serde(deny_unknown_fields)]`. State that must load older files uses `#[serde(default, skip_serializing_if = ...)]` (`src/sync/state.rs`).
 
 ## Code Style
 
 **Formatting:**
-- `cargo fmt` defaults; no `rustfmt.toml`. Edition 2024 (`Cargo.toml`).
+- `cargo fmt` defaults; no `rustfmt.toml`. Edition 2024 (`Cargo.toml`), so let-chains are used (`src/main.rs`, `parse_cli`).
 
 **Linting:**
-- No `clippy.toml`; run `cargo clippy --workspace --all-targets -- -D warnings` (operator global rule). No CI job runs clippy or tests: `.github/workflows/hygiene.yml` only runs `scripts/check-personal-artifacts.sh`, and `.github/workflows/supply-chain.yml` runs dependency scanning.
-- Dependency policy in `deny.toml`, run via `mise run supply-chain` and the pre-push hook.
-- Shell: `#!/usr/bin/env bash` + `set -euo pipefail`, a header comment stating purpose, fail loudly to stderr when a prerequisite is missing (see `scripts/hooks/pre-commit`). Resolve pinned tools with `mise which <tool>`, never `mise exec` (comment in `scripts/hooks/pre-push`).
+- No `clippy.toml`. Run `cargo clippy --workspace --all-targets -- -D warnings` locally; no workflow in `.github/workflows/` runs clippy or rustfmt.
+- Suppressions are narrow, per item. Give a reason with `reason = "..."` or a trailing comment (`tests/phase10_properties.rs`, `src/records/live.rs`).
+- Dependency policy is `deny.toml` (`mise run supply-chain`). Dependencies disable default features where possible and pin exactly when behaviour matters (`diffy = "=0.5.2"`, `process-wrap = "=10.0.1"` in `Cargo.toml`).
+- Shell: `#!/usr/bin/env bash`, `set -euo pipefail`, a header comment, fail loudly on a missing tool (`scripts/hooks/pre-commit`). Resolve pinned tools with `mise which`, never `mise exec`.
 
 ## Import Organization
 
 **Order:**
-1. `mod` declarations and `use` of submodule items (`src/sync/mod.rs` lines 1-4)
-2. `crate::` imports (`use crate::process::{self, RunOutput};`)
-3. External crates (`sha2`, `serde`, `clap`, `colored`)
-4. `std` imports, grouped with braces (`use std::path::{Path, PathBuf};`)
+1. Module attributes and `mod` declarations (`src/scan/mod.rs`).
+2. A `use` block in rustfmt's sorted order, typically `self::`, then `crate::`, external crates and `std` interleaved alphabetically. No manual grouping scheme.
 
 **Path Aliases:**
-- None. Use `crate::` and `super::` paths; tests use `use super::*;`.
+- None. Use `crate::` and `super::`.
+
+**Path-included modules:** Property tests compile production files by path (`#[path = "../src/scan/parse.rs"] mod parse;` in `tests/phase08_properties.rs`). A file included this way must depend only on what the test target also supplies (see the header of `src/scan/units.rs`). Check `tests/phase*_properties.rs` and `tests/naming_properties.rs` before adding a `crate::` import to a pure module.
 
 ## Error Handling
 
 **Patterns:**
-- Fallible functions return `Result<T, String>` with a human-readable message; no `anyhow`/`thiserror` (not in `Cargo.toml`). Examples: `ProjectState::load_from_dir` (`src/sync/state.rs:124`), `Staging::stage_write` (`src/sync/staging.rs:108`), `RuleSet::from_toml` (`src/sanitizer/gitleaks.rs:123`), `git_exit_flag` (`src/audit/mod.rs:381`).
-- Convert foreign errors with small closures passed to `map_err` (`.map_err(write_err)?`, `.map_err(stage_err)?` in `src/sync/state.rs:204`, `src/sync/staging.rs:119`). Messages name the path or command involved.
-- Typed enums only where callers branch on the failure: `PushRemoteError`, `PushPorcelain` (`src/sync/mod.rs:419,438`).
-- No `.unwrap()`/`.expect()` in non-test code; they appear only in `#[cfg(test)]` modules.
-- Writes are atomic: stage into `tempfile::NamedTempFile::new_in(<same dir>)`, then `commit()` (`src/sync/state.rs:84-92`, `src/sync/staging.rs:78-119`). Do not write managed files in place.
-- Refuse symlinks below a managed root (`refuse_symlink_under`, `src/sync/mod.rs`); errors name the offending link.
-- Never fail closed silently: a skip prints what was expected and what blocked it.
+- No `anyhow`/`thiserror`.
+- **Commands that handle private data** (`profiles`, `diff`, `history`, `taxonomy`) return `Result<_, &'static str>` with a dotted diagnostic code. A static string cannot carry input text. Define codes as constants:
+
+```rust
+// src/profiles/save.rs
+const STALE: &str = "profiles.edit.stale-review";
+
+// src/profiles/mod.rs
+fn render_json(report: &impl Serialize) -> Result<String, &'static str> {
+    let mut rendered = serde_json::to_string(report).map_err(|_| "profiles.output-error")?;
+    rendered.push('\n');
+    Ok(rendered)
+}
+```
+
+  Discard the source error (`map_err(|_| CODE)`). Argument-parse errors for `diff` and `profiles edit` are replaced by a code too (`parse_cli` in `src/main.rs`).
+- **Sync, init, state and template code** returns `Result<T, String>` with a readable message naming the path or command (`src/sync/state.rs`, `src/init.rs`).
+- Use a typed enum only where callers branch on the failure (`CappedError` in `src/process.rs` holds no text, on purpose).
+- `src/main.rs` maps errors to exit codes: `EXIT_DRIFT` = 1 (drift, conflicts, skipped files), `EXIT_HARD_FAILURE` = 2. Libraries return; `main` exits.
+- Production code does not `unwrap()`. `expect("...")` is reserved for stated invariants (static regex in `src/process.rs`, `writeln!` to a `String` in `src/scan/history/report.rs`).
+- Writes are atomic: temp file in the target's directory, then persist (`src/sync/staging.rs`, `Store::replace` in `src/scan/history/store.rs`). Multi-file writes use `StagedTransaction`; plan first with no writes, then apply (`plan_init` / `apply_init_plan` in `src/init.rs`).
+- Fail closed: unreadable state is never reset, and incomplete coverage never proves absence (`confirms_absence` in `src/records/model.rs`).
+- Never adopt or overwrite silently between old and new file names; use `names::resolve` / `names::adopt` (`src/names.rs`).
+
+## Privacy Boundary
+
+- Screen every user-derived token before it reaches output or disk: `Sanitizer::scan_bytes` (`screen_profile_token` in `src/profiles/mod.rs`), and `input::validate_token` for identifiers (1-64 bytes of `[A-Za-z0-9._-]`, `src/profiles/input.rs`).
+- Never echo rejected input, file paths or child stderr from these commands.
+- Print remote URLs only through `process::redact_userinfo` / `stderr_excerpt`.
 
 ## External Processes
 
-- All subprocesses go through `std::process::Command` with inherited repo-local git variables removed (`process::GIT_LOCAL_ENV_VARS`, `src/process.rs`). Long-running children use `process-wrap` (process-group / job-object) with timeouts (`src/process.rs`, `std::time::Duration` in `src/sync/mod.rs`).
-- Add new git invocations through the existing helpers in `src/process.rs` / `src/audit/mod.rs` (`git_exit_flag`) rather than a raw `Command::new("git")`.
+- Run `git`/`gh` through `process::run_bounded` (process group, timeout, prompts disabled, `GIT_LOCAL_ENV_VARS` removed) in `src/process.rs`.
+- Run commands whose output is not trusted through `process::run_capped` with `OutputCaps`, and check `truncated` before parsing.
+- Scan collectors spawn through `src/scan/host.rs`. Bound every file read, directory walk and graph traversal with a `MAX_*` budget (`src/scan/projects.rs`, `charge` in `src/profiles/preview.rs`).
+- Read environment variables once into a struct (`ScanEnv`, `HOST_VARS` in `src/scan/mod.rs`). Do not call `std::env::set_var`.
 
 ## Logging
 
-**Framework:** `println!`/`eprintln!` with `colored::Colorize` (`src/main.rs:11`); no logging crate.
+**Framework:** `println!`/`eprintln!` with `colored::Colorize`. No logging crate.
 
 **Patterns:**
-- User-facing output and status lines are printed from `src/main.rs` command handlers; library modules return values/`Result` and do not print.
-- Errors and warnings go to stderr.
+- Almost all printing is in `src/main.rs`. `scan`, `history`, `profiles` and `taxonomy` render to a `String` or a supplied writer and handle write/flush errors (`run_diff` in `src/profiles/mod.rs`). Do the same in new modules.
+- Every report command offers `--format text|json`; both formats must state the same facts. JSON is compact, one line with a trailing newline, for the profile and scan reports.
+- Errors and diagnostics go to stderr; stdout stays empty on failure.
 
 ## Comments
 
 **When to Comment:**
-- Explain *why* and invariants, citing requirement/decision IDs (`SYNC-01`, `D-01`, `D-08`) as in `src/sync/state.rs`.
-- Mark negative controls in tests with `// Negative control: ...`.
-- TODO only with an issue reference (one vendored exception: `src/sanitizer/rules/gitleaks.toml:21`).
+- State why, the invariant and the limit of the guarantee, in plain sentences (see `run_bounded` in `src/process.rs`). Older sync and sanitizer code cites IDs (`SYNC-02`, `D-05`).
+- No `TODO`/`FIXME` markers exist in `src/` or `tests/` Rust files; keep it so.
 
 **JSDoc/TSDoc:**
-- Rust `///` docs on public items and fields (~2000 doc-comment lines across `src/`). Document every new `pub` item.
+- `//!` module header says what the module does and what it never does (`src/scan/mod.rs`, `src/scan/history/store.rs`). `///` on items and fields whose meaning is not obvious.
+
+**Documentation sync:** Lists and limits in code are checked against `docs/SPECIFICATION.md` by tests (`src/scan/tests/docs.rs`, `src/scan/history/tests/history_docs_cases.rs`). Update the specification in the same change.
 
 ## Function Design
 
-**Size:** Target ~40 lines per function; `src/main.rs` (1928 lines) and `src/sync/mod.rs` (19867 lines incl. tests) hold oversized handlers — split new logic into helpers.
+**Size:** Keep new functions small. `src/main.rs` (2,932 lines, with a very long `main`) and `src/sync/mod.rs` (22,177 lines with tests) are oversized; add new command logic in its own module with a `run` entry point.
 
-**Parameters:** Borrow (`&Path`, `&str`, `&[&str]`); take `&TemplateContext`-style context structs instead of long parameter lists.
+**Parameters:** Borrow (`&Path`, `&str`, slices). Inject dependencies as closures or values for testability (the `safe` screening closure in `run_diff`).
 
-**Return Values:** `Result<T, String>` for fallible work; outcome enums for multi-way results (`PushResult`, `MergeOutcome`).
+**Return Values:** See Error Handling. Outcomes with several cases are enums.
 
 ## Module Design
 
-**Exports:** `pub` items per module; test-only seams gated with `#[cfg(test)]` inside the module (`src/sync/mod.rs:147,511`, `src/sanitizer/gitleaks.rs:18,149`).
+**Exports:** Prefer `pub(crate)` / `pub(super)` in newer modules. Gate platform features with `#[cfg(target_os = "linux")]` (`scan::history`, profile file input and history pins).
 
-**Barrel Files:** Not used; `mod.rs` files hold real logic plus `pub mod` for submodules.
+**Barrel Files:** Not used; `mod.rs` holds real logic.
 
 ---
 
-*Convention analysis: 2026-11-21*
+*Convention analysis: 2027-01-01*

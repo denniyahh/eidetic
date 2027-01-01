@@ -1,159 +1,197 @@
 ---
-last_mapped_commit: 4c989438704756ce0fc9ee95f24d3f493f6606d3
-last_mapped_at: 2026-11-21
+last_mapped_commit: e7b959ba762ea2c4e7a67d418d68c038f2a02ac1
+last_mapped_at: 2027-01-01
 ---
 # Testing Patterns
 
-**Analysis Date:** 2026-11-21
+**Analysis Date:** 2027-01-01
 
 ## Test Framework
 
 **Runner:**
-- Rust built-in test harness, run via `cargo test` or cargo-nextest.
-- Config: `.config/nextest.toml` (JUnit at `target/nextest/default/junit.xml`, used as TDD RED evidence; plain `cargo test` output is not accepted as RED evidence).
+- Rust built-in harness (`cargo test`); cargo-nextest is also configured.
+- Config: `.config/nextest.toml` writes JUnit to `target/nextest/default/junit.xml`, used as TDD RED evidence.
 
 **Assertion Library:**
-- `assert!`, `assert_eq!` with a context message (`"{err}"`); `proptest` 1.6 (dev-dependency) for property tests.
+- `assert!`/`assert_eq!` with context; `proptest` 1.6 (the only dev-dependency).
 
 **Run Commands:**
 ```bash
-cargo nextest run                       # Run all tests
-cargo nextest run --bin ude <filter>    # Unit tests, JUnit RED evidence
-cargo test --test e2e_lifecycle         # End-to-end suite only
-cargo llvm-cov                          # Coverage (operator rule; not configured in repo)
+cargo test --locked                                    # Everything
+cargo nextest run --bin eidetic <filter>               # Unit tests, JUnit evidence
+cargo test --locked --test '*_properties' -- --test-threads=1
+cargo test --locked --test e2e_lifecycle -- --test-threads=1 test_diff_cli_
+PROPTEST_CASES=1024 cargo test --locked --test '*_properties'
 ```
-- No CI workflow runs tests; run them locally before pushing.
+- Use `--test-threads=1` for tests that write and then execute fake programs under `cargo test`; a concurrent fork can cause "text file busy" (comment in `.github/workflows/property-tests.yml`).
 
 ## Test File Organization
 
 **Location:**
-- Unit tests co-located in `#[cfg(test)] mod tests` at the bottom of each module (`src/sync/mod.rs:4219`, `src/sync/state.rs:342`, `src/sanitizer/mod.rs:342`, `src/main.rs:1889`).
-- One integration test file driving the built binary: `tests/e2e_lifecycle.rs` (114 tests).
+- Inline `#[cfg(test)] mod tests` for older modules (`src/sync/mod.rs`, `src/process.rs`, `src/audit/mod.rs`, `src/main.rs`).
+- Module `tests/` directories for newer ones: `src/scan/tests/` (declared in `src/scan/mod.rs`), `src/scan/history/tests.rs` plus `src/scan/history/tests/`, `src/records/tests/`.
+- `src/records/fixtures.rs` pulls its test files in with `include!`.
+- Binary-level and property tests in `tests/`.
 
 **Naming:**
-- `test_<behaviour_in_words>` (`test_refuse_symlink_under_checks_parents_below_root_only`, `test_fixture_commands_stop_git_discovery_at_the_temp_dir`); property tests `prop_<property>` (`prop_no_partial_substring_corruption`). Names describe behaviour, never review rounds.
+- Behaviour in words. Prefixes are CI selection filters, so keep them exact:
+  - `test_scan_cli_`, `test_history_cli_`, `test_diff_cli_`, `test_profiles_edit_cli_` in `tests/e2e_lifecycle.rs`
+  - `property_diff_`, `property_edit_` in `tests/phase10_properties.rs`
+  - `diff_screened_selection`, `edit_publication_boundaries`, `phase10_ci_guards`, `test_capped_` in unit tests
 
 **Structure:**
 ```
-src/<module>/mod.rs     # #[cfg(test)] mod tests { use super::*; ... }
-tests/e2e_lifecycle.rs  # binary-level lifecycle tests
+tests/e2e_lifecycle.rs          # drives the built binary (259 #[test])
+tests/naming.rs                 # old-name guard and upgrade compatibility
+tests/naming_properties.rs      # rename never loses content
+tests/phase07_properties.rs     # records model
+tests/phase08_properties.rs     # scan parsing, projection, privacy
+tests/phase09_properties.rs     # saved history through the binary (Linux)
+tests/phase10_properties.rs     # profile diff and edit
+src/<module>/tests/*.rs         # module-level behaviour
 ```
-- Counts: `src/sync/mod.rs` 378 tests, `src/sanitizer/*` 58, `src/process.rs` 14, `src/sync/state.rs` 13, `src/sync/merge.rs` 13.
 
 ## Test Structure
 
 **Suite Organization:**
 ```rust
-#[cfg(unix)]
-#[test]
-fn test_refuse_symlink_under_checks_parents_below_root_only() {
-    let temp = tempdir().unwrap();
-    // Negative control: a regular path is accepted.
-    refuse_symlink_under(&real, &real.join("hooks/pre-push")).unwrap();
-    // ...then the failing case, asserting on the message text:
-    let err = refuse_symlink_under(&real, &real.join("hooks/pre-push")).unwrap_err();
-    assert!(err.contains("symlink"), "{err}");
-}
+// src/scan/tests/ pattern: synthetic host, fake executables, real parser and registry
+let mut host = FakeHost::new();
+fs::create_dir(host.path("work/runtime")).unwrap();
+host.set("XDG_RUNTIME_DIR", host.path("work/runtime"));
+host.script("bin/node", "printf 'v22.1.0\\n'");
+let scan = host.scan(Collector::UserServices);
+scan.assert_incomplete(false);
 ```
-(`src/sync/mod.rs` ~line 4226)
+(`FakeHost` in `src/scan/tests/support.rs`; `Scan` and `scan_args` in `src/scan/tests/mod.rs`)
 
 **Patterns:**
-- Setup: `tempfile::tempdir()` per test; the `TempDir` guard owns cleanup (dropped at test end).
-- Every guard test includes a negative control (a case that must pass) beside the case that must fail.
-- Assert on error text (`err.contains(...)`), not only `is_err()`.
-- Byte-level non-mutation checks: `assert_eq!(fs::read(&path).unwrap(), garbage, "state.json was modified")` (`src/sync/state.rs:405`).
-- Platform-specific tests gated `#[cfg(unix)]`.
+- Setup: one `tempfile::tempdir()` per test; the guard cleans up. Restore permissions with a drop guard (`Denied` in `support.rs`, which returns `None` when running as root).
+- Pair each refusal with a positive control that succeeds.
+- Assert exit code, exact diagnostic code and empty stdout for failures; assert empty stderr for success.
+- Privacy: plant a marker (`private-marker`) in paths and names, then assert it is absent from stdout, stderr and retained files.
+- Non-mutation: snapshot the tree and compare after (`diff_inventory` in `tests/e2e_lifecycle.rs`).
+- Platform gates: `#[cfg(unix)]`, `#![cfg(target_os = "linux")]`.
 
 ## Mocking
 
-**Framework:** None (no mocking crate). Use real git in hermetic temp repos and `#[cfg(test)]` seams.
+**Framework:** None. Use fake executables, isolated environments, injected values and `#[cfg(test)]` seams.
 
 **Patterns:**
 ```rust
-/// The only git Command constructor in this file
-fn scrubbed_git(dir: &Path, global_config: &Path) -> Command {
-    let mut cmd = Command::new("git");
-    cmd.current_dir(dir);
-    for name in FIXTURE_GIT_LOCAL_ENV_VARS { cmd.env_remove(name); }
-    cmd.env("GIT_CONFIG_GLOBAL", global_config)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_CEILING_DIRECTORIES", std::env::temp_dir())
-        .stdin(Stdio::null());
-    cmd
-}
+// tests/phase09_properties.rs: fully isolated binary invocation
+Command::new(env!("CARGO_BIN_EXE_eidetic"))
+    .env_clear()
+    .env("HOME", root.join("home"))
+    .env("PATH", root.join("no-providers"))
+    .env("XDG_CONFIG_HOME", root.join("config"))
+    .env("XDG_STATE_HOME", root.join("state"))
+    .current_dir(root)
+    .stdin(Stdio::null())
 ```
-(`tests/e2e_lifecycle.rs` ~line 42; unit-test twin `GitFixture::cmd` in `src/sync/mod.rs` tests uses `process::GIT_LOCAL_ENV_VARS`)
-- Invoke the binary only through `ude_command(bin)` (`tests/e2e_lifecycle.rs:31`), which removes `TYPESAFE_API_KEY` and sets `GIT_CEILING_DIRECTORIES`; a test asserts this (`tests/e2e_lifecycle.rs:2844`).
-- Test seams: `#[cfg(test)]` items in production modules (`src/sync/mod.rs:147,511`, `src/sanitizer/gitleaks.rs:18,149-161`); deterministic `SeededChars` for entropy tests (`tests/e2e_lifecycle.rs:5806` comment).
+- In `tests/e2e_lifecycle.rs` construct commands only through `eidetic_command`, `taxonomy_command` or `scan_command`. The first removes `TYPESAFE_API_KEY`, points `XDG_CONFIG_HOME` away from the host and sets `GIT_CEILING_DIRECTORIES`.
+- Git fixtures clear the repository-local git variables and use a fixture gitconfig (`FIXTURE_GITCONFIG`).
+- Injection: `ScanEnv::for_tests(root)` fixes time, system root and PATH; `run_with` takes a registry and writer; a failing `io::Write` tests flush errors (`src/profiles/mod.rs`).
+- Seams: builder hooks on `SyncEngine` (`with_after_tree_listing`, `with_listing_record_limit`, `with_blob_read_counter` in `src/sync/mod.rs`); thread-local `with_publication_probe` with `PublicationBoundary` (`src/scan/history/store.rs`).
+- Crash and concurrency tests re-run the test binary as a child: an `#[ignore]` helper (`publication_child` in `src/scan/history/tests.rs`) synchronised by barrier files with a deadline (`src/scan/history/tests/publication.rs`).
 
 **What to Mock:**
-- Remote/network services (TypeSafe semantic API): remove the key so the code takes its offline path.
-- Git identity/config: a fixture gitconfig (`FIXTURE_GITCONFIG`).
+- Host providers (`rpm-ostree`, `flatpak`, `systemctl`, runtimes), the clock, and the remote TypeSafe service.
 
 **What NOT to Mock:**
-- git itself, the filesystem, and the `ude` binary — use real ones inside temp dirs.
-- Never mutate process-global env (`std::env::set_var`); set env on the spawned `Command`.
+- git, the filesystem, the argument parser or the `eidetic` binary.
+- Never call `std::env::set_var`; set environment on the child or in `ScanEnv`.
 
 ## Fixtures and Factories
 
 **Test Data:**
 ```rust
-const FIXTURE_GITCONFIG: &str =
-    "[user]\n\tname = UDE Tester\n\temail = tester@example.com\n[commit]\n\tgpgsign = false\n";
-
-struct GitFixture { _home: tempfile::TempDir, gitconfig: PathBuf }
-impl GitFixture {
-    fn run(&self, dir: &Path, args: &[&str]) { run_checked(self.cmd(dir), args); }
-    fn output(&self, dir: &Path, args: &[&str]) -> String { /* trimmed stdout */ }
+// src/scan/tests/mod.rs
+fn fake_item(at: CollectorScope, name: &'static str) -> RawItem {
+    RawItem {
+        at,
+        class: ItemClass::Applications,
+        name: RawId::label(name),
+        slot: None,
+        state: LiveState::Presence { presence: PresenceKind::File },
+    }
 }
 ```
-- `run_checked` panics with the git args and stderr on failure (`tests/e2e_lifecycle.rs` ~line 70).
 
 **Location:**
-- Inline in each test module; no shared fixtures directory. Templates under `templates/` and `template/` are read as real inputs.
+- Helpers live beside their tests. The only data file is `tests/fixtures/allowed_signers_rows.txt`. Profile declarations are built with `serde_json::json!` (`edit_declaration` in `tests/phase10_properties.rs`).
 
 ## Coverage
 
-**Requirements:** None enforced (no coverage tooling configured).
+**Requirements:** None enforced; no coverage tool is configured in `mise.toml` or CI.
 
 **View Coverage:**
 ```bash
-cargo llvm-cov --html
+cargo llvm-cov --html   # if installed locally
 ```
+
+## CI
+
+`.github/workflows/property-tests.yml` (pull requests and pushes to `main`/`develop`, plus nightly on `develop`):
+- `property-tests` job: all `*_properties` targets (128 cases; 1024 nightly), Phase 8 and 9 targets by name, `tests/naming.rs`, and selected unit and e2e filters.
+- `phase10-tests` job: seven filtered selections.
+- Every step fails when zero tests pass, so a renamed filter is caught.
+
+**CI does not run the full suite.** Most unit tests (sync, sanitizer, audit, init, template) and most of `tests/e2e_lifecycle.rs` run only locally. Run `cargo test --locked` before pushing. The hooks in `scripts/hooks/` run secret and dependency checks, not tests.
+
+**Changing the Phase 10 step:** update `SELECTIONS` in `src/profiles/tests.rs` too. `phase10_ci_guards` (`src/profiles/mod.rs`) executes the workflow script against a fake `cargo` and mutates its guards to show each one matters.
 
 ## Test Types
 
 **Unit Tests:**
-- Module-internal behaviour: sync merge/state/staging, sanitizer rules and entropy, process timeouts, audit checks.
+- Module behaviour, including whole-command flows through synthetic hosts.
 
 **Integration Tests:**
-- `tests/e2e_lifecycle.rs`: drives the compiled `ude` binary (init, sync push/pull/resolve, doctor) against hermetic temp repos and remotes.
+- `tests/e2e_lifecycle.rs`: init, sync, doctor, scan, history, profiles, diff against temp repositories and roots.
 
 **E2E Tests:**
-- Same as integration (binary-level); no separate framework.
+- Same binary-level tests; no separate framework.
 
 **Property Tests:**
-- `proptest::proptest! { #[test] fn prop_...(x in "<regex>") { proptest::prop_assert_eq!(...) } }` (`src/sanitizer/mod.rs:728`). Use for parsing, sanitisation and state machines.
+- Put invariants (parsing, privacy, publication, ordering, bounds) in `tests/phase<NN>_properties.rs` or another `*_properties.rs` target so the required CI glob runs them. Module-local `proptest!` also exists (`src/sync/mod.rs`, `src/sync/merge.rs`, `src/scan/history/tests.rs`) but CI runs it only when a filter selects it.
+
+```rust
+proptest! {
+    #![proptest_config(ProptestConfig {
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+    #[test]
+    fn moving_to_the_new_name_never_loses_content(new in content(), old in content()) {
+        // tempdir per case, prop_assert!/prop_assert_eq!
+    }
+}
+```
+(`tests/naming_properties.rs`)
+- Property targets set `failure_persistence: None`. Lower `cases` only for expensive cases (`tests/phase10_properties.rs`).
+- The package has no library: include production files with `#[path = "../src/..."]`, or drive the binary. Stand-ins for unavailable dependencies are documented in place (`screen` in `tests/phase08_properties.rs`).
 
 ## Common Patterns
 
 **Async Testing:**
 ```rust
-// Not applicable: no async runtime. Timeouts are tested via process-wrap
-// children in src/process.rs tests.
+// No async runtime. Wait on child processes or files with an explicit deadline.
+let deadline = Instant::now() + DEADLINE;
+while !path.exists() {
+    assert!(Instant::now() < deadline, "helper never reached {point}");
+    thread::sleep(Duration::from_millis(5));
+}
 ```
 
 **Error Testing:**
 ```rust
-let dir = tempdir().unwrap();
-// write garbage state, then:
-let err = ProjectState::load_from_dir(dir.path()).unwrap_err();
-assert!(err.contains("..."), "{err}");
-assert_eq!(fs::read(&path).unwrap(), garbage, "state.json was modified");
+prop_assert_eq!(rejected.status.code(), Some(2));
+prop_assert!(rejected.stdout.is_empty());
+let diagnostic = std::str::from_utf8(&rejected.stderr).unwrap();
+prop_assert_eq!(diagnostic.trim(), "diff.invalid-filter");
 ```
-(`src/sync/state.rs` ~lines 385-405)
+(`tests/phase10_properties.rs`)
 
 ---
 
-*Testing analysis: 2026-11-21*
+*Testing analysis: 2027-01-01*

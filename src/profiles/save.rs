@@ -75,6 +75,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn edit_publication_boundaries() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let input = root.join("input.json");
+        let destination = root.join("new.json");
+        fs::write(&input, INPUT).unwrap();
+        let request = request(None);
+        let reload = || prepare_edit(&input, &request, &|_| true);
+        let reviewed = reload().unwrap();
+        let token = &reviewed.preview.review_token;
+        confirm(&destination, token, reload).unwrap();
+        assert_eq!(
+            fs::read(&destination).expect("confirmed edit must install the destination"),
+            reviewed.bytes
+        );
+        assert_eq!(fs::read(input).unwrap(), INPUT);
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn edit_confirm_binds_complete_mapping() {

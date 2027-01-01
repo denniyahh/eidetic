@@ -684,6 +684,65 @@ mod saved_coverage {
     }
 
     #[test]
+    fn issue36_repin_preserves_fact_alignment() {
+        let fixture = store_fixture();
+        let installation = fixture.directory.path().join("flatpak-system");
+        deploy(&installation, APP, "stable");
+        let before = capture(
+            &fixture,
+            &installation,
+            "left",
+            &row(APP, "stable", "1.0", "origin"),
+        );
+        fixture.write(&json!({
+            "profiles":[revision("team","r2",Value::Null,&[])],
+            "targets":[
+                {"target_id":"left","kind":"vm","assignment":pin("team","r2")},
+                {"target_id":"right","kind":"vm","assignment":pin("team","r2")},
+            ],
+        }));
+        let equal = capture(
+            &fixture,
+            &installation,
+            "left",
+            &row(APP, "stable", "1.0", "origin"),
+        );
+        let changed = capture(
+            &fixture,
+            &installation,
+            "left",
+            &row(APP, "stable", "2.0", "origin"),
+        );
+        let other = capture(
+            &fixture,
+            &installation,
+            "right",
+            &row(APP, "stable", "2.0", "origin"),
+        );
+        fs::remove_file(active(&installation, APP, "stable")).unwrap();
+        let gone = capture(&fixture, &installation, "left", "");
+        for (saved, verdict, field) in [
+            (equal, "equal", "versions"),
+            (changed, "changed", "versions"),
+            (other, "unaligned", "versions"),
+            (gone, "removed", "presence"),
+        ] {
+            let report = diff(&fixture, &before, &saved);
+            assert_eq!(report["before"]["target"]["revision_id"], "r1");
+            assert_eq!(report["after"]["target"]["revision_id"], "r2");
+            assert!(
+                report["rows"].as_array().unwrap().iter().any(|fact| {
+                    fact["key"]["name"] == APP
+                        && fact["field"] == field
+                        && fact["verdict"] == verdict
+                }),
+                "{verdict}: {}",
+                report["rows"]
+            );
+        }
+    }
+
+    #[test]
     fn diff_mapping_parser_bounds_and_shape() {
         let fixture = store_fixture();
         let installation = fixture.directory.path().join("flatpak-system");
@@ -1079,6 +1138,10 @@ mod saved_coverage {
                 deploy(&other, "org.example.Unlisted", "stable");
             }
             let target = if different_target { "right" } else { "left" };
+            fixture.write(&json!({
+                "profiles":[revision("team","r2",Value::Null,&[])],
+                "targets":[{"target_id":target,"kind":"vm","assignment":pin("team","r2")}],
+            }));
             let second = capture(&fixture, &other, target, "");
             let forward = diff(&fixture, &first, &second);
             let reverse = diff(&fixture, &second, &first);

@@ -2149,6 +2149,25 @@ fn saved_diff(root: &Path, before: &str, after: &str, format: &str) -> Output {
     bounded_fixture_output(command)
 }
 
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn test_diff_cli_saved_unsupported() {
+    let fixture = diff_fixture();
+    let mut command = diff_command(fixture.path());
+    command.args([
+        "diff",
+        "baseline:known",
+        "baseline:known",
+        "--format",
+        "json",
+    ]);
+    let output = bounded_fixture_output(command);
+    assert_eq!(output.status.code(), Some(2), "{}", outputs(&output));
+    assert!(output.stdout.is_empty());
+    assert_eq!(output.stderr, b"history.unsupported\n");
+    assert!(!fixture.path().join("state").exists());
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn test_diff_cli_saved_identity() {
@@ -2210,6 +2229,8 @@ fn test_diff_cli_saved_identity() {
         assert_eq!(output.stderr, format!("{diagnostic}\n").as_bytes());
     };
     refused("id:../private-marker", after, "history.invalid-selector");
+    refused("--private-marker", after, "history.invalid-selector");
+    refused(before, "private-marker", "history.invalid-selector");
     refused(before, "baseline:unknown", "history.unknown-baseline");
     let id = first["saved"]["id"].as_str().unwrap();
     let body = root.join(format!("state/eidetic/history/bodies/{id}.json"));
@@ -2220,6 +2241,192 @@ fn test_diff_cli_saved_identity() {
     refused(before, before, "history.incompatible");
     fs::write(&body, b"invalid JSON").unwrap();
     refused(before, after, "history.invalid");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_diff_cli_coverage_recovery() {
+    fn projects(report: &serde_json::Value) -> &serde_json::Value {
+        report["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["collector"] == "projects" && row["scope"] == "project")
+            .unwrap()
+    }
+
+    let fixture = scan_root();
+    let root = fixture.path();
+    let project = root.join("project");
+    fs::create_dir(&project).unwrap();
+    let manifest = project.join("Cargo.toml");
+    fs::write(&manifest, "").unwrap();
+    let save = |path: &Path| -> serde_json::Value {
+        serde_json::from_str(&scan_stdout(
+            root,
+            &[
+                "--include",
+                "projects",
+                "--root",
+                path.to_str().unwrap(),
+                "--save",
+                "--format",
+                "json",
+            ],
+        ))
+        .unwrap()
+    };
+    let initial = save(&project);
+    let before = initial["saved"]["reference"].as_str().unwrap();
+    assert_eq!(initial["report"]["summary"]["complete"], 1);
+    assert!(history_baseline(root, "known", before).status.success());
+    let denial = ScanDenied::new(project.clone()).expect("fixture user must lack directory access");
+    let inaccessible = save(&project);
+    drop(denial);
+    assert_eq!(inaccessible["report"]["summary"]["failed"], 1);
+    assert!(manifest.is_file());
+
+    fs::remove_file(manifest).unwrap();
+    let recovered = save(&project);
+    assert_eq!(recovered["report"]["summary"]["complete"], 1);
+    assert_eq!(recovered["report"]["summary"]["items"], 0);
+    let moved_root = root.join("moved-private-marker");
+    fs::create_dir(&moved_root).unwrap();
+    let moved = save(&moved_root);
+    let store = root.join("state/eidetic/history");
+    let inventory = diff_inventory(&store);
+    let diff = |a, b| {
+        let report = preview_json(saved_diff(root, a, b, "json"));
+        assert_eq!(diff_inventory(&store), inventory);
+        report
+    };
+    let denied = diff(
+        "baseline:known",
+        inaccessible["saved"]["reference"].as_str().unwrap(),
+    );
+    assert_eq!(projects(&denied)["after"]["status"], "failed");
+    assert_eq!(
+        projects(&denied)["after"]["reasons"],
+        serde_json::json!(["access-denied"])
+    );
+    assert_eq!(projects(&denied)["gap"], "unproven-population");
+    assert!(!denied["rows"].as_array().unwrap().is_empty());
+    assert!(
+        denied["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["verdict"] == "unaligned")
+    );
+
+    let unrelated = diff(
+        "baseline:known",
+        moved["saved"]["reference"].as_str().unwrap(),
+    );
+    assert_eq!(projects(&unrelated)["gap"], "different-population");
+    assert!(!unrelated.to_string().contains("moved-private-marker"));
+    assert!(
+        unrelated["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["verdict"] == "unaligned")
+    );
+
+    let after = recovered["saved"]["reference"].as_str().unwrap();
+    let forward = diff("baseline:known", after);
+    let reverse = diff(after, "baseline:known");
+    assert!(
+        forward["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["verdict"] == "removed"),
+        "restored complete comparable coverage must prove a removal"
+    );
+    assert_eq!(forward["counts"]["removed"], 1);
+    assert_eq!(forward["counts"]["added"], 0);
+    assert_eq!(reverse["counts"]["added"], 1);
+    assert_eq!(reverse["counts"]["removed"], 0);
+    assert_eq!(projects(&forward)["after"]["absence_eligible"], true);
+    assert_eq!(projects(&denied)["after"]["absence_eligible"], false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_diff_cli_explicit_presence() {
+    let fixture = scan_root();
+    let root = fixture.path();
+    let config = root.join("private-marker-home/.bashrc");
+    fs::create_dir(root.join("runtime")).unwrap();
+    scan_file(
+        root,
+        "private-marker-home/.config/systemd/user/example-job.service",
+        "private-content",
+    );
+    let save = |state, preset: Option<&str>| {
+        let units = serde_json::json!([
+            {"unit_file": "example-job.service", "state": state, "preset": preset},
+        ]);
+        scan_fake(
+            root,
+            "stub_bin",
+            "systemctl",
+            &scan_print(&units.to_string()),
+        );
+        let capture: serde_json::Value = serde_json::from_str(&scan_stdout(
+            root,
+            &[
+                "--include",
+                "config",
+                "--include",
+                "user-services",
+                "--save",
+                "--format",
+                "json",
+            ],
+        ))
+        .unwrap();
+        capture["saved"]["reference"].as_str().unwrap().to_owned()
+    };
+    let absent = save("disabled", None);
+    fs::write(&config, "first-private-content").unwrap();
+    let present = save("enabled", Some("disabled"));
+    fs::write(&config, "second-private-content").unwrap();
+    let edited = save("enabled", Some("disabled"));
+
+    for (before, after, kind, presence) in [
+        (&absent, &present, "added", ["absent", "file"]),
+        (&present, &absent, "removed", ["file", "absent"]),
+        (&present, &edited, "equal", ["file", "file"]),
+    ] {
+        let report = preview_json(saved_diff(root, before, after, "json"));
+        let row = report["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["key"]["name"] == "~/.bashrc")
+            .unwrap();
+        assert_eq!(row["field"], "presence");
+        assert_eq!(row["before"]["value"], presence[0]);
+        assert_eq!(row["after"]["value"], presence[1]);
+        assert_eq!(row["verdict"], kind);
+        assert!(!report.to_string().contains("private-content"));
+    }
+    let report = preview_json(saved_diff(root, &absent, &present, "json"));
+    let service_field = |field| {
+        report["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["key"]["name"] == "example-job.service" && row["field"] == field)
+            .unwrap()
+    };
+    assert_eq!(service_field("state")["verdict"], "changed");
+    assert_eq!(service_field("preset")["verdict"], "unknown");
+    assert_eq!(service_field("preset")["before"]["state"], "unknown");
+    assert_eq!(service_field("preset")["after"]["value"], "disabled");
+    assert_eq!(service_field("local")["verdict"], "equal");
 }
 
 #[cfg(target_os = "linux")]

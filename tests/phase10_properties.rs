@@ -1630,6 +1630,84 @@ fn edit_declaration(profiles: Vec<Value>, assignment: Value, history: Value, lab
     json!({"profiles":profiles,"targets":[target]})
 }
 
+#[test]
+fn issue36_copy_source_shares_edit_budget() {
+    let destination = revision(
+        "team",
+        "r1",
+        Value::Null,
+        &[json!({"key":"setting","op":"set","value":"old"})],
+    );
+    let mut entries: Vec<_> = (0..9_994)
+        .map(|i| json!({"key":format!("other-{i}"),"op":"omit"}))
+        .collect();
+    let selected = json!({"key":"setting","op":"set","value":"new"});
+    let request = edit::EditRequest {
+        operation: edit::EditOperation::Copy,
+        from: Some("revision:source/r1"),
+        mapping: None,
+        key: "setting",
+        profile: "team",
+        revision: "r1",
+        new_revision: "next",
+    };
+    let input = |entries: &[Value]| {
+        json!({"profiles":[
+            destination,
+            revision("source","r1",Value::Null,entries),
+        ]})
+    };
+    entries.push(selected);
+    assert!(prepared_edit(&input(&entries[1..]), &request).is_ok());
+    assert!(prepared_edit(&input(&entries), &request).is_ok());
+    entries.insert(0, json!({"key":"overflow","op":"omit"}));
+    assert_eq!(
+        prepared_edit(&input(&entries), &request).err(),
+        Some("profiles.preview-too-large")
+    );
+}
+
+proptest! {
+    #[test]
+    fn edit_copy_source_charges_each_path_step(depth in 0usize..8, width in 0usize..8) {
+        let set = json!({"key":"setting","op":"set","value":"new"});
+        let mut profiles = vec![
+            revision("team", "r1", Value::Null, &[]),
+            revision("source", "r0", Value::Null, &[set]),
+        ];
+        let entries: Vec<_> = (0..width)
+            .map(|index| json!({"key":format!("other-{index}"),"op":"omit"}))
+            .collect();
+        for step in 1..=depth {
+            profiles.push(revision(
+                "source", &format!("r{step}"), pin("source", &format!("r{}", step - 1)), &entries,
+            ));
+        }
+        let from = format!("revision:source/r{depth}");
+        let request = edit::EditRequest {
+            operation: edit::EditOperation::Copy, from: Some(&from), mapping: None,
+            key: "setting", profile: "team", revision: "r1", new_revision: "next",
+        };
+        let declaration = serde_json::to_vec(&json!({"profiles":profiles})).unwrap();
+        // Source root and selected entry cost two units. Each intervening
+        // step costs one plus its entries, and the successor costs two.
+        let required = 4 + depth * (1 + width);
+        for (available, succeeds) in [(required - 1, false), (required, true)] {
+            let input = input::parse_declaration(&declaration).unwrap();
+            let result = edit::prepare(input, &request, &|_| true, |_, _, remaining| {
+                *remaining = available;
+                Ok(edit::Review::default())
+            });
+            if succeeds {
+                let preview = serde_json::to_value(result.unwrap().preview).unwrap();
+                prop_assert_eq!(&preview["source"]["origin"], &pin("source", "r0"));
+            } else {
+                prop_assert_eq!(result.err(), Some("profiles.preview-too-large"));
+            }
+        }
+    }
+}
+
 proptest! {
     #[test]
     fn edit_local_round_trip_preserves_vectors(

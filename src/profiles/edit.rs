@@ -4,7 +4,8 @@ mod impact;
 use super::input::{
     Declaration, LocalEntry, LocalOperation, RevisionRef, parse_declaration, validate_token,
 };
-use super::resolve::{Catalog, EntryState, ResolveReport, resolve_revision};
+use super::preview::charge;
+use super::resolve::{Catalog, EntryState, ResolveReport};
 use clap::ValueEnum;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -193,10 +194,10 @@ pub(super) fn prepare(
                     return Err(UNSAFE_INPUT);
                 }
                 if matches!(request.operation, EditOperation::Promote) {
-                    require_ancestor(&catalog, &revision, &destination)?;
-                    select_local(&catalog, revision, request.key)?
+                    require_ancestor(&catalog, &revision, &destination, &mut remaining)?;
+                    select_local(&catalog, revision, request.key, &mut remaining)?
                 } else {
-                    select(&catalog, revision, request.key)?
+                    select(&catalog, revision, request.key, &mut remaining)?
                 }
             };
             (
@@ -304,12 +305,21 @@ fn require_ancestor(
     catalog: &Catalog,
     source: &RevisionRef,
     destination: &RevisionRef,
+    remaining: &mut usize,
 ) -> Result<(), &'static str> {
-    let path = catalog.ancestry(source)?;
-    if !path[1..].contains(&destination) {
-        return Err("profiles.edit.not-ancestor");
+    let mut next = Some(source);
+    while let Some(pin) = next {
+        charge(remaining, 1)?;
+        let profile = catalog
+            .revisions
+            .get(pin)
+            .ok_or("profiles.unknown-revision")?;
+        next = profile.parent.as_ref();
+        if next == Some(destination) {
+            return Ok(());
+        }
     }
-    Ok(())
+    Err("profiles.edit.not-ancestor")
 }
 
 fn safe_revision(reference: &RevisionRef, safe: &impl Fn(&str) -> bool) -> bool {
@@ -352,9 +362,11 @@ fn select_local(
     catalog: &Catalog,
     revision: RevisionRef,
     key: &str,
+    remaining: &mut usize,
 ) -> Result<Selection, &'static str> {
-    let Some(LocalOperation::Set(value)) = catalog.revisions[&revision]
-        .entries
+    let entries = &catalog.revisions[&revision].entries;
+    charge(remaining, entries.len())?;
+    let Some(LocalOperation::Set(value)) = entries
         .iter()
         .find(|entry| entry.key == key)
         .map(|entry| &entry.operation)
@@ -372,8 +384,13 @@ fn select_local(
 }
 
 /// Select one effective declared set from the fully screened catalog.
-fn select(catalog: &Catalog, revision: RevisionRef, key: &str) -> Result<Selection, &'static str> {
-    match effective(&resolve_revision(catalog, &revision)?, key) {
+fn select(
+    catalog: &Catalog,
+    revision: RevisionRef,
+    key: &str,
+    remaining: &mut usize,
+) -> Result<Selection, &'static str> {
+    match effective(&impact::resolve(catalog, &revision, remaining)?, key) {
         Effective::Set { value, origin } => Ok(Selection {
             revision,
             origin,

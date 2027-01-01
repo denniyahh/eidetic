@@ -2356,6 +2356,183 @@ fn test_diff_cli_historical_intent() {
 }
 
 #[cfg(target_os = "linux")]
+const DIFF_TOOLCHAIN: &str = "stable-x86_64-unknown-linux-gnu";
+
+#[cfg(target_os = "linux")]
+fn save_diff_runtime(root: &Path, target: &str) -> serde_json::Value {
+    serde_json::from_str(&scan_stdout(
+        root,
+        &[
+            "--include",
+            "rustup",
+            "--save",
+            "--format",
+            "json",
+            "--profile-input",
+            root.join("intent.json").to_str().unwrap(),
+            "--target",
+            target,
+        ],
+    ))
+    .unwrap()
+}
+
+#[cfg(target_os = "linux")]
+fn diff_runtime_identity(name: &str) -> serde_json::Value {
+    serde_json::json!({
+        "target": "this-machine", "collector": "rustup", "scope": "user",
+        "class": "language-runtimes", "name": name, "slot": null, "field": "versions",
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn observed_diff_with_mapping(root: &Path, before: &str, after: &str, format: &str) -> Output {
+    let mut command = diff_command(root);
+    command.args([
+        "diff",
+        before,
+        after,
+        "--input",
+        "intent.json",
+        "--mapping",
+        "mapping.json",
+        "--format",
+        format,
+    ]);
+    bounded_fixture_output(command)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_diff_cli_compiler_pins() {
+    use serde_json::{Value, json};
+
+    let fixture = scan_root();
+    let root = fixture.path();
+    let mut command = diff_command(root);
+    command.args(["diff", "--help"]);
+    let help = bounded_fixture_output(command);
+    assert!(help.status.success(), "{}", outputs(&help));
+    assert!(
+        String::from_utf8_lossy(&help.stdout).contains("--mapping <FILE>"),
+        "diff help must advertise the optional mapping file"
+    );
+
+    let vm = json!({"profile_id": "vm", "revision_id": "r1"});
+    let base = json!({"profile_id": "base", "revision_id": "r1"});
+    let laptop = json!({"profile_id": "laptop", "revision_id": "r1"});
+    write_preview_fixture(
+        root,
+        &json!({
+            "profiles": [
+                {"profile_id":"vm","revision_id":"r1","entries":[
+                    {"key":"compiler","op":"set","value":"1.90.0"}
+                ]},
+                {"profile_id":"base","revision_id":"r1","entries":[
+                    {"key":"compiler","op":"set","value":"1.91.0"}
+                ]},
+                {"profile_id":"laptop","revision_id":"r1","parent":base,"entries":[]},
+            ],
+            "targets": [
+                {"target_id":"vm","kind":"vm","assignment":vm},
+                {"target_id":"laptop","kind":"workstation","assignment":laptop},
+            ]
+        }),
+    );
+    let directory = format!("rustup/toolchains/{DIFF_TOOLCHAIN}");
+    scan_fake(
+        root,
+        &format!("{directory}/bin"),
+        "rustc",
+        &scan_print("rustc 1.90.0 (0000000 2026-01-01)"),
+    );
+    let left = save_diff_runtime(root, "vm");
+    let right = save_diff_runtime(root, "laptop");
+    let left_ref = left["saved"]["reference"].as_str().unwrap();
+    let right_ref = right["saved"]["reference"].as_str().unwrap();
+    let edge = |capture: &Value, target_id: &str, pin: &Value| {
+        json!({
+            "capture_id": capture["saved"]["id"],
+            "target": {"kind":"declared","target_id":target_id,
+                "profile_id":pin["profile_id"],"revision_id":pin["revision_id"]},
+            "revision":pin, "key":"compiler", "observed":diff_runtime_identity(DIFF_TOOLCHAIN),
+        })
+    };
+    let vm_edge = edge(&left, "vm", &vm);
+    let laptop_edge = edge(&right, "laptop", &laptop);
+    let mapping = root.join("mapping.json");
+    let store = root.join("state/eidetic/history");
+    let inventory = diff_inventory(&store);
+    let write = |fields: Value| {
+        fs::write(
+            &mapping,
+            json!({"schema_revision":1, "fields":fields}).to_string(),
+        )
+        .unwrap();
+    };
+    let compare =
+        |before, after| preview_json(observed_diff_with_mapping(root, before, after, "json"));
+    let explanation = |report: &Value, side| {
+        report["intent"]["observations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["side"] == side && row["observed"]["field"] == "versions")
+            .unwrap()
+            .clone()
+    };
+    write(json!([vm_edge, laptop_edge]));
+    let report = compare(left_ref, right_ref);
+    let matched = explanation(&report, "before");
+    assert_eq!(matched["verdict"], "intentional");
+    assert_eq!(matched["origin"], vm);
+    assert_eq!(matched["source"], "supplied-mapping");
+    let drift = explanation(&report, "after");
+    assert_eq!(drift["verdict"], "drift");
+    assert_eq!(drift["origin"], base);
+    assert_eq!(report["counts"]["changed"], 0);
+    let text = observed_diff_with_mapping(root, left_ref, right_ref, "text");
+    assert!(text.status.success(), "{}", outputs(&text));
+    let text = String::from_utf8(text.stdout).unwrap();
+    for word in ["intentional", "drift", "vm/r1", "base/r1"] {
+        assert!(text.contains(word), "missing {word}");
+    }
+    write(json!([laptop_edge]));
+    let removed = compare(left_ref, right_ref);
+    assert_eq!(explanation(&removed, "before")["verdict"], "unknown");
+    assert_eq!(explanation(&removed, "after"), drift);
+    assert_eq!(removed["rows"], report["rows"]);
+    assert_eq!(removed["coverage"], report["coverage"]);
+
+    for (pointer, value) in [
+        ("/observed/slot", json!("other")),
+        ("/observed/collector", json!("mise")),
+        ("/observed/field", json!("origin")),
+        ("/revision/revision_id", json!("r2")),
+        ("/capture_id", right["saved"]["id"].clone()),
+    ] {
+        let mut wrong = vm_edge.clone();
+        *wrong.pointer_mut(pointer).unwrap() = value;
+        write(json!([wrong, laptop_edge]));
+        let result = compare(left_ref, right_ref);
+        assert_eq!(
+            explanation(&result, "before")["verdict"],
+            "unknown",
+            "{pointer}"
+        );
+        assert_eq!(explanation(&result, "after"), drift, "{pointer}");
+    }
+    assert_eq!(diff_inventory(&store), inventory);
+    fs::rename(root.join(&directory), root.join("linked-toolchain")).unwrap();
+    std::os::unix::fs::symlink(root.join("linked-toolchain"), root.join(&directory)).unwrap();
+    let linked = save_diff_runtime(root, "laptop");
+    let linked_ref = linked["saved"]["reference"].as_str().unwrap();
+    write(json!([edge(&linked, "laptop", &laptop)]));
+    let report = compare(linked_ref, "desired");
+    assert_eq!(explanation(&report, "before")["verdict"], "unknown");
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn test_diff_cli_coverage_recovery() {
     fn projects(report: &serde_json::Value) -> &serde_json::Value {

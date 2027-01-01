@@ -31,7 +31,7 @@
     {
       "number": "10",
       "name": "Semantic diffs and profile editing",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "11",
@@ -50,9 +50,9 @@
     }
   ],
   "next": {
-    "command": "$gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 6 of 9 · 56% · planned"
+    "command": "/gsd-progress --next",
+    "label": "Advance to the next step (plan phase 11)",
+    "reason": "Phase 7 of 9 — needs a plan"
   },
-  "updated_at": "2027-01-01T03:46:08.849Z"
+  "updated_at": "2027-01-01T11:05:21.117Z"
 }

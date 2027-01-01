@@ -23,10 +23,12 @@ Developers can understand what changed and decide what to reproduce before modif
 
 - Phase 09 verified explicit local saves, immutable named baselines and exact profile pins, and offline comparison with scope evidence and interruption controls. [Phase verification](phases/09-snapshots-and-history/09-VERIFICATION.md)
 
+- Phase 10 verified semantic comparisons, explicit evidence mappings and selective edits with preview and confirmed save. [Phase verification](phases/10-semantic-diffs-and-profile-editing/10-VERIFICATION.md)
+
 ### Active
 
-- Explain differences between local environment records with explicit coverage and platform limits.
-- Extend profile editing and preview selective cloning. See the [active milestone requirements](REQUIREMENTS.md).
+- Recover persistent changes across optional monitoring gaps.
+- Preview selective cloning. See the [active milestone requirements](REQUIREMENTS.md).
 
 ### Out of Scope
 

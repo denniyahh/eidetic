@@ -30,8 +30,8 @@
 
 ### Semantic diffs and profile editing
 
-- [ ] **DIFF-01**: Compare targets, revisions and desired state. Distinguish intent, substitutions, unknowns, unmanaged additions and drift in JSON and human-readable reports.
-- [ ] **DIFF-02**: Select, promote, revert or omit individual settings with impact previews. Preserve historical observations and unrelated overrides.
+- [x] **DIFF-01**: Compare targets, revisions and desired state. Distinguish intent, substitutions, unknowns, unmanaged additions and drift in JSON and human-readable reports.
+- [x] **DIFF-02**: Select, promote, revert or omit individual settings with impact previews. Preserve historical observations and unrelated overrides.
 
 ### Optional monitoring and reconciliation
 
@@ -71,8 +71,8 @@ No installation or remediation of target software, unattended publication, raw c
 | SCAN-02 | Phase 8 | Complete |
 | HIST-01 | Phase 9 | Complete |
 | HIST-02 | Phase 9 | Complete |
-| DIFF-01 | Phase 10 | Pending |
-| DIFF-02 | Phase 10 | Pending |
+| DIFF-01 | Phase 10 | Complete |
+| DIFF-02 | Phase 10 | Complete |
 | MON-01 | Phase 11 | Pending |
 | MON-02 | Phase 11 | Pending |
 | CLONE-01 | Phase 12 | Pending |

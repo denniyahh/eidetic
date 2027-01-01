@@ -15,7 +15,7 @@ Phases 5–13.
 - [x] **Phase 7: Canonical representation and privacy** — Make equivalent content comparable and safe to retain. (completed 2026-12-23)
 - [x] **Phase 8: System discovery** — Produce a useful inventory under current user permissions without setup. (completed 2026-12-25)
 - [x] **Phase 9: Snapshots and history** — Save comparable observations that survive interruptions. (completed 2026-12-30)
-- [ ] **Phase 10: Semantic diffs and profile editing** — Let developers explain and deliberately adopt changes.
+- [x] **Phase 10: Semantic diffs and profile editing** — Let developers explain and deliberately adopt changes. (completed 2027-01-01)
 - [ ] **Phase 11: Optional monitoring and reconciliation** — Recover persistent changes across monitoring gaps.
 - [ ] **Phase 12: Platform resolution and clone previews** — Preview portable intent for a new computer, VM or container.
 - [ ] **Phase 13: Multi-machine acceptance** — Demonstrate a reproducible, local, end-to-end user journey.
@@ -137,7 +137,7 @@ PRD acceptance coverage — A4, A5.
 2. Select, promote, revert or omit individual settings with impact previews. Preserve historical observations and unrelated overrides.
 
 PRD acceptance coverage — A3, A5, A6, A7, A9.
-**Plans**: 8/8 plans executed
+**Plans**: 8/8 plans complete
 
 Plans:
 **Wave 1**
@@ -209,7 +209,7 @@ PRD acceptance coverage — A1–A10.
 | 7. Canonical representation and privacy | 3/3 | Complete    | 2026-12-23 |
 | 8. System discovery | 10/10 | Complete    | 2026-12-25 |
 | 9. Snapshots and history | 8/8 | Complete    | 2026-12-30 |
-| 10. Semantic diffs and profile editing | 8/8 | In Progress | - |
+| 10. Semantic diffs and profile editing | 8/8 | Complete    | 2027-01-01 |
 | 11. Optional monitoring and reconciliation | 0/0 | Not started | - |
 | 12. Platform resolution and clone previews | 0/0 | Not started | - |
 | 13. Multi-machine acceptance | 0/0 | Not started | - |

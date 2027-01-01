@@ -40,6 +40,11 @@ Deliver DIFF-01 and DIFF-02 through offline explanation and selective profile re
 
 - **D-07:** [auto] Preview the effective change, origins, known dependencies, affected targets, linked descendants and conflicts. Mark missing dependency information unknown. Show hypothetical repins separately. Block ambiguous or stale edits and invalid ancestry. Require explicit save of the exact preview to a fresh revision. No automatic repins or conflict resolution. A shared edit must leave pinned descendants and independent copies fixed.
 
+### Operator-approved public interface
+
+- **D-08:** Add `eidetic diff` and `eidetic profiles edit` with versioned JSON. Default to preview. Only explicit save may create a new declaration file. Preserve existing commands and formats.
+- **D-09:** Allow an optional versioned mapping file on these new commands for exact observed fields, alternative providers, unmanaged items and dependencies. Missing evidence stays unknown. Do not infer a link from names or change stored profiles and history to add one.
+
 ### the agent's Discretion
 
 Internal module boundaries, fixture layout and test helpers. Public CLI and wire changes require operator approval.

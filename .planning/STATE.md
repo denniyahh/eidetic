@@ -6,10 +6,10 @@ current_phase: 10
 current_phase_name: Semantic diffs and profile editing
 status: planning
 stopped_at: Phase 10 context gathered
-last_updated: "2026-12-31T22:18:46.280Z"
+last_updated: "2027-01-01T03:26:30.687Z"
 last_activity: 2026-12-30
 last_activity_desc: Phase 09 complete, transitioned to Phase 10
-state_head: dbb3cf1e76a23962c7f995a3c87dc0c11f86cbf6
+state_head: 565ff74adaa9feb719fd7203b8b76ede5c282082
 progress:
   total_phases: 9
   completed_phases: 5
@@ -157,6 +157,7 @@ Progress: [████████████████████] 27/27 p
 - [Phase 09]: [auto] Use screened relative labels for new project history comparisons — Stable labels and directory identities preserve evidence across unrelated edits while withholding removals when roots move. Existing timestamp witnesses remain readable without a store migration.
 - [Phase 10]: [auto] D-01 to D-07 use exact evidence, screened reports and selective successor edits — Preserve history and unrelated overrides when evidence is incomplete.
 - [Phase 10]: Add eidetic diff and eidetic profiles edit with versioned JSON, preview by default and explicit save to a new declaration file — Operator selected additive commands to preserve existing commands and formats.
+- [Phase 10]: Allow an optional versioned mapping file for diff and profiles edit covering exact fields, alternative providers, unmanaged items and dependencies — Operator requires missing evidence to stay unknown. Opaque keys cannot establish identity.
 
 ### Quick Tasks Completed
 

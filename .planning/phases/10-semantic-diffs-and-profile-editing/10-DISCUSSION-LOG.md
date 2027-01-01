@@ -92,3 +92,7 @@ Monitoring, cloning and provisioning.
 ## Operator decision on the public interface
 
 The operator chose additive `eidetic diff` and `eidetic profiles edit` commands with versioned JSON. Preview by default and save only explicitly to a new declaration file. Preserve existing commands and formats.
+
+## Operator decision on mapping evidence
+
+The operator approved the optional versioned mapping file for both new commands. It can identify exact fields, alternative providers, unmanaged items and dependencies. Missing evidence stays unknown. This resolves the research question without reserving existing profile keys.

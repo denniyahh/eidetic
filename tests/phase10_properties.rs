@@ -941,3 +941,133 @@ proptest! {
         })?;
     }
 }
+
+// The executable owns these modules. Compile the same pure builder here so
+// generated cases can compare checked candidate bytes without exposing them in the CLI.
+#[path = "../src/profiles/edit.rs"]
+#[allow(dead_code, reason = "the CLI renderer is exercised in e2e_lifecycle")]
+mod edit;
+#[path = "../src/profiles/input.rs"]
+#[allow(dead_code, reason = "the properties supply in-memory declarations")]
+mod input;
+#[path = "../src/profiles/resolve.rs"]
+#[allow(dead_code, reason = "the properties exercise revision resolution")]
+mod resolve;
+
+fn prepared_edit(
+    declaration: &Value,
+    request: &edit::EditRequest<'_>,
+) -> Result<(Value, Value), &'static str> {
+    let input = input::parse_declaration(&serde_json::to_vec(declaration).unwrap())?;
+    let proposed = edit::prepare(input, request, &|_| true)?;
+    let candidate = serde_json::from_slice(&proposed.bytes).unwrap();
+    let preview = serde_json::to_value(proposed.preview).unwrap();
+    Ok((candidate, preview))
+}
+
+fn edit_declaration(profiles: Vec<Value>, assignment: Value, history: Value, label: bool) -> Value {
+    let mut target = json!({
+        "target_id":"workstation","kind":"workstation","assignment":assignment,
+        "history":[{"record_id":"z","revision":history},{"record_id":"a","revision":assignment}]
+    });
+    if label {
+        target["label"] = json!("named");
+    }
+    json!({"profiles":profiles,"targets":[target]})
+}
+
+proptest! {
+    #[test]
+    fn edit_local_round_trip_preserves_vectors(
+        unrelated in prop::collection::vec(any::<Option<u16>>(), 1..20),
+        selected_local in prop::option::of(any::<bool>()),
+        inherited in prop::option::of(any::<bool>()),
+        position in any::<usize>(),
+        label in any::<bool>(),
+    ) {
+        use edit::{EditOperation, EditRequest};
+
+        let compiler = |set: bool, value| if set {
+            json!({"key":"compiler","op":"set","value":value})
+        } else {
+            json!({"key":"compiler","op":"omit"})
+        };
+        let parent = pin("base", "r1");
+        let child = pin("child", "r1");
+        let mut locals: Vec<_> = unrelated.iter().enumerate().map(|(index, value)| {
+            let key = format!("local-{index}");
+            match value {
+                Some(value) => json!({"key":key,"op":"set","value":format!("v{value}")}),
+                None => json!({"key":key,"op":"omit"}),
+            }
+        }).collect();
+        let index = position % (locals.len() + 1);
+        if let Some(local) = selected_local {
+            locals.insert(index, compiler(local, "local"));
+        }
+        let input = edit_declaration(vec![
+            revision("child", "r1", parent.clone(), &locals),
+            json!({"profile_id":"base","revision_id":"r1",
+                   "entries":inherited.map(|set| compiler(set, "inherited")).into_iter().collect::<Vec<_>>()})
+        ], child, parent.clone(), label);
+
+        for operation in [EditOperation::Revert, EditOperation::Omit] {
+            let request = EditRequest {
+                operation, from: None, key: "compiler", profile: "child",
+                revision: "r1", new_revision: "next",
+            };
+            let actual = prepared_edit(&input, &request);
+            let mut expected_entries = locals.clone();
+            let effective = match operation {
+                EditOperation::Revert => {
+                    if selected_local.is_none() {
+                        prop_assert_eq!(actual.err(), Some("profiles.edit.no-local-entry"));
+                        continue;
+                    }
+                    expected_entries.remove(index);
+                    match inherited {
+                        Some(true) => json!({"state":"set","value":"inherited","origin":parent}),
+                        Some(false) => json!({"state":"omitted","origin":parent}),
+                        None => json!({"state":"absent"}),
+                    }
+                }
+                EditOperation::Omit => {
+                    let omit = compiler(false, "");
+                    if selected_local.is_some() {
+                        expected_entries[index] = omit;
+                    } else {
+                        expected_entries.push(omit);
+                    }
+                    json!({"state":"omitted","origin":pin("child","next")})
+                }
+                _ => unreachable!(),
+            };
+            let (candidate, preview) = actual.unwrap();
+            let mut expected = input.clone();
+            expected["profiles"].as_array_mut().unwrap().push(
+                revision("child", "next", parent.clone(), &expected_entries)
+            );
+            prop_assert_eq!(candidate, expected);
+            prop_assert_eq!(&preview["after"]["effective"], &effective);
+        }
+    }
+
+    #[test]
+    fn edit_local_single_edge_cycle_is_rejected(depth in 1usize..10, back_edge in any::<usize>()) {
+        let mut profiles = vec![json!({"profile_id":"base","revision_id":"r0","entries":[]})];
+        for index in 1..=depth {
+            let id = format!("r{index}");
+            let parent = pin("base", &format!("r{}", index - 1));
+            profiles.push(revision("base", &id, parent, &[]));
+        }
+        let id = format!("r{depth}");
+        let request = edit::EditRequest {
+            operation: edit::EditOperation::Omit, from: None, key: "compiler",
+            profile: "base", revision: &id, new_revision: "next",
+        };
+        let mut input = json!({"profiles":profiles,"targets":[]});
+        prop_assert!(prepared_edit(&input, &request).is_ok());
+        input["profiles"][0]["parent"] = pin("base", &format!("r{}", 1 + back_edge % depth));
+        prop_assert_eq!(prepared_edit(&input, &request).err(), Some("profiles.cycle"));
+    }
+}

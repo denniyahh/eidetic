@@ -214,7 +214,7 @@ pub struct ProfilesEditArgs {
     pub(crate) operation: EditOperation,
     /// Exact source in revision:PROFILE/REVISION form
     #[arg(long)]
-    pub from: String,
+    pub from: Option<String>,
     /// Exact declaration key
     #[arg(long)]
     pub key: String,

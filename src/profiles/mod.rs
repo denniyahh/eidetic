@@ -102,7 +102,7 @@ pub(crate) fn run(action: ProfilesAction) -> Result<(), &'static str> {
             let declaration = input::read_declaration(&args.input)?;
             let request = edit::EditRequest {
                 operation: args.operation,
-                from: &args.from,
+                from: args.from.as_deref(),
                 key: &args.key,
                 profile: &args.profile,
                 revision: &args.revision,

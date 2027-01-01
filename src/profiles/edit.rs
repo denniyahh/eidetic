@@ -12,11 +12,13 @@ const UNSAFE_INPUT: &str = "profiles.unsafe-input";
 #[serde(rename_all = "snake_case")]
 pub(crate) enum EditOperation {
     Copy,
+    Revert,
+    Omit,
 }
 
 pub(super) struct EditRequest<'a> {
     pub operation: EditOperation,
-    pub from: &'a str,
+    pub from: Option<&'a str>,
     pub key: &'a str,
     pub profile: &'a str,
     pub revision: &'a str,
@@ -33,7 +35,7 @@ pub(super) struct EditPreview {
     schema_revision: u16,
     operation: EditOperation,
     key: String,
-    source: Selection,
+    source: Option<Selection>,
     destination: RevisionRef,
     successor: RevisionRef,
     parent: Option<RevisionRef>,
@@ -83,16 +85,11 @@ pub(super) fn prepare(
         profile_id: request.profile.into(),
         revision_id: request.new_revision.into(),
     };
-    let source = source_reference(request.from)?;
-    for reference in [&destination, &successor, &source] {
+    for reference in [&destination, &successor] {
         reference.validate()?;
     }
     let safe_ref = |reference: &RevisionRef| safe_revision(reference, safe);
-    if !safe(request.key)
-        || ![&destination, &successor, &source]
-            .into_iter()
-            .all(safe_ref)
-    {
+    if !safe(request.key) || ![&destination, &successor].into_iter().all(safe_ref) {
         return Err(UNSAFE_INPUT);
     }
     screen_declaration(&declaration, safe)?;
@@ -101,22 +98,48 @@ pub(super) fn prepare(
         return Err("profiles.revision-exists");
     }
     let before = setting(&catalog, &destination, request.key)?;
-    let source = select(&catalog, source, request.key)?;
+    let (operation, source) = match request.operation {
+        EditOperation::Copy => {
+            let selector = request.from.ok_or("profiles.edit.source-required")?;
+            let revision = source_reference(selector)?;
+            revision.validate()?;
+            if !safe_ref(&revision) {
+                return Err(UNSAFE_INPUT);
+            }
+            let source = select(&catalog, revision, request.key)?;
+            (
+                Some(LocalOperation::Set(source.value.clone())),
+                Some(source),
+            )
+        }
+        EditOperation::Revert | EditOperation::Omit => {
+            if request.from.is_some() {
+                return Err("profiles.edit.unexpected-source");
+            }
+            let operation = match request.operation {
+                EditOperation::Omit => Some(LocalOperation::Omit),
+                _ => None,
+            };
+            (operation, None)
+        }
+    };
     let mut candidate = catalog.revisions[&destination].clone();
     candidate.revision_id.clone_from(&successor.revision_id);
     let parent = candidate.parent.clone();
-    let entry = LocalEntry {
-        key: request.key.into(),
-        operation: LocalOperation::Set(source.value.clone()),
-    };
-    if let Some(existing) = candidate
+    let index = candidate
         .entries
-        .iter_mut()
-        .find(|local| local.key == entry.key)
-    {
-        *existing = entry;
-    } else {
-        candidate.entries.push(entry);
+        .iter()
+        .position(|local| local.key == request.key);
+    match (index, operation) {
+        (Some(index), Some(operation)) => candidate.entries[index].operation = operation,
+        (None, Some(operation)) => candidate.entries.push(LocalEntry {
+            key: request.key.into(),
+            operation,
+        }),
+        (Some(index), None) => {
+            candidate.entries.remove(index);
+        }
+        (None, None) => return Err("profiles.edit.no-local-entry"),
     }
     let assignments = declaration
         .targets
@@ -240,11 +263,13 @@ impl EditPreview {
         if let Some(parent) = &self.parent {
             let _ = writeln!(text, "Parent: {parent}");
         }
-        let _ = writeln!(
-            text,
-            "Source: {} = {} (origin {})",
-            self.source.revision, self.source.value, self.source.origin
-        );
+        if let Some(source) = &self.source {
+            let _ = writeln!(
+                text,
+                "Source: {} = {} (origin {})",
+                source.revision, source.value, source.origin
+            );
+        }
         let _ = writeln!(text, "Before: {}", self.before);
         let _ = writeln!(text, "After: {}", self.after);
         text.push_str("Unchanged assignments:\n");
@@ -280,7 +305,7 @@ mod tests {
     fn copy_request() -> EditRequest<'static> {
         EditRequest {
             operation: EditOperation::Copy,
-            from: "revision:source/r1",
+            from: Some("revision:source/r1"),
             key: "compiler",
             profile: "dest",
             revision: "r1",

@@ -18042,6 +18042,58 @@ fn test_profiles_edit_cli_copy() {
     assert_profiles_error(output, "profiles.unsafe-input");
 }
 
+#[test]
+fn test_profiles_edit_cli_review_token() {
+    use serde_json::{Value, json};
+
+    let fixture = diff_fixture();
+    let root = fixture.path();
+    let declaration = json!({"profiles":[
+        preview_revision("source", "r1", Value::Null, json!([
+            {"key":"compiler","op":"set","value":"clang"}
+        ])),
+        preview_revision("dest", "r1", Value::Null, json!([
+            {"key":"unrelated","op":"set","value":"keep"}
+        ]))
+    ], "targets":[
+        {"target_id":"machine","kind":"other","assignment":preview_ref("dest","r1"),
+         "history":[{"record_id":"older","revision":preview_ref("source","r1")}]}
+    ]});
+    let preview = |format: &str| {
+        let inventory = diff_inventory(root);
+        let mut command = profiles_edit_command(root, "copy", "dest", "r1");
+        command.args(["--from", "revision:source/r1", "--format", format]);
+        let output = bounded_fixture_output(command);
+        assert!(output.status.success(), "{}", outputs(&output));
+        assert_eq!(diff_inventory(root), inventory);
+        output
+    };
+    write_preview_fixture(root, &declaration);
+    let first = preview_json(preview("json"));
+    let token = first["review_token"]
+        .as_str()
+        .filter(|token| !token.is_empty())
+        .expect("successful copy preview must contain a nonempty review token");
+    assert!(
+        String::from_utf8(preview("text").stdout)
+            .unwrap()
+            .contains(token)
+    );
+    for (path, value) in [
+        ("/profiles/1/entries/0/value", "changed"),
+        ("/targets/0/history/0/record_id", "earlier"),
+    ] {
+        let mut changed = declaration.clone();
+        *changed.pointer_mut(path).unwrap() = json!(value);
+        write_preview_fixture(root, &changed);
+        let changed = preview_json(preview("json"));
+        assert!(changed["review_token"].is_string());
+        assert_ne!(changed["review_token"], token, "{path}");
+        write_preview_fixture(root, &declaration);
+        assert_eq!(preview_json(preview("json"))["review_token"], token);
+    }
+}
+
 fn profiles_edit_help(root: &Path) -> String {
     let mut command = diff_command(root);
     command.args(["profiles", "edit", "--help"]);

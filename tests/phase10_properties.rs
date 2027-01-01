@@ -1,20 +1,11 @@
 //! Generated declarations exercise the same resolver and report as the installed command.
 
-#[allow(dead_code)]
-#[path = "../src/profiles/diff.rs"]
-mod diff;
-#[allow(dead_code)]
-#[path = "../src/profiles/input.rs"]
-mod input;
-#[allow(dead_code)]
-#[path = "../src/profiles/resolve.rs"]
-mod resolve;
-
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -35,14 +26,32 @@ impl Fixture {
         fs::write(&self.input, serde_json::to_vec(declaration).unwrap()).unwrap();
     }
 
-    fn compare(&self, left: &str, right: &str) -> Result<Value, &'static str> {
-        // Model a detector refusal for generated tests. The lifecycle test exercises
-        // the real sanitizer in the installed command.
-        diff::compare(&self.input, left, right, &|token| token != "blocked-value")
-            .map(|report| serde_json::to_value(report).unwrap())
+    fn compare(&self, left: &str, right: &str) -> Result<Value, String> {
+        let output = self.run(&[
+            "diff",
+            left,
+            right,
+            "--input",
+            "intent.json",
+            "--format",
+            "json",
+        ]);
+        if !output.status.success() {
+            assert_eq!(output.status.code(), Some(2));
+            assert!(output.stdout.is_empty());
+            return Err(String::from_utf8(output.stderr).unwrap().trim_end().into());
+        }
+        assert!(output.stderr.is_empty());
+        Ok(serde_json::from_slice(&output.stdout).unwrap())
     }
 
     fn run(&self, args: &[&str]) -> Output {
+        let mut command = self.command();
+        command.args(args);
+        self.output(command)
+    }
+
+    fn command(&self) -> Command {
         let root = self.directory.path();
         let mut command = Command::new(env!("CARGO_BIN_EXE_eidetic"));
         command
@@ -51,13 +60,40 @@ impl Fixture {
             .env("PATH", root.join("no-providers"))
             .env("XDG_CONFIG_HOME", root.join("config"))
             .env("XDG_STATE_HOME", root.join("state"))
+            .env("TMPDIR", root)
             .current_dir(root)
-            .stdin(Stdio::null())
-            .args(args);
+            .stdin(Stdio::null());
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
             command.env("LLVM_PROFILE_FILE", profile);
         }
-        command.output().unwrap()
+        command
+    }
+
+    fn output(&self, mut command: Command) -> Output {
+        let stdout = tempfile::NamedTempFile::new_in(self.directory.path()).unwrap();
+        let stderr = tempfile::NamedTempFile::new_in(self.directory.path()).unwrap();
+        let mut child = command
+            .stdout(stdout.reopen().unwrap())
+            .stderr(stderr.reopen().unwrap())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                child.wait().unwrap();
+                panic!("property fixture CLI exceeded its 30 second bound");
+            }
+            std::thread::park_timeout(Duration::from_millis(5));
+        };
+        Output {
+            status,
+            stdout: fs::read(stdout.path()).unwrap(),
+            stderr: fs::read(stderr.path()).unwrap(),
+        }
     }
 }
 
@@ -101,6 +137,9 @@ fn diff_declared_binary_assignment_witness() {
 
 proptest! {
     #![proptest_config(ProptestConfig {
+        // Each case starts the installed command several times. Keep cases
+        // bounded for the shared property-tests job.
+        cases: ProptestConfig::default().cases.min(24),
         failure_persistence: None,
         ..ProptestConfig::default()
     })]
@@ -191,7 +230,7 @@ proptest! {
         fixture.write(&json!({"profiles":profiles,"targets":[&targets[1], &targets[0]]}));
         prop_assert_eq!(fixture.compare(left, right).unwrap(), report);
         prop_assert_eq!(fixture.compare(right, left).unwrap(), reversed);
-        prop_assert_eq!(fixture.compare("target:before@vm/r2", right), Err("diff.pin-mismatch"));
+        prop_assert_eq!(fixture.compare("target:before@vm/r2", right).unwrap_err(), "diff.pin-mismatch");
     }
 
     #[test]
@@ -209,14 +248,16 @@ proptest! {
         chain[0]["parent"] = if cycle { pin("team", &last) } else { pin("team", "missing") };
         fixture.write(&json!({"profiles":chain}));
         let expected = if cycle { "profiles.cycle" } else { "profiles.unknown-revision" };
-        prop_assert_eq!(fixture.compare("revision:team/r0", &last_selector), Err(expected));
+        prop_assert_eq!(fixture.compare("revision:team/r0", &last_selector).unwrap_err(), expected);
     }
 
     #[test]
-    fn diff_declared_withheld_value_verdict(other in prop_oneof![Just("blocked-value"), Just("safe-value")]) {
+    fn diff_declared_withheld_value_verdict(both_withheld in any::<bool>()) {
+        let blocked = ["ghp_", "Aa0123456789Bb0123456789Cc0123456789"].concat();
+        let other = if both_withheld { blocked.as_str() } else { "safe-value" };
         let fixture = Fixture::new();
         fixture.write(&json!({"profiles":[
-            revision("team", "r1", Value::Null, &[json!({"key":"setting","op":"set","value":"blocked-value"})]),
+            revision("team", "r1", Value::Null, &[json!({"key":"setting","op":"set","value":blocked})]),
             revision("team", "r2", Value::Null, &[json!({"key":"setting","op":"set","value":other})]),
         ]}));
         for (before, after) in [("revision:team/r1", "revision:team/r2"), ("revision:team/r2", "revision:team/r1")] {
@@ -224,7 +265,248 @@ proptest! {
             prop_assert_eq!(&report["counts"]["unknown"], &1);
             prop_assert_eq!(&report["rows"][0]["verdict"], "unknown");
             prop_assert_eq!(&report["gaps"], &json!(["value-withheld"]));
-            prop_assert!(!report.to_string().contains("blocked-value"));
+            prop_assert!(!report.to_string().contains(&blocked));
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod saved_coverage {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    const APP: &str = "org.example.Editor";
+
+    fn store_fixture() -> Fixture {
+        let fixture = Fixture::new();
+        let root = fixture.directory.path();
+        for path in ["config/installations.d", "flatpak-user"] {
+            fs::create_dir_all(root.join(path)).unwrap();
+        }
+        fixture.write(&json!({
+            "profiles": [revision("team", "r1", Value::Null, &[])],
+            "targets": [
+                {"target_id": "left", "kind": "vm", "assignment": pin("team", "r1")},
+                {"target_id": "right", "kind": "vm", "assignment": pin("team", "r1")}
+            ]
+        }));
+        fixture
+    }
+
+    fn active(installation: &Path, app: &str, slot: &str) -> PathBuf {
+        installation
+            .join("app")
+            .join(app)
+            .join("x86_64")
+            .join(slot)
+            .join("active")
+    }
+
+    fn deploy(installation: &Path, app: &str, slot: &str) {
+        let path = active(installation, app, slot);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "").unwrap();
+    }
+
+    fn row(app: &str, slot: &str, version: &str, origin: &str) -> String {
+        format!("{app}\t{version}\t{slot}\tx86_64\t{origin}\n")
+    }
+
+    fn capture(fixture: &Fixture, installation: &Path, target: &str, rows: &str) -> String {
+        let root = fixture.directory.path();
+        fs::create_dir_all(installation.join("repo")).unwrap();
+        fs::create_dir_all(installation.join("app")).unwrap();
+        let program = root.join("no-providers/flatpak");
+        fs::write(&program, format!("#!/bin/sh\nprintf '%s' '{rows}'\n")).unwrap();
+        fs::set_permissions(program, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut command = fixture.command();
+        command
+            .env("FLATPAK_SYSTEM_DIR", installation)
+            .env("FLATPAK_USER_DIR", root.join("flatpak-user"))
+            .env("FLATPAK_CONFIG_DIR", root.join("config"))
+            .args([
+                "scan",
+                "--include",
+                "flatpak",
+                "--exclude",
+                "flatpak/user",
+                "--save",
+                "--profile-input",
+                "intent.json",
+                "--target",
+                target,
+                "--format",
+                "json",
+            ]);
+        let output = fixture.output(command);
+        output_json(output)["saved"]["reference"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn output_json(output: Output) -> Value {
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stderr.is_empty());
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    fn diff(fixture: &Fixture, before: &str, after: &str) -> Value {
+        let program = fixture.directory.path().join("no-providers/flatpak");
+        if program.exists() {
+            fs::remove_file(program).unwrap();
+        }
+        output_json(fixture.run(&["diff", before, after, "--format", "json"]))
+    }
+
+    fn system_scope(report: &Value) -> &Value {
+        report["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["collector"] == "flatpak" && row["scope"] == "system")
+            .unwrap()
+    }
+
+    #[test]
+    fn diff_coverage_partial_empty() {
+        let fixture = store_fixture();
+        let installation = fixture.directory.path().join("flatpak-system");
+        deploy(&installation, APP, "stable");
+        let before = capture(
+            &fixture,
+            &installation,
+            "left",
+            &row(APP, "stable", "1.0", "original"),
+        );
+        fs::remove_file(active(&installation, APP, "stable")).unwrap();
+        deploy(&installation, "org.example.Unlisted", "stable");
+        let after = capture(&fixture, &installation, "left", "");
+        let report = diff(&fixture, &before, &after);
+        let scope = system_scope(&report);
+        assert_eq!(scope["gap"], "incomplete-coverage");
+        assert_eq!(scope["before"]["absence_eligible"], true);
+        assert_eq!(scope["after"]["absence_eligible"], false);
+        let row = report["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["field"] == "presence")
+            .unwrap();
+        assert_eq!(row["verdict"], "unknown");
+        assert_eq!(row["reason"], "observation-missing");
+        assert_eq!(report["counts"]["removed"], 0);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: ProptestConfig::default().cases.min(12),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn diff_coverage_absent_side(
+            different_target in any::<bool>(),
+            different_population in any::<bool>(),
+            partial in any::<bool>(),
+        ) {
+            let fixture = store_fixture();
+            let root = fixture.directory.path();
+            let original = root.join("flatpak-system");
+            deploy(&original, APP, "stable");
+            let first = capture(&fixture, &original, "left", &row(APP, "stable", "1.0", "original"));
+            fs::remove_file(active(&original, APP, "stable")).unwrap();
+            let other = if different_population { root.join("moved-private-population") } else { original };
+            if partial {
+                deploy(&other, "org.example.Unlisted", "stable");
+            }
+            let target = if different_target { "right" } else { "left" };
+            let second = capture(&fixture, &other, target, "");
+            let forward = diff(&fixture, &first, &second);
+            let reverse = diff(&fixture, &second, &first);
+            let eligible = !partial && !different_target && !different_population;
+            let status = if partial { "partial" } else { "complete" };
+            prop_assert_eq!(&system_scope(&forward)["after"]["status"], status);
+            prop_assert_eq!(&forward["counts"]["removed"], usize::from(eligible));
+            prop_assert_eq!(&reverse["counts"]["added"], usize::from(eligible));
+            prop_assert_eq!(&forward["counts"]["added"], 0);
+            prop_assert_eq!(&reverse["counts"]["removed"], 0);
+            let gap = if different_target {
+                Some("different-target")
+            } else if different_population {
+                Some("different-population")
+            } else if partial {
+                Some("incomplete-coverage")
+            } else {
+                None
+            };
+            prop_assert_eq!(system_scope(&forward)["gap"].as_str(), gap);
+            prop_assert!(!forward.to_string().contains("moved-private-population"));
+        }
+
+        #[test]
+        fn diff_coverage_parallel_slots_and_fields(
+            new_version in 1u16..200,
+            origin_state in 0u8..3,
+            replace_slot in any::<bool>(),
+            obscured_identity in 0u8..3,
+        ) {
+            let fixture = store_fixture();
+            let installation = fixture.directory.path().join("flatpak-system");
+            for branch in ["stable", "beta"] {
+                deploy(&installation, APP, branch);
+            }
+            let mut initial = row(APP, "stable", "1.0", "original") + &row(APP, "beta", "1.0", "original");
+            if obscured_identity == 2 {
+                deploy(&installation, "org.example.Other", "stable");
+                initial.push_str(&row("org.example.Other", "stable", "1.0", "original"));
+            }
+            let first = capture(&fixture, &installation, "left", &initial);
+            let secret = ["ghp_", "Aa0123456789Bb0123456789Cc0123456789"].concat();
+            let origin = ["alternate", "", secret.as_str()][usize::from(origin_state)];
+            let next_slot = if replace_slot {
+                fs::remove_file(active(&installation, APP, "beta")).unwrap();
+                deploy(&installation, APP, "devel");
+                "devel"
+            } else {
+                "beta"
+            };
+            let version = format!("2.{new_version}");
+            let mut rows = row(APP, "stable", &version, origin) + &row(APP, next_slot, "1.0", "original");
+            match obscured_identity {
+                1 => {
+                    deploy(&installation, &secret, "stable");
+                    rows.push_str(&row(&secret, "stable", "1.0", "original"));
+                }
+                2 => {
+                    rows.push_str(&row("org.example.Other", "stable", "1.0", "original"));
+                    rows.push_str(&row("org.example.Other", "stable", "2.0", "original"));
+                }
+                _ => {}
+            }
+            let second = capture(&fixture, &installation, "left", &rows);
+            let report = diff(&fixture, &first, &second);
+            let scope = &system_scope(&report)["after"];
+            prop_assert_eq!(&scope["withheld_identities"], usize::from(obscured_identity == 1));
+            prop_assert_eq!(&scope["duplicate_identities"], usize::from(obscured_identity == 2));
+            let facts = report["rows"].as_array().unwrap();
+            let stable = |field| facts.iter().find(|fact| {
+                fact["key"]["name"] == APP && fact["key"]["slot"] == "x86_64/stable" && fact["field"] == field
+            }).unwrap();
+            prop_assert_eq!(&stable("versions")["verdict"], "changed");
+            prop_assert_eq!(&stable("versions")["after"]["value"], &json!([version]));
+            prop_assert_eq!(&stable("origin")["verdict"], if origin_state == 0 { "changed" } else { "unknown" });
+            prop_assert_eq!(&stable("origin")["after"]["state"], ["known", "unknown", "withheld"][usize::from(origin_state)]);
+            let eligible = obscured_identity == 0 && origin_state != 2;
+            prop_assert_eq!(&report["counts"]["removed"], usize::from(replace_slot && eligible));
+            prop_assert_eq!(&report["counts"]["added"], usize::from(replace_slot));
+            prop_assert!(!report.to_string().contains(&secret));
         }
     }
 }

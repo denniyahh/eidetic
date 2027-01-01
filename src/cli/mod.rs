@@ -39,7 +39,7 @@ pub enum Commands {
 
 #[derive(Args, Debug)]
 #[command(
-    after_help = "Compare two revision:PROFILE/REVISION selectors or two target:ID selectors with --input. To require an exact target assignment, use target:ID@PROFILE/REVISION. Compare two saved observations using id:ID or baseline:NAME without --input."
+    after_help = "Compare two revision:PROFILE/REVISION selectors or two target:ID selectors with --input. To require an exact target assignment, use target:ID@PROFILE/REVISION. Select a saved observation with id:ID or baseline:NAME. Follow it with another saved selector, desired for historical intent, or revision:PROFILE/REVISION for hypothetical intent. Supply the declaration with --input to resolve saved intent."
 )]
 pub struct DiffArgs {
     /// First revision, target or saved observation selector
@@ -48,12 +48,21 @@ pub struct DiffArgs {
     /// Second revision, target or saved observation selector
     #[arg(allow_hyphen_values = true)]
     pub after: String,
-    /// Path to the JSON declaration
-    #[arg(long, value_name = "FILE")]
-    pub input: Option<PathBuf>,
+    #[command(flatten)]
+    pub input: DiffInputs,
     /// Output format
     #[arg(long, value_enum, default_value = "text")]
     pub format: ProfilesFormat,
+}
+
+#[derive(Args, Debug)]
+pub struct DiffInputs {
+    /// Path to the JSON declaration
+    #[arg(long, value_name = "FILE")]
+    pub input: Option<PathBuf>,
+    /// Path to optional JSON mapping evidence for saved observations
+    #[arg(long, value_name = "FILE")]
+    pub mapping: Option<PathBuf>,
 }
 
 #[derive(Args, Debug)]

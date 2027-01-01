@@ -1,0 +1,641 @@
+use super::super::input::{
+    LocalOperation, RevisionRef, named_object, named_objects, read_named_file, validate_token,
+};
+use super::super::resolve::Catalog;
+use crate::records::live::{
+    Collector, IdRule, ItemClass, LiveKey, LiveScope, LiveTarget, PresenceKind,
+};
+use crate::scan::history::compare::{Fact, RetainedField, Value};
+use crate::scan::history::{RetainedReport, Target};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+const INVALID: &str = "diff.invalid-mapping";
+const TOO_LARGE: &str = "diff.mapping-too-large";
+const MAX_EDGES: usize = 4096;
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::profiles) struct Mapping {
+    schema_revision: u16,
+    #[serde(default, deserialize_with = "named_objects")]
+    fields: Vec<FieldEdge>,
+    #[serde(default, deserialize_with = "named_objects")]
+    alternatives: Vec<AlternativeEdge>,
+    #[serde(default, deserialize_with = "named_objects")]
+    unmanaged: Vec<UnmanagedEdge>,
+    #[serde(default, deserialize_with = "named_objects")]
+    dependencies: Vec<DependencyEdge>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FieldEdge {
+    capture_id: String,
+    #[serde(deserialize_with = "named_object")]
+    target: Target,
+    #[serde(deserialize_with = "named_object")]
+    revision: RevisionRef,
+    key: String,
+    #[serde(deserialize_with = "named_object")]
+    observed: ObservedIdentity,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AlternativeEdge {
+    capture_id: String,
+    #[serde(deserialize_with = "named_object")]
+    target: Target,
+    #[serde(deserialize_with = "named_object")]
+    revision: RevisionRef,
+    key: String,
+    #[serde(deserialize_with = "named_object")]
+    expected: ObservedIdentity,
+    #[serde(deserialize_with = "named_object")]
+    alternative: ObservedIdentity,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnmanagedEdge {
+    capture_id: String,
+    #[serde(deserialize_with = "named_object")]
+    target: Target,
+    #[serde(deserialize_with = "named_object")]
+    revision: RevisionRef,
+    #[serde(deserialize_with = "named_object")]
+    observed: ObservedIdentity,
+    unmanaged: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct DependencyEdge {
+    #[serde(deserialize_with = "named_object")]
+    from: Endpoint,
+    #[serde(deserialize_with = "named_object")]
+    to: Endpoint,
+}
+
+#[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::profiles) struct Endpoint {
+    #[serde(deserialize_with = "named_object")]
+    pub(in crate::profiles) revision: RevisionRef,
+    pub(in crate::profiles) key: String,
+}
+
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ObservedIdentity {
+    target: LiveTarget,
+    pub(super) collector: Collector,
+    pub(super) scope: LiveScope,
+    class: ItemClass,
+    pub(super) name: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub(super) slot: Option<String>,
+    #[serde(with = "FieldWire")]
+    pub(super) field: RetainedField,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(remote = "RetainedField", rename_all = "kebab-case")]
+enum FieldWire {
+    Presence,
+    Manifest,
+    Versions,
+    Requested,
+    Origin,
+    State,
+    Preset,
+    Local,
+    InstancesWithheld,
+}
+
+impl ObservedIdentity {
+    fn new(key: &LiveKey, field: RetainedField) -> Self {
+        Self {
+            target: key.target,
+            collector: key.collector,
+            scope: key.scope,
+            class: key.class,
+            name: key.name.as_str().into(),
+            slot: key.slot.as_ref().map(|slot| slot.as_str().into()),
+            field,
+        }
+    }
+
+    fn valid(&self, screen: &impl Fn(&str) -> bool) -> bool {
+        use Collector::*;
+        use ItemClass::*;
+        use LiveScope::*;
+        use RetainedField as F;
+
+        let (name_rule, extra_fields): (_, &[_]) = match (self.collector, self.scope, self.class) {
+            (RpmOstree, System, Packages)
+            | (Flatpak, System | User, Applications)
+            | (Homebrew, System, DevelopmentTools | Applications)
+            | (Rustup, User, LanguageRuntimes)
+            | (Python | Node, System, LanguageRuntimes)
+            | (Mise, User, DevelopmentTools | LanguageRuntimes) => {
+                (IdRule::Package, &[F::Versions, F::Requested, F::Origin])
+            }
+            (UserServices, User, Services) => (
+                IdRule::Unit,
+                &[F::State, F::Preset, F::Local, F::InstancesWithheld],
+            ),
+            (Config, User, Configuration) | (Directories, User, Unclassified) => {
+                (IdRule::Label, &[])
+            }
+            (Collector::Projects, Project, ItemClass::Projects) => (IdRule::Path, &[F::Manifest]),
+            _ => return false,
+        };
+        (self.field == F::Presence || extra_fields.contains(&self.field))
+            && name_rule.accepts(&self.name)
+            && match name_rule {
+                IdRule::Label => self
+                    .name
+                    .strip_prefix("~/")
+                    .is_some_and(relative_components),
+                IdRule::Path => project_label(&self.name),
+                _ => true,
+            }
+            && screen(&self.name)
+            && self
+                .slot
+                .as_deref()
+                .is_none_or(|slot| IdRule::Reference.accepts(slot) && screen(slot))
+    }
+
+    pub(super) fn complete_slot(&self) -> bool {
+        match self.collector {
+            Collector::Flatpak => self
+                .slot
+                .as_deref()
+                .and_then(|slot| slot.split_once('/'))
+                .is_some_and(|(arch, branch)| {
+                    !arch.is_empty() && !branch.is_empty() && !branch.contains('/')
+                }),
+            Collector::RpmOstree => self.slot.as_deref().is_none_or(|slot| {
+                matches!(
+                    slot,
+                    "local"
+                        | "local-fileoverride"
+                        | "base-local-replacement"
+                        | "base-remote-replacement"
+                        | "base-removal"
+                )
+            }),
+            _ => self.slot.is_none(),
+        }
+    }
+
+    pub(super) fn component(&self) -> Component<'_> {
+        (
+            self.target,
+            self.collector,
+            self.scope,
+            self.class,
+            &self.name,
+            self.slot.as_deref(),
+        )
+    }
+}
+
+fn relative_components(path: &str) -> bool {
+    path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
+fn project_label(path: &str) -> bool {
+    path.strip_prefix("~/")
+        .or_else(|| {
+            let (number, tail) = path.strip_prefix("<root-")?.split_once(">/")?;
+            (!number.starts_with('0')
+                && number.bytes().all(|byte| byte.is_ascii_digit())
+                && number.parse::<usize>().is_ok())
+            .then_some(tail)
+        })
+        .is_some_and(relative_components)
+}
+
+impl Mapping {
+    pub(in crate::profiles) fn read(
+        path: &Path,
+        screen: &impl Fn(&str) -> bool,
+    ) -> Result<Self, &'static str> {
+        let mapping: Self = read_named_file(path, INVALID, TOO_LARGE)?;
+        if mapping.schema_revision != 1 {
+            return Err("diff.unsupported-mapping");
+        }
+        if mapping.fields.len()
+            + mapping.alternatives.len()
+            + mapping.unmanaged.len()
+            + mapping.dependencies.len()
+            > MAX_EDGES
+        {
+            return Err(TOO_LARGE);
+        }
+        let token = |text: &str| validate_token(text).is_ok() && screen(text);
+        let revision = |pin: &RevisionRef| token(&pin.profile_id) && token(&pin.revision_id);
+        let binding = |id: &str, target: &Target, pin: &RevisionRef| {
+            // Capture IDs are random store identifiers. Supplied IDs are only
+            // used for lookup and are never rendered.
+            id.len() == 24
+                && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+                && revision(pin)
+                && match target {
+                    Target::Declared {
+                        target_id,
+                        profile_id,
+                        revision_id,
+                    } => token(target_id) && token(profile_id) && token(revision_id),
+                    Target::LocalUnassigned {} => true,
+                }
+        };
+        let valid_fields = mapping.fields.iter().all(|edge| {
+            binding(&edge.capture_id, &edge.target, &edge.revision)
+                && token(&edge.key)
+                && edge.observed.valid(screen)
+        });
+        let valid_alternatives = mapping.alternatives.iter().all(|edge| {
+            binding(&edge.capture_id, &edge.target, &edge.revision)
+                && token(&edge.key)
+                && edge.expected.valid(screen)
+                && edge.alternative.valid(screen)
+        });
+        let valid_unmanaged = mapping.unmanaged.iter().all(|edge| {
+            binding(&edge.capture_id, &edge.target, &edge.revision) && edge.observed.valid(screen)
+        });
+        let valid_dependencies = mapping.dependencies.iter().all(|edge| {
+            [&edge.from, &edge.to]
+                .into_iter()
+                .all(|endpoint| revision(&endpoint.revision) && token(&endpoint.key))
+        });
+        if valid_fields && valid_alternatives && valid_unmanaged && valid_dependencies {
+            Ok(mapping)
+        } else {
+            Err(INVALID)
+        }
+    }
+
+    pub(in crate::profiles) fn for_observation<'a>(
+        &'a self,
+        report: &'a RetainedReport,
+        after: bool,
+        revision: Option<&RevisionRef>,
+        dependencies: &DependencyEvidence,
+    ) -> Option<SideEvidence<'a>> {
+        let capture = if after {
+            report.after.as_ref()?
+        } else {
+            &report.before
+        };
+        let applies = |id: &str, target: &Target, pin: &RevisionRef| {
+            id == capture.id && target == capture.target.as_ref() && Some(pin) == revision
+        };
+        let mut evidence = SideEvidence {
+            observations: report
+                .rows
+                .iter()
+                .filter_map(|row| {
+                    let fact = if after { &row.after } else { &row.before };
+                    fact.as_ref()
+                        .map(|fact| (ObservedIdentity::new(&row.key, row.field), fact))
+                })
+                .collect(),
+            fields: BTreeMap::new(),
+            keys: BTreeMap::new(),
+            relationships: BTreeMap::new(),
+            alternative_keys: BTreeMap::new(),
+            managed: BTreeSet::new(),
+            management_counts: BTreeMap::new(),
+            invalid_dependencies: dependencies.invalid,
+        };
+        for edge in &self.fields {
+            if applies(&edge.capture_id, &edge.target, &edge.revision) {
+                evidence.managed.insert(edge.observed.component());
+                evidence
+                    .fields
+                    .entry(&edge.observed)
+                    .and_modify(|key| *key = None)
+                    .or_insert(Some(edge.key.as_str()));
+                evidence
+                    .keys
+                    .entry(edge.key.as_str())
+                    .and_modify(|identity| *identity = None)
+                    .or_insert(Some(&edge.observed));
+            }
+        }
+        for edge in &self.alternatives {
+            if applies(&edge.capture_id, &edge.target, &edge.revision) {
+                evidence
+                    .managed
+                    .extend([edge.expected.component(), edge.alternative.component()]);
+                *evidence
+                    .alternative_keys
+                    .entry(edge.key.as_str())
+                    .or_default() += 1;
+                evidence.add(&edge.expected, Relation::Expected(edge));
+                evidence.add(&edge.alternative, Relation::Alternative(edge));
+            }
+        }
+        for edge in &self.unmanaged {
+            if applies(&edge.capture_id, &edge.target, &edge.revision) {
+                *evidence
+                    .management_counts
+                    .entry(edge.observed.component())
+                    .or_default() += 1;
+                evidence.add(&edge.observed, Relation::Unmanaged(edge.unmanaged));
+            }
+        }
+        Some(evidence)
+    }
+
+    pub(in crate::profiles) fn dependencies_for(
+        &self,
+        catalog: Option<&Catalog>,
+        revision: Option<&RevisionRef>,
+        safe: &impl Fn(&str) -> bool,
+    ) -> Result<DependencyEvidence, &'static str> {
+        let mut edges = BTreeMap::new();
+        let mut invalid = false;
+        let mut checked = BTreeMap::new();
+        let mut work = 10_000usize;
+        if let Some((catalog, revision)) = catalog.zip(revision) {
+            for edge in &self.dependencies {
+                if &edge.from.revision != revision && &edge.to.revision != revision {
+                    continue;
+                }
+                for endpoint in [&edge.from, &edge.to] {
+                    if let std::collections::btree_map::Entry::Vacant(entry) =
+                        checked.entry(endpoint)
+                    {
+                        entry.insert(endpoint.exists(catalog, safe, &mut work)?);
+                    }
+                    invalid |= !checked[endpoint];
+                }
+                invalid |= edge.from == edge.to
+                    || edges.contains_key(&(&edge.to, &edge.from))
+                    || edges.insert((&edge.from, &edge.to), edge).is_some();
+            }
+        }
+        let known = !invalid && !edges.is_empty();
+        Ok(DependencyEvidence {
+            state: if known { "known" } else { "unknown" },
+            source: if known { "supplied-mapping" } else { "unknown" },
+            edges: if known {
+                edges.into_values().cloned().collect()
+            } else {
+                Vec::new()
+            },
+            invalid,
+        })
+    }
+}
+
+type Component<'a> = (
+    LiveTarget,
+    Collector,
+    LiveScope,
+    ItemClass,
+    &'a str,
+    Option<&'a str>,
+);
+
+#[derive(Clone, Copy)]
+enum Relation<'a> {
+    Expected(&'a AlternativeEdge),
+    Alternative(&'a AlternativeEdge),
+    Unmanaged(bool),
+    Ambiguous,
+}
+
+pub(super) enum Binding<'a> {
+    Field(&'a str),
+    ExpectedAlternative(&'a str),
+    Alternative(&'a str),
+    Unmanaged,
+    Missing,
+    Ambiguous,
+}
+
+pub(in crate::profiles) struct SideEvidence<'a> {
+    observations: BTreeMap<ObservedIdentity, &'a Fact>,
+    fields: BTreeMap<&'a ObservedIdentity, Option<&'a str>>,
+    keys: BTreeMap<&'a str, Option<&'a ObservedIdentity>>,
+    relationships: BTreeMap<&'a ObservedIdentity, Relation<'a>>,
+    alternative_keys: BTreeMap<&'a str, usize>,
+    managed: BTreeSet<Component<'a>>,
+    management_counts: BTreeMap<Component<'a>, usize>,
+    invalid_dependencies: bool,
+}
+
+impl<'a> SideEvidence<'a> {
+    fn add(&mut self, identity: &'a ObservedIdentity, relation: Relation<'a>) {
+        self.relationships
+            .entry(identity)
+            .and_modify(|existing| *existing = Relation::Ambiguous)
+            .or_insert(relation);
+    }
+
+    pub(super) fn identities(&self) -> impl Iterator<Item = &ObservedIdentity> {
+        self.observations.keys().chain(
+            self.fields
+                .keys()
+                .copied()
+                .filter(|id| !self.observations.contains_key(id)),
+        )
+    }
+
+    pub(super) fn explicitly_absent_or_missing(&self, identity: &ObservedIdentity) -> bool {
+        matches!(
+            self.presence(identity),
+            None | Some(Fact::Known(Value::Presence(PresenceKind::Absent)))
+        )
+    }
+
+    pub(super) fn fact(&self, identity: &ObservedIdentity) -> Option<&'a Fact> {
+        self.observations.get(identity).copied()
+    }
+
+    fn presence(&self, identity: &ObservedIdentity) -> Option<&'a Fact> {
+        let mut presence = identity.clone();
+        presence.field = RetainedField::Presence;
+        self.fact(&presence)
+    }
+
+    fn is_present(&self, identity: &ObservedIdentity) -> bool {
+        match self.presence(identity) {
+            Some(Fact::Known(Value::Present(present))) => *present,
+            Some(Fact::Known(Value::Presence(kind))) => *kind != PresenceKind::Absent,
+            _ => false,
+        }
+    }
+
+    fn field_key(&self, observation: &ObservedIdentity) -> Result<Option<&'a str>, ()> {
+        match self.fields.get(observation) {
+            None => Ok(None),
+            Some(Some(key)) if self.keys[key] == Some(observation) => Ok(Some(key)),
+            Some(_) => Err(()),
+        }
+    }
+
+    fn valid_alternative(
+        &self,
+        edge: &AlternativeEdge,
+        safe: &impl Fn(&str) -> bool,
+    ) -> Result<bool, ()> {
+        if self.alternative_keys[edge.key.as_str()] != 1
+            || self.field_key(&edge.expected)? != Some(edge.key.as_str())
+            || self.field_key(&edge.alternative)?.is_some()
+            || self
+                .management_counts
+                .contains_key(&edge.expected.component())
+            || self
+                .management_counts
+                .contains_key(&edge.alternative.component())
+            || !matches!(
+                self.relationships.get(&edge.expected),
+                Some(Relation::Expected(_))
+            )
+            || !matches!(
+                self.relationships.get(&edge.alternative),
+                Some(Relation::Alternative(_))
+            )
+            || edge.expected.component() == edge.alternative.component()
+            || edge.expected.field != edge.alternative.field
+            || !edge.expected.complete_slot()
+        {
+            return Err(());
+        }
+        let observed = self
+            .fact(&edge.alternative)
+            .and_then(|fact| scalar(fact, &edge.alternative, safe));
+        if observed.is_some() && self.is_present(&edge.expected) {
+            return Err(());
+        }
+        Ok(observed.is_some())
+    }
+
+    pub(super) fn binding(
+        &self,
+        id: &ObservedIdentity,
+        safe: &impl Fn(&str) -> bool,
+    ) -> Binding<'a> {
+        let Ok(key) = self.field_key(id) else {
+            return Binding::Ambiguous;
+        };
+        if let Some(count) = self.management_counts.get(&id.component())
+            && (*count != 1 || self.managed.contains(&id.component()))
+        {
+            return Binding::Ambiguous;
+        }
+        match self.relationships.get(id) {
+            Some(Relation::Expected(edge) | Relation::Alternative(edge)) => {
+                let expected = id == &edge.expected;
+                match self.valid_alternative(edge, safe) {
+                    Ok(true) if expected => Binding::ExpectedAlternative(&edge.key),
+                    Ok(true) => Binding::Alternative(&edge.key),
+                    Ok(false) => key.map_or(Binding::Missing, Binding::Field),
+                    Err(()) => Binding::Ambiguous,
+                }
+            }
+            Some(Relation::Unmanaged(true))
+                if id.complete_slot()
+                    && self.is_present(id)
+                    && self
+                        .fact(id)
+                        .is_some_and(|fact| matches!(fact, Fact::Known(_))) =>
+            {
+                Binding::Unmanaged
+            }
+            Some(Relation::Ambiguous) => Binding::Ambiguous,
+            _ => key.map_or(Binding::Missing, Binding::Field),
+        }
+    }
+
+    /// A selectable key has one direct binding to one safe retained scalar.
+    pub(in crate::profiles) fn select_scalar(
+        &self,
+        key: &str,
+        safe: &impl Fn(&str) -> bool,
+    ) -> Option<&'a str> {
+        if self.invalid_dependencies {
+            return None;
+        }
+        let identity = *self.keys.get(key)?.as_ref()?;
+        if !matches!(self.binding(identity, safe), Binding::Field(_)) {
+            return None;
+        }
+        scalar(self.fact(identity)?, identity, safe)
+    }
+}
+
+fn scalar<'a>(
+    fact: &'a Fact,
+    identity: &ObservedIdentity,
+    safe: &impl Fn(&str) -> bool,
+) -> Option<&'a str> {
+    if !identity.complete_slot() {
+        return None;
+    }
+    let value = match fact {
+        Fact::Known(Value::Label(label)) => label,
+        Fact::Known(Value::Versions(versions)) => {
+            let [one] = versions.as_slice() else {
+                return None;
+            };
+            one
+        }
+        _ => return None,
+    };
+    let value = value.as_str();
+    (validate_token(value).is_ok() && safe(value)).then_some(value)
+}
+
+#[derive(Serialize)]
+pub(in crate::profiles) struct DependencyEvidence {
+    pub(in crate::profiles) state: &'static str,
+    pub(in crate::profiles) source: &'static str,
+    edges: Vec<DependencyEdge>,
+    #[serde(skip)]
+    pub(in crate::profiles) invalid: bool,
+}
+
+impl DependencyEvidence {
+    pub(in crate::profiles) fn edges(&self) -> impl Iterator<Item = (&Endpoint, &Endpoint)> {
+        self.edges.iter().map(|edge| (&edge.from, &edge.to))
+    }
+}
+
+impl Endpoint {
+    fn exists(
+        &self,
+        catalog: &Catalog,
+        safe: &impl Fn(&str) -> bool,
+        work: &mut usize,
+    ) -> Result<bool, &'static str> {
+        let mut next = Some(&self.revision);
+        while let Some(pin) = next {
+            let Some(profile) = catalog.revisions.get(pin) else {
+                break;
+            };
+            *work = work
+                .checked_sub(1 + profile.entries.len())
+                .ok_or(TOO_LARGE)?;
+            if let Some(entry) = profile.entries.iter().find(|entry| entry.key == self.key) {
+                return Ok(safe(&pin.profile_id)
+                    && safe(&pin.revision_id)
+                    && match &entry.operation {
+                        LocalOperation::Set(value) => safe(value),
+                        LocalOperation::Omit => true,
+                    });
+            }
+            next = profile.parent.as_ref();
+        }
+        Ok(false)
+    }
+}

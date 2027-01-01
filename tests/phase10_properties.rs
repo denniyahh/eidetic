@@ -373,6 +373,136 @@ mod saved_coverage {
             .unwrap()
     }
 
+    fn mapping_edge(saved: &str) -> Value {
+        json!({
+            "capture_id":saved.strip_prefix("id:").unwrap(),
+            "target":{"kind":"declared","target_id":"left","profile_id":"team","revision_id":"r1"},
+            "revision":pin("team","r1"),
+            "key":"setting",
+            "observed":{"target":"this-machine","collector":"flatpak","scope":"system",
+                "class":"applications","name":APP,"slot":"x86_64/stable","field":"versions"},
+        })
+    }
+
+    fn declare_mapping_settings(fixture: &Fixture) {
+        fixture.write(&json!({
+            "profiles":[revision("team", "r1", Value::Null, &[
+                json!({"key":"setting","op":"set","value":"1.0"}),
+                json!({"key":"competing","op":"set","value":"2.0"}),
+            ])],
+            "targets":[{"target_id":"left","kind":"vm","assignment":pin("team","r1")}],
+        }));
+    }
+
+    fn mapped(fixture: &Fixture, saved: &str, input: &str) -> Output {
+        fs::write(fixture.directory.path().join("mapping.json"), input).unwrap();
+        fixture.run(&[
+            "diff",
+            saved,
+            "desired",
+            "--format",
+            "json",
+            "--input",
+            "intent.json",
+            "--mapping",
+            "mapping.json",
+        ])
+    }
+
+    fn explanation<'a>(report: &'a Value, identity: &Value) -> &'a Value {
+        report["intent"]["observations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| &row["observed"] == identity)
+            .unwrap()
+    }
+
+    #[test]
+    fn diff_mapping_parser_bounds_and_shape() {
+        let fixture = store_fixture();
+        let installation = fixture.directory.path().join("flatpak-system");
+        declare_mapping_settings(&fixture);
+        deploy(&installation, APP, "stable");
+        let saved = capture(
+            &fixture,
+            &installation,
+            "left",
+            &row(APP, "stable", "1.0", "origin"),
+        );
+        let edge = mapping_edge(&saved);
+        let good = json!({"schema_revision":1,"fields":[edge]});
+        let report = output_json(mapped(&fixture, &saved, &good.to_string()));
+        assert_eq!(explanation(&report, &edge["observed"])["selectable"], true);
+        let marker = ["ghp_", "Aa0123456789Bb0123456789Cc0123456789"].concat();
+        let mut no_slot = edge.clone();
+        no_slot["observed"].as_object_mut().unwrap().remove("slot");
+        let mut secret = edge.clone();
+        secret["observed"]["name"] = json!(marker);
+        let mut absolute = edge.clone();
+        absolute["observed"] = json!({
+            "target":"this-machine","collector":"projects","scope":"project",
+            "class":"projects","name":"/private/caller/Cargo.toml","slot":null,"field":"manifest",
+        });
+        let cases = [
+            (
+                json!({"schema_revision":2}).to_string(),
+                "diff.unsupported-mapping",
+            ),
+            (
+                json!([1, [], [], [], []]).to_string(),
+                "diff.invalid-mapping",
+            ),
+            (
+                json!({"schema_revision":1,"fields":[no_slot]}).to_string(),
+                "diff.invalid-mapping",
+            ),
+            (
+                json!({"schema_revision":1,"fields":[secret]}).to_string(),
+                "diff.invalid-mapping",
+            ),
+            (
+                json!({"schema_revision":1,"fields":[absolute]}).to_string(),
+                "diff.invalid-mapping",
+            ),
+            (
+                json!({"schema_revision":1,"alternatives":[{}]}).to_string(),
+                "diff.invalid-mapping",
+            ),
+            (
+                json!({"schema_revision":1,"unmanaged":[{}]}).to_string(),
+                "diff.invalid-mapping",
+            ),
+            (
+                json!({"schema_revision":1,"dependencies":[{}]}).to_string(),
+                "diff.invalid-mapping",
+            ),
+            (
+                json!({"schema_revision":1,"unexpected":[]}).to_string(),
+                "diff.invalid-mapping",
+            ),
+            (
+                r#"{"schema_revision":1,"schema_revision":1}"#.into(),
+                "diff.invalid-mapping",
+            ),
+            (
+                json!({"schema_revision":1,"dependencies":vec![
+                    json!({"from":{"revision":pin("a","r1"),"key":"a"},
+                        "to":{"revision":pin("a","r1"),"key":"b"}}); 4097
+                ]})
+                .to_string(),
+                "diff.mapping-too-large",
+            ),
+            (" ".repeat(1024 * 1024 + 1), "diff.mapping-too-large"),
+        ];
+        for (input, reason) in cases {
+            let output = mapped(&fixture, &saved, &input);
+            assert_eq!(output.status.code(), Some(2));
+            assert!(output.stdout.is_empty());
+            assert_eq!(output.stderr, format!("{reason}\n").as_bytes());
+        }
+    }
+
     #[test]
     fn diff_coverage_partial_empty() {
         let fixture = store_fixture();
@@ -409,6 +539,128 @@ mod saved_coverage {
             failure_persistence: None,
             ..ProptestConfig::default()
         })]
+
+        #[test]
+        fn diff_pin_exact_profile_and_supplied_contents(
+            original in 100u32..200,
+            changed in 200u32..300,
+            has_pin in any::<bool>(),
+        ) {
+            let fixture = store_fixture();
+            let installation = fixture.directory.path().join("flatpak-system");
+            deploy(&installation, APP, "stable");
+            let saved = capture(&fixture, &installation, "left", &row(APP, "stable", "1.0", "origin"));
+            let value = |number: u32| json!({"key":"compiler","op":"set","value":number.to_string()});
+            let mut profiles = vec![revision("other", "r1", Value::Null, &[value(original)])];
+            if has_pin {
+                profiles.push(revision("team", "r1", Value::Null, &[value(changed)]));
+            }
+            fixture.write(&json!({
+                "profiles": profiles,
+                "targets": [{"target_id":"left","kind":"vm","assignment":pin("other","r1")}],
+            }));
+            let report = output_json(fixture.run(&[
+                "diff", &saved, "desired", "--input", "intent.json", "--format", "json",
+            ]));
+            prop_assert_eq!(&report["before"]["target"]["profile_id"], "team");
+            prop_assert!(!report["rows"].as_array().unwrap().is_empty());
+            let intent = &report["intent"]["before"];
+            if has_pin {
+                prop_assert_eq!(&intent["revision"], &pin("team", "r1"));
+                prop_assert_eq!(&intent["entries"]["compiler"]["value"], &json!(changed.to_string()));
+                prop_assert_eq!(&intent["source"], "supplied-declaration");
+            } else {
+                prop_assert_eq!(&intent["source"], "unknown");
+                prop_assert!(intent["entries"].get("compiler").is_none());
+            }
+        }
+
+        #[test]
+        fn diff_mapping_competing_fields_and_order(
+            variant in 0u8..7,
+            version in 2u16..200,
+        ) {
+            let fixture = store_fixture();
+            let installation = fixture.directory.path().join("flatpak-system");
+            declare_mapping_settings(&fixture);
+            deploy(&installation, APP, "stable");
+            let version = format!("{version}.0");
+            let saved = capture(&fixture, &installation, "left", &row(APP, "stable", &version, "origin"));
+            let edge = mapping_edge(&saved);
+            let observed = &edge["observed"];
+            let mut stale = edge.clone();
+            stale["target"]["target_id"] = json!("other");
+            let mut wrong = edge.clone();
+            wrong["observed"]["slot"] = json!("x86_64/other");
+            let mut conflict = edge.clone();
+            conflict["key"] = json!("competing");
+            let fields = match variant {
+                0 => vec![stale, edge.clone()],
+                1 => vec![stale, wrong],
+                2 => vec![edge.clone(), edge.clone()],
+                3 => vec![edge.clone(), conflict],
+                4 => vec![edge.clone()],
+                5 => vec![edge.clone(), wrong],
+                _ => vec![stale],
+            };
+            let compare = |fields| {
+                let mut mapping = json!({"schema_revision":1,"fields":fields});
+                if variant == 4 {
+                    mapping["unmanaged"] = json!([{
+                        "capture_id":edge["capture_id"], "target":edge["target"], "revision":edge["revision"],
+                        "observed":observed, "unmanaged":true,
+                    }]);
+                }
+                output_json(mapped(&fixture, &saved, &mapping.to_string()))
+            };
+            let first = compare(fields.clone());
+            let second = compare(fields.into_iter().rev().collect::<Vec<_>>());
+            prop_assert_eq!(&first, &second);
+            let result = explanation(&first, observed);
+            prop_assert_eq!(&result["selectable"], variant == 0);
+            prop_assert_eq!(&result["verdict"], if variant == 0 { "drift" } else { "unknown" });
+        }
+
+        #[test]
+        fn diff_mapping_screened_dependency_key(suffix in 0u8..10) {
+            let fixture = store_fixture();
+            let installation = fixture.directory.path().join("flatpak-system");
+            declare_mapping_settings(&fixture);
+            deploy(&installation, APP, "stable");
+            let saved = capture(&fixture, &installation, "left", &row(APP, "stable", "1.0", "origin"));
+            let marker = format!("{}{}{}", "ghp_", "Aa0123456789Bb0123456789Cc012345678", suffix);
+            let mut input = json!({
+                "schema_revision":1,"fields":[mapping_edge(&saved)],
+                "dependencies":[{"from":{"revision":pin("team","r1"),"key":"setting"},
+                    "to":{"revision":pin("team","r1"),"key":"competing"}}],
+            });
+            let control = output_json(mapped(&fixture, &saved, &input.to_string()));
+            prop_assert_eq!(&control["intent"]["dependencies"][0]["state"], "known");
+            input["dependencies"][0]["to"]["key"] = json!(marker);
+            let output = mapped(&fixture, &saved, &input.to_string());
+            prop_assert_eq!(output.status.code(), Some(2));
+            prop_assert!(output.stdout.is_empty());
+            prop_assert_eq!(output.stderr.as_slice(), b"diff.invalid-mapping\n");
+        }
+
+        #[test]
+        fn diff_mapping_scope_proof_for_desired_absence(partial in any::<bool>()) {
+            let fixture = store_fixture();
+            let installation = fixture.directory.path().join("flatpak-system");
+            declare_mapping_settings(&fixture);
+            if partial {
+                deploy(&installation, "org.example.Unlisted", "stable");
+            }
+            let saved = capture(&fixture, &installation, "left", "");
+            let edge = mapping_edge(&saved);
+            let report = output_json(mapped(&fixture, &saved, &json!({
+                "schema_revision":1,"fields":[edge],
+            }).to_string()));
+            let result = explanation(&report, &edge["observed"]);
+            prop_assert_eq!(&result["selectable"], false);
+            prop_assert_eq!(&system_scope(&report)["before"]["absence_eligible"], !partial);
+            prop_assert_eq!(&result["verdict"], if partial { "unknown" } else { "drift" });
+        }
 
         #[test]
         fn diff_coverage_absent_side(

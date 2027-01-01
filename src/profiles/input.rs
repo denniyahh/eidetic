@@ -1,4 +1,4 @@
-use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
+use serde::de::{DeserializeOwned, MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -152,7 +152,9 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for NamedObject<T> {
     }
 }
 
-fn named_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(input: D) -> Result<T, D::Error> {
+pub(super) fn named_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    input: D,
+) -> Result<T, D::Error> {
     NamedObject::deserialize(input).map(|NamedObject(value)| value)
 }
 
@@ -162,7 +164,7 @@ fn optional_named_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     Option::<NamedObject<T>>::deserialize(input).map(|value| value.map(|NamedObject(inner)| inner))
 }
 
-fn named_objects<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub(super) fn named_objects<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     input: D,
 ) -> Result<Vec<T>, D::Error> {
     Vec::<NamedObject<T>>::deserialize(input)
@@ -208,23 +210,33 @@ pub(super) fn validate_token(token: &str) -> Result<(), &'static str> {
     }
 }
 
-pub(super) fn read_declaration(path: &Path) -> Result<Declaration, &'static str> {
-    if !fs::metadata(path).map_err(|_| INVALID_INPUT)?.is_file() {
-        return Err(INVALID_INPUT);
+pub(super) fn read_named_file<T: DeserializeOwned>(
+    path: &Path,
+    invalid: &'static str,
+    too_large: &'static str,
+) -> Result<T, &'static str> {
+    if !fs::metadata(path).map_err(|_| invalid)?.is_file() {
+        return Err(invalid);
     }
-    let file = File::open(path).map_err(|_| INVALID_INPUT)?;
-    if !file.metadata().map_err(|_| INVALID_INPUT)?.is_file() {
-        return Err(INVALID_INPUT);
+    let file = File::open(path).map_err(|_| invalid)?;
+    if !file.metadata().map_err(|_| invalid)?.is_file() {
+        return Err(invalid);
     }
     let mut bytes = Vec::new();
     file.take(INPUT_LIMIT + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| INVALID_INPUT)?;
+        .map_err(|_| invalid)?;
     if bytes.len() as u64 > INPUT_LIMIT {
-        return Err("profiles.input-too-large");
+        return Err(too_large);
     }
-    let NamedObject(declaration): NamedObject<Declaration> =
-        serde_json::from_slice(&bytes).map_err(|_| INVALID_INPUT)?;
+    serde_json::from_slice(&bytes)
+        .map(|NamedObject(value)| value)
+        .map_err(|_| invalid)
+}
+
+pub(super) fn read_declaration(path: &Path) -> Result<Declaration, &'static str> {
+    let declaration: Declaration =
+        read_named_file(path, INVALID_INPUT, "profiles.input-too-large")?;
     for profile in &declaration.profiles {
         validate_token(&profile.profile_id)?;
         validate_token(&profile.revision_id)?;

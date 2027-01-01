@@ -2,7 +2,7 @@ use super::super::edit::{Dependencies, Dependency, EditRequest, Effective, Revie
 use super::super::input::{
     LocalOperation, RevisionRef, named_object, named_objects, read_named_file, validate_token,
 };
-use super::super::preview::charge;
+use super::super::preview::{PREVIEW_LIMIT, charge};
 use super::super::resolve::Catalog;
 use crate::records::live::{
     Collector, IdRule, ItemClass, LiveKey, LiveScope, LiveTarget, PresenceKind,
@@ -288,7 +288,7 @@ impl Mapping {
         report: &'a RetainedReport,
         after: bool,
         revision: Option<&RevisionRef>,
-        dependencies: &DependencyEvidence,
+        dependencies_valid: bool,
     ) -> Option<SideEvidence<'a>> {
         let capture = if after {
             report.after.as_ref()?
@@ -326,7 +326,7 @@ impl Mapping {
             alternative_keys: BTreeMap::new(),
             managed: BTreeSet::new(),
             management_counts: BTreeMap::new(),
-            invalid_dependencies: dependencies.invalid,
+            invalid_dependencies: !dependencies_valid,
         };
         for edge in &self.fields {
             if applies(&edge.capture_id, &edge.target, &edge.revision) {
@@ -394,6 +394,32 @@ impl Mapping {
             false,
         )?;
         Ok(checked.evidence())
+    }
+
+    pub(in crate::profiles) fn dependencies_allow_copy(
+        &self,
+        catalog: &Catalog,
+        safe: &impl Fn(&str) -> bool,
+    ) -> bool {
+        // Diff can still explain facts and report local dependencies if
+        // mapping-wide validation fails or exceeds the edit work limit.
+        let mut work = PREVIEW_LIMIT;
+        self.check_edit_dependencies(catalog, safe, &mut work)
+            .is_ok()
+    }
+
+    fn check_edit_dependencies(
+        &self,
+        catalog: &Catalog,
+        safe: &impl Fn(&str) -> bool,
+        work: &mut usize,
+    ) -> Result<CheckedDependencies<'_>, &'static str> {
+        let checked =
+            self.check_dependencies(catalog, safe, self.dependencies.iter(), work, true)?;
+        if checked.invalid {
+            return Err("profiles.edit.invalid-dependencies");
+        }
+        Ok(checked)
     }
 
     fn check_dependencies<'a>(
@@ -492,11 +518,17 @@ impl<'a> SideEvidence<'a> {
             // The retained decoder checks fixed-path records against the
             // same label lists the collectors use.
             Some(Fact::Known(Value::Presence(PresenceKind::Absent))) => true,
-            // Complete project searches only cover selected roots and
-            // supported manifests within the search limits.
-            None => !matches!(
+            // Only enumerating collectors can certify an unrecorded
+            // component. Runtime probes report one executable, and project
+            // searches cover selected roots and supported manifests.
+            None => matches!(
                 identity.collector,
-                Collector::Config | Collector::Directories | Collector::Projects
+                Collector::RpmOstree
+                    | Collector::Flatpak
+                    | Collector::Homebrew
+                    | Collector::Rustup
+                    | Collector::Mise
+                    | Collector::UserServices
             ),
             _ => false,
         }
@@ -516,6 +548,22 @@ impl<'a> SideEvidence<'a> {
         match self.presence(identity) {
             Some(Fact::Known(Value::Present(present))) => *present,
             Some(Fact::Known(Value::Presence(kind))) => *kind != PresenceKind::Absent,
+            _ => false,
+        }
+    }
+
+    fn no_provider_evidence(&self, identity: &ObservedIdentity) -> bool {
+        if self
+            .duplicate_scopes
+            .contains(&(identity.collector, identity.scope))
+        {
+            return false;
+        }
+        match self.presence(identity) {
+            None => self.fact(identity).is_none(),
+            Some(Fact::Known(Value::Present(false) | Value::Presence(PresenceKind::Absent))) => {
+                true
+            }
             _ => false,
         }
     }
@@ -563,16 +611,20 @@ impl<'a> SideEvidence<'a> {
             || edge.expected.component() == edge.alternative.component()
             || edge.expected.field != edge.alternative.field
             || !edge.expected.complete_slot()
+            || !edge.alternative.complete_slot()
         {
             return Err(());
         }
-        let observed = self
-            .unique_scalar(&edge.alternative, safe)
-            .filter(|value| validate_token(value).is_ok());
-        if observed.is_some() && self.is_present(&edge.expected) {
+        if self.no_provider_evidence(&edge.alternative) {
+            return Ok(false);
+        }
+        if !self.is_present(&edge.alternative)
+            || !self.no_provider_evidence(&edge.expected)
+            || self.unique_scalar(&edge.alternative, safe).is_none()
+        {
             return Err(());
         }
-        Ok(observed.is_some())
+        Ok(true)
     }
 
     pub(super) fn binding(
@@ -691,8 +743,6 @@ pub(in crate::profiles) struct DependencyEvidence {
     pub(in crate::profiles) state: &'static str,
     pub(in crate::profiles) source: &'static str,
     edges: Vec<DependencyEdge>,
-    #[serde(skip)]
-    pub(in crate::profiles) invalid: bool,
 }
 
 impl DependencyEvidence {
@@ -702,7 +752,6 @@ impl DependencyEvidence {
             state: if known { "known" } else { "unknown" },
             source: if known { "supplied-mapping" } else { "unknown" },
             edges,
-            invalid,
         }
     }
 
@@ -825,11 +874,7 @@ pub(in crate::profiles) fn review_edit(
         };
     };
     let mapping = Mapping::read(path, safe)?;
-    let checked =
-        mapping.check_dependencies(catalog, safe, mapping.dependencies.iter(), work, true)?;
-    if checked.invalid {
-        return Err("profiles.edit.invalid-dependencies");
-    }
+    let checked = mapping.check_edit_dependencies(catalog, safe, work)?;
     let key = request.key.to_owned();
     let dependencies = checked.related(
         &Endpoint {
@@ -862,7 +907,7 @@ pub(in crate::profiles) fn review_edit(
             return Err("profiles.edit.unselectable");
         };
         let evidence = mapping
-            .for_observation(&report, false, Some(&revision), &checked.evidence())
+            .for_observation(&report, false, Some(&revision), true)
             .ok_or("profiles.edit.unselectable")?;
         let value = evidence
             .select_scalar(request.key, safe)

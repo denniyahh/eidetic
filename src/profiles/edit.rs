@@ -7,6 +7,7 @@ use super::input::{
 use super::resolve::{Catalog, EntryState, ResolveReport, resolve_revision};
 use clap::ValueEnum;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::fmt::{self, Write as _};
 use std::path::Path;
 
@@ -44,6 +45,7 @@ impl<'a> EditRequest<'a> {
 pub(super) struct Review {
     pub selection: Option<Selection>,
     pub dependencies: Dependencies,
+    pub mapping_binding: Option<String>,
 }
 
 #[derive(Default, Serialize)]
@@ -96,6 +98,8 @@ pub(super) struct EditPreview {
     assignments: Vec<Assignment>,
     dependencies: DependencyPreview,
     impact: impact::Impact,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(super) review_token: String,
 }
 
 #[derive(Serialize)]
@@ -174,6 +178,7 @@ pub(super) fn prepare(
     let Review {
         selection,
         dependencies,
+        mapping_binding,
     } = review(&catalog, &destination, &mut remaining)?;
     let dependency_source = dependencies.source();
     let (operation, source) = match request.operation {
@@ -240,7 +245,7 @@ pub(super) fn prepare(
     let proposal = impact::resolve(&checked, &successor, &mut remaining)?;
     let after = setting(&checked, &proposal, request.key);
     let impact = impact::analyze(&checked, &base, &proposal, request.key, &mut remaining)?;
-    Ok(ProposedEdit {
+    let mut proposed = ProposedEdit {
         bytes,
         preview: EditPreview {
             schema_revision: 1,
@@ -265,8 +270,21 @@ pub(super) fn prepare(
                 dependencies,
             },
             impact,
+            review_token: String::new(),
         },
-    })
+    };
+    // The unchanged catalog is the prefix of the candidate. The preview
+    // adds resolved evidence and impact from the same evaluation.
+    let candidate = std::str::from_utf8(&proposed.bytes).map_err(|_| "profiles.output-error")?;
+    let payload = serde_json::to_vec(&(
+        "eidetic.profiles.edit.v1",
+        candidate,
+        &proposed.preview,
+        mapping_binding,
+    ))
+    .map_err(|_| "profiles.output-error")?;
+    proposed.preview.review_token = format!("v1-{:x}", Sha256::digest(payload));
+    Ok(proposed)
 }
 
 fn source_reference(selector: &str) -> Result<RevisionRef, &'static str> {
@@ -417,6 +435,7 @@ impl EditPreview {
             }
         }
         self.impact.render_text(&mut text);
+        let _ = writeln!(text, "Review token: {}", self.review_token);
         text
     }
 }
@@ -530,6 +549,43 @@ mod tests {
             .err(),
             Some("profiles.input-too-large")
         );
+    }
+
+    #[test]
+    fn edit_preserve_candidate_exact_byte_limit() {
+        let mut input = json!({"profiles":[
+            {"profile_id":"source","revision_id":"r1","entries":[
+                {"key":"compiler","op":"set","value":"clang"}
+            ]},
+            {"profile_id":"dest","revision_id":"r1","entries":[]},
+            {"profile_id":"padding","revision_id":"r1","entries":[
+                {"key":"adjust","op":"set","value":"v".repeat(64)}
+            ]}
+        ],"targets":[]});
+        let build = |input: &Value| {
+            let declaration = parse_declaration(&serde_json::to_vec(input).unwrap()).unwrap();
+            prepare(declaration, &copy_request(), &|_| true, |_, _, _| {
+                Ok(Review::default())
+            })
+        };
+        let template = |index: usize, width: usize| json!({"key":format!("fill-{index:05}"),"op":"set","value":"v".repeat(width)});
+        let mut remaining = 1024 * 1024 - build(&input).unwrap().bytes.len();
+        let full = serde_json::to_vec(&template(0, 64)).unwrap().len() + 1;
+        let entries = input["profiles"][2]["entries"].as_array_mut().unwrap();
+        for index in 0..remaining / full {
+            entries.push(template(index, 64));
+        }
+        remaining %= full;
+        if remaining > 0 {
+            entries.push(template(entries.len(), 64));
+            let reduction = full - remaining;
+            let first = reduction.min(63);
+            entries[0]["value"] = json!("v".repeat(64 - first));
+            entries.last_mut().unwrap()["value"] = json!("v".repeat(64 - (reduction - first)));
+        }
+        assert_eq!(build(&input).unwrap().bytes.len(), 1024 * 1024);
+        input["profiles"][2]["entries"][0]["key"] = json!("adjustx");
+        assert_eq!(build(&input).err(), Some("profiles.input-too-large"));
     }
 
     #[test]

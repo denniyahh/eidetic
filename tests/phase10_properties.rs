@@ -1449,3 +1449,130 @@ proptest! {
         prop_assert_eq!(prepared_edit(&declaration, &request).err(), Some("profiles.preview-too-large"));
     }
 }
+
+proptest! {
+    #[test]
+    fn edit_preserve_review_binding_and_repeated_edits(nonce in any::<u32>()) {
+        use edit::{EditOperation, EditRequest};
+
+        let base = pin("base", "r1");
+        let leaf = pin("leaf", "r1");
+        let first = edit_declaration(vec![
+            json!({"profile_id":"base","revision_id":"r1","entries":[
+                {"key":"compiler","op":"set","value":"clang"},
+                {"key":"other","op":"set","value":"native"}
+            ]}),
+            revision("leaf", "r1", base.clone(), &[
+                json!({"key":"compiler","op":"set","value":"gcc"}),
+                json!({"key":"other","op":"omit"}),
+            ]),
+        ], leaf.clone(), base.clone(), true);
+        let copy = EditRequest {
+            operation: EditOperation::Copy,
+            from: Some("revision:base/r1"),
+            mapping: None,
+            key: "compiler",
+            profile: "leaf",
+            revision: "r1",
+            new_revision: "next",
+        };
+        let (candidate, preview) = prepared_edit(&first, &copy).unwrap();
+        for (path, value) in [
+            ("/profiles/0/entries/0/value", json!(format!("v{nonce}"))),
+            ("/profiles/0/entries/1/value", json!(format!("v{nonce}"))),
+            ("/targets/0/label", json!(format!("label{nonce}"))),
+            ("/targets/0/history/0/record_id", json!(format!("record{nonce}"))),
+            ("/targets/0/history/0/revision", leaf.clone()),
+        ] {
+            let mut changed = first.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            let (_, changed) = prepared_edit(&changed, &copy).unwrap();
+            prop_assert_ne!(&changed["review_token"], &preview["review_token"], "{}", path);
+        }
+        let (_, restored) = prepared_edit(&first, &copy).unwrap();
+        prop_assert_eq!(&restored["review_token"], &preview["review_token"]);
+
+        let repeat = EditRequest {
+            operation: EditOperation::Revert,
+            from: None,
+            revision: "next",
+            new_revision: "later",
+            ..copy
+        };
+        let (repeated, second_preview) = prepared_edit(&candidate, &repeat).unwrap();
+        prop_assert_ne!(&second_preview["review_token"], &preview["review_token"]);
+        let profiles = repeated["profiles"].as_array().unwrap();
+        prop_assert_eq!(&profiles[..3], candidate["profiles"].as_array().unwrap());
+        prop_assert_eq!(&repeated["targets"], &first["targets"]);
+        prop_assert_eq!(&profiles[3]["entries"], &json!([{"key":"other","op":"omit"}]));
+        prop_assert_eq!(&second_preview["after"]["effective"]["origin"], &base);
+
+        let mut cyclic = first;
+        cyclic["profiles"][0]["parent"] = leaf;
+        prop_assert_eq!(prepared_edit(&cyclic, &repeat).err(), Some("profiles.cycle"));
+    }
+}
+
+#[path = "../src/profiles/save.rs"]
+mod save;
+
+proptest! {
+    #[test]
+    fn edit_publish_fresh_or_occupied(
+        winner in prop::collection::vec(any::<u8>(), 0..64),
+        collision in 0..3u8,
+        value in any::<u16>(),
+    ) {
+        use edit::{EditOperation, EditRequest, Review};
+
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let input = root.join("intent.json");
+        let destination = root.join("successor.json");
+        let original = serde_json::to_vec(&json!({"profiles":[
+            {"profile_id":"base","revision_id":"r1","entries":[
+                {"key":"compiler","op":"set","value":format!("v{value}")}
+            ]}
+        ]})).unwrap();
+        fs::write(&input, &original).unwrap();
+        let request = EditRequest {
+            operation: EditOperation::Omit,
+            from: None,
+            mapping: None,
+            key: "compiler",
+            profile: "base",
+            revision: "r1",
+            new_revision: "next",
+        };
+        let reload = || {
+            edit::prepare(input::read_declaration(&input)?, &request, &|_| true, |_, _, _| {
+                Ok(Review::default())
+            })
+        };
+        let reviewed = reload().unwrap();
+        if collision == 1 {
+            fs::write(&destination, &winner).unwrap();
+        }
+
+        let first_read = std::cell::Cell::new(true);
+        let result = save::confirm(&destination, &reviewed.preview.review_token, || {
+            if !first_read.replace(false) && collision == 2 {
+                let mut other = fs::OpenOptions::new().write(true).create_new(true)
+                    .open(&destination).unwrap();
+                std::io::Write::write_all(&mut other, &winner).unwrap();
+            }
+            reload()
+        });
+        if collision != 0 {
+            prop_assert_eq!(result.err(), Some("profiles.edit.destination-occupied"));
+            prop_assert_eq!(fs::read(&destination).unwrap(), winner);
+        } else {
+            prop_assert!(result.is_ok());
+            let installed = fs::read(&destination).unwrap();
+            prop_assert!(input::parse_declaration(&installed).is_ok());
+            prop_assert_eq!(installed, reviewed.bytes);
+        }
+        prop_assert_eq!(fs::read(&input).unwrap(), original);
+        prop_assert_eq!(root.read_dir().unwrap().count(), 2);
+    }
+}

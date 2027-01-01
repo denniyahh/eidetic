@@ -2170,12 +2170,13 @@ fn test_diff_cli_saved_identity() {
     assert_ne!(before, after);
     assert!(history_baseline(root, "known", before).status.success());
     fs::remove_dir_all(root.join("stub_bin")).unwrap();
-    let inventory = diff_inventory(root);
+    let store = root.join("state/eidetic/history");
+    let inventory = diff_inventory(&store);
     let run = |a, b, format| {
         let output = saved_diff(root, a, b, format);
         assert!(output.status.success(), "{}", outputs(&output));
         assert!(output.stderr.is_empty(), "{}", outputs(&output));
-        assert_eq!(diff_inventory(root), inventory);
+        assert_eq!(diff_inventory(&store), inventory);
         output.stdout
     };
     for format in ["json", "text"] {

@@ -1,15 +1,5 @@
 //! Generated declarations exercise the same resolver and report as the installed command.
 
-#[allow(dead_code)]
-#[path = "../src/profiles/diff.rs"]
-mod diff;
-#[allow(dead_code)]
-#[path = "../src/profiles/input.rs"]
-mod input;
-#[allow(dead_code)]
-#[path = "../src/profiles/resolve.rs"]
-mod resolve;
-
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use std::fs;
@@ -35,11 +25,23 @@ impl Fixture {
         fs::write(&self.input, serde_json::to_vec(declaration).unwrap()).unwrap();
     }
 
-    fn compare(&self, left: &str, right: &str) -> Result<Value, &'static str> {
-        // Model a detector refusal for generated tests. The lifecycle test exercises
-        // the real sanitizer in the installed command.
-        diff::compare(&self.input, left, right, &|token| token != "blocked-value")
-            .map(|report| serde_json::to_value(report).unwrap())
+    fn compare(&self, left: &str, right: &str) -> Result<Value, String> {
+        let output = self.run(&[
+            "diff",
+            left,
+            right,
+            "--input",
+            "intent.json",
+            "--format",
+            "json",
+        ]);
+        if !output.status.success() {
+            assert_eq!(output.status.code(), Some(2));
+            assert!(output.stdout.is_empty());
+            return Err(String::from_utf8(output.stderr).unwrap().trim_end().into());
+        }
+        assert!(output.stderr.is_empty());
+        Ok(serde_json::from_slice(&output.stdout).unwrap())
     }
 
     fn run(&self, args: &[&str]) -> Output {
@@ -191,7 +193,7 @@ proptest! {
         fixture.write(&json!({"profiles":profiles,"targets":[&targets[1], &targets[0]]}));
         prop_assert_eq!(fixture.compare(left, right).unwrap(), report);
         prop_assert_eq!(fixture.compare(right, left).unwrap(), reversed);
-        prop_assert_eq!(fixture.compare("target:before@vm/r2", right), Err("diff.pin-mismatch"));
+        prop_assert_eq!(fixture.compare("target:before@vm/r2", right).unwrap_err(), "diff.pin-mismatch");
     }
 
     #[test]
@@ -209,14 +211,16 @@ proptest! {
         chain[0]["parent"] = if cycle { pin("team", &last) } else { pin("team", "missing") };
         fixture.write(&json!({"profiles":chain}));
         let expected = if cycle { "profiles.cycle" } else { "profiles.unknown-revision" };
-        prop_assert_eq!(fixture.compare("revision:team/r0", &last_selector), Err(expected));
+        prop_assert_eq!(fixture.compare("revision:team/r0", &last_selector).unwrap_err(), expected);
     }
 
     #[test]
-    fn diff_declared_withheld_value_verdict(other in prop_oneof![Just("blocked-value"), Just("safe-value")]) {
+    fn diff_declared_withheld_value_verdict(both_withheld in any::<bool>()) {
+        let blocked = ["ghp_", "Aa0123456789Bb0123456789Cc0123456789"].concat();
+        let other = if both_withheld { blocked.as_str() } else { "safe-value" };
         let fixture = Fixture::new();
         fixture.write(&json!({"profiles":[
-            revision("team", "r1", Value::Null, &[json!({"key":"setting","op":"set","value":"blocked-value"})]),
+            revision("team", "r1", Value::Null, &[json!({"key":"setting","op":"set","value":blocked})]),
             revision("team", "r2", Value::Null, &[json!({"key":"setting","op":"set","value":other})]),
         ]}));
         for (before, after) in [("revision:team/r1", "revision:team/r2"), ("revision:team/r2", "revision:team/r1")] {
@@ -224,7 +228,7 @@ proptest! {
             prop_assert_eq!(&report["counts"]["unknown"], &1);
             prop_assert_eq!(&report["rows"][0]["verdict"], "unknown");
             prop_assert_eq!(&report["gaps"], &json!(["value-withheld"]));
-            prop_assert!(!report.to_string().contains("blocked-value"));
+            prop_assert!(!report.to_string().contains(&blocked));
         }
     }
 }

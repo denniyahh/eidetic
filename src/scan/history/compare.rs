@@ -4,13 +4,15 @@
 use super::super::CoverageReason;
 use super::{Capture, INCOMPATIBLE, Target, VERSION, codec::StoredSnapshot};
 use crate::records::live::{
-    CollectorScope, Field, ItemClass, LiveState, Locality, PresenceKind, Requested, SafeId,
+    CollectorScope, Field, ItemClass, LiveKey, LiveState, Locality, PresenceKind, Requested, SafeId,
 };
 use crate::records::{
     CoverageStatus, RecordPair, align_records, can_compare_retained, confirms_absence,
 };
 use serde::Serialize;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 #[derive(Debug, Serialize)]
 pub(super) struct Comparison<'a> {
@@ -23,9 +25,9 @@ pub(super) struct Comparison<'a> {
 
 #[derive(Debug, Serialize)]
 pub(super) struct Observation<'a> {
-    pub(super) id: &'a str,
+    pub(super) id: Cow<'a, str>,
     pub(super) captured_at: u64,
-    pub(super) target: &'a Target,
+    pub(super) target: Cow<'a, Target>,
     pub(super) representation_version: u16,
     pub(super) normalization_version: u16,
 }
@@ -33,11 +35,23 @@ pub(super) struct Observation<'a> {
 impl<'a> From<&'a Capture> for Observation<'a> {
     fn from(capture: &'a Capture) -> Self {
         Self {
-            id: &capture.id,
+            id: Cow::Borrowed(&capture.id),
             captured_at: capture.captured_at,
-            target: &capture.target,
+            target: Cow::Borrowed(&capture.target),
             representation_version: capture.representation_version,
             normalization_version: capture.normalization_version,
+        }
+    }
+}
+
+impl Observation<'_> {
+    fn into_owned(self) -> Observation<'static> {
+        Observation {
+            id: Cow::Owned(self.id.into_owned()),
+            target: Cow::Owned(self.target.into_owned()),
+            captured_at: self.captured_at,
+            representation_version: self.representation_version,
+            normalization_version: self.normalization_version,
         }
     }
 }
@@ -133,54 +147,8 @@ pub(super) fn between<'a>(
         return Err(INCOMPATIBLE);
     }
 
-    let scopes: BTreeSet<_> = before
-        .projection
-        .coverage
-        .keys()
-        .chain(after.projection.coverage.keys())
-        .copied()
-        .collect();
     let same_target = before.capture.target.stable_id() == after.capture.target.stable_id();
-    let coverage: BTreeMap<_, _> = scopes
-        .into_iter()
-        .map(|at| {
-            let old = scope(before, at);
-            let new = scope(after, at);
-            let gap = match (
-                &old,
-                &new,
-                before
-                    .evidence
-                    .get(&at)
-                    .filter(|proof| proof.proves_labels()),
-                after
-                    .evidence
-                    .get(&at)
-                    .filter(|proof| proof.proves_labels()),
-            ) {
-                (None, ..) | (_, None, ..) => Some(Gap::MissingScope),
-                _ if !same_target => Some(Gap::DifferentTarget),
-                (_, _, Some(a), Some(b)) if a != b => Some(Gap::DifferentPopulation),
-                (_, _, None, _) | (_, _, _, None) => Some(Gap::UnprovenPopulation),
-                (Some(a), Some(b), _, _)
-                    if a.status != CoverageStatus::Complete
-                        || b.status != CoverageStatus::Complete =>
-                {
-                    Some(Gap::IncompleteCoverage)
-                }
-                _ => None,
-            };
-            (
-                at,
-                ScopeComparison {
-                    at,
-                    before: old,
-                    after: new,
-                    gap,
-                },
-            )
-        })
-        .collect();
+    let coverage = scope_comparisons(before, after, same_target);
 
     let changes = align_records(
         before
@@ -258,6 +226,60 @@ pub(super) fn between<'a>(
         coverage: coverage.into_values().collect(),
         changes,
     })
+}
+
+fn scope_comparisons(
+    before: &StoredSnapshot,
+    after: &StoredSnapshot,
+    same_target: bool,
+) -> BTreeMap<CollectorScope, ScopeComparison> {
+    let scopes: BTreeSet<_> = before
+        .projection
+        .coverage
+        .keys()
+        .chain(after.projection.coverage.keys())
+        .copied()
+        .collect();
+    scopes
+        .into_iter()
+        .map(|at| {
+            let old = scope(before, at);
+            let new = scope(after, at);
+            let gap = match (
+                &old,
+                &new,
+                before
+                    .evidence
+                    .get(&at)
+                    .filter(|proof| proof.proves_labels()),
+                after
+                    .evidence
+                    .get(&at)
+                    .filter(|proof| proof.proves_labels()),
+            ) {
+                (None, ..) | (_, None, ..) => Some(Gap::MissingScope),
+                _ if !same_target => Some(Gap::DifferentTarget),
+                (_, _, Some(a), Some(b)) if a != b => Some(Gap::DifferentPopulation),
+                (_, _, None, _) | (_, _, _, None) => Some(Gap::UnprovenPopulation),
+                (Some(a), Some(b), _, _)
+                    if a.status != CoverageStatus::Complete
+                        || b.status != CoverageStatus::Complete =>
+                {
+                    Some(Gap::IncompleteCoverage)
+                }
+                _ => None,
+            };
+            (
+                at,
+                ScopeComparison {
+                    at,
+                    before: old,
+                    after: new,
+                    gap,
+                },
+            )
+        })
+        .collect()
 }
 
 fn scope(snapshot: &StoredSnapshot, at: CollectorScope) -> Option<ObservedScope> {
@@ -366,4 +388,331 @@ fn fields_between(before: &LiveState, after: &LiveState) -> FieldChanges {
         _ => delta.uncertain.push("state"),
     }
     delta
+}
+
+/// Read-only, owned facts. Scope proofs never leave the checked reader.
+#[derive(Serialize)]
+pub(crate) struct RetainedReport {
+    schema_revision: u16,
+    before: Observation<'static>,
+    after: Option<Observation<'static>>,
+    coverage: Vec<RetainedScope>,
+    rows: Vec<RetainedRow>,
+    counts: RetainedCounts,
+}
+
+#[derive(Serialize)]
+struct RetainedScope {
+    #[serde(flatten)]
+    at: CollectorScope,
+    source: &'static str,
+    before: Option<ScopeFacts>,
+    after: Option<ScopeFacts>,
+    gap: Option<Gap>,
+}
+
+#[derive(Serialize)]
+struct ScopeFacts {
+    #[serde(flatten)]
+    observation: ObservedScope,
+    withheld_identities: usize,
+    withheld_values: usize,
+    duplicate_identities: usize,
+}
+
+impl ScopeFacts {
+    fn new(snapshot: &StoredSnapshot, at: CollectorScope, observation: ObservedScope) -> Self {
+        let outcome = &snapshot.projection.coverage[&at];
+        Self {
+            observation,
+            withheld_identities: outcome.withheld_identities,
+            withheld_values: outcome.withheld_values,
+            duplicate_identities: outcome.duplicate_identities,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct RetainedRow {
+    key: LiveKey,
+    source: &'static str,
+    field: RetainedField,
+    before: Option<Fact>,
+    after: Option<Fact>,
+    verdict: Verdict,
+}
+
+#[derive(Clone, Copy, Ord, PartialOrd, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum RetainedField {
+    Presence,
+    Manifest,
+    Versions,
+    Requested,
+    Origin,
+    State,
+    Preset,
+    Local,
+    InstancesWithheld,
+}
+
+#[derive(Eq, PartialEq, Serialize)]
+#[serde(tag = "state", content = "value", rename_all = "kebab-case")]
+enum Fact {
+    Known(Value),
+    Unknown,
+    Withheld,
+}
+
+#[derive(Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+enum Value {
+    Present(bool),
+    Presence(PresenceKind),
+    Label(SafeId),
+    Versions(Vec<SafeId>),
+    Requested(Requested),
+    Locality(Locality),
+}
+
+impl Fact {
+    fn observed<T>(field: &Field<T>, known: impl FnOnce(&T) -> Value) -> Self {
+        match field {
+            Field::Known(value) => Self::Known(known(value)),
+            Field::Unknown => Self::Unknown,
+            Field::Withheld => Self::Withheld,
+        }
+    }
+}
+
+fn retained_fields(state: Option<&LiveState>) -> Vec<(RetainedField, Fact)> {
+    use RetainedField as F;
+    let Some(state) = state else {
+        return Vec::new();
+    };
+    let presence = match state {
+        LiveState::Presence { presence } => Value::Presence(*presence),
+        _ => Value::Present(true),
+    };
+    let mut fields = vec![(F::Presence, Fact::Known(presence))];
+    match state {
+        LiveState::Presence { .. } => {}
+        LiveState::Manifest { manifest } => {
+            fields.push((F::Manifest, Fact::Known(Value::Label(manifest.clone()))));
+        }
+        LiveState::Package {
+            versions,
+            requested,
+            origin,
+        } => {
+            let requested = match requested {
+                Requested::Unknown => Fact::Unknown,
+                known => Fact::Known(Value::Requested(*known)),
+            };
+            fields.extend([
+                (
+                    F::Versions,
+                    Fact::observed(versions, |v| Value::Versions(v.clone())),
+                ),
+                (F::Requested, requested),
+                (
+                    F::Origin,
+                    Fact::observed(origin, |v| Value::Label(v.clone())),
+                ),
+            ]);
+        }
+        LiveState::Unit {
+            state,
+            preset,
+            local,
+            instances_withheld,
+        } => {
+            let local = match local {
+                Locality::Unknown => Fact::Unknown,
+                known => Fact::Known(Value::Locality(*known)),
+            };
+            fields.extend([
+                (F::State, Fact::observed(state, |v| Value::Label(v.clone()))),
+                (
+                    F::Preset,
+                    Fact::observed(preset, |v| Value::Label(v.clone())),
+                ),
+                (F::Local, local),
+                (
+                    F::InstancesWithheld,
+                    Fact::Known(Value::Present(*instances_withheld)),
+                ),
+            ]);
+        }
+    }
+    fields
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Verdict {
+    Equal,
+    Changed,
+    Unknown,
+    Unaligned,
+}
+
+#[derive(Default, Serialize)]
+struct RetainedCounts {
+    equal: usize,
+    changed: usize,
+    unknown: usize,
+    unaligned: usize,
+}
+
+pub(super) fn retained(
+    before: &StoredSnapshot,
+    after: Option<&StoredSnapshot>,
+) -> Result<RetainedReport, &'static str> {
+    let other = after.unwrap_or(before);
+    if !can_compare_retained(&before.projection, &other.projection) {
+        return Err(INCOMPATIBLE);
+    }
+    let scopes = scope_comparisons(before, other, before.capture.target == other.capture.target);
+    let mut rows = Vec::new();
+    let new_items = after
+        .into_iter()
+        .flat_map(|snapshot| &snapshot.projection.items);
+    for RecordPair { key, before, after } in align_records(
+        before
+            .projection
+            .items
+            .iter()
+            .map(|item| (&item.key, &item.state)),
+        new_items.map(|item| (&item.key, &item.state)),
+    ) {
+        let at = CollectorScope {
+            collector: key.collector,
+            scope: key.scope,
+        };
+        let comparable = matches!(scopes[&at].gap, None | Some(Gap::IncompleteCoverage));
+        if comparable {
+            push_retained_rows(&mut rows, key, before, after, true);
+        } else {
+            push_retained_rows(&mut rows, key, before, None, false);
+            push_retained_rows(&mut rows, key, None, after, false);
+        }
+    }
+    let mut counts = RetainedCounts::default();
+    for row in &rows {
+        match row.verdict {
+            Verdict::Equal => counts.equal += 1,
+            Verdict::Changed => counts.changed += 1,
+            Verdict::Unknown => counts.unknown += 1,
+            Verdict::Unaligned => counts.unaligned += 1,
+        }
+    }
+    let coverage = scopes
+        .into_values()
+        .map(|scope| RetainedScope {
+            at: scope.at,
+            source: scope.at.collector.evidence_source(),
+            before: scope
+                .before
+                .map(|observed| ScopeFacts::new(before, scope.at, observed)),
+            after: scope
+                .after
+                .zip(after)
+                .map(|(observed, snapshot)| ScopeFacts::new(snapshot, scope.at, observed)),
+            gap: after.and(scope.gap),
+        })
+        .collect();
+    Ok(RetainedReport {
+        schema_revision: VERSION,
+        before: Observation::from(&before.capture).into_owned(),
+        after: after.map(|snapshot| Observation::from(&snapshot.capture).into_owned()),
+        coverage,
+        rows,
+        counts,
+    })
+}
+
+fn push_retained_rows(
+    rows: &mut Vec<RetainedRow>,
+    key: &LiveKey,
+    before: Option<&LiveState>,
+    after: Option<&LiveState>,
+    comparable: bool,
+) {
+    let mut facts = BTreeMap::<_, [Option<Fact>; 2]>::new();
+    for (side, state) in [before, after].into_iter().enumerate() {
+        for (field, fact) in retained_fields(state) {
+            facts.entry(field).or_default()[side] = Some(fact);
+        }
+    }
+    for (field, [old, new]) in facts {
+        let verdict = match (&old, &new) {
+            _ if !comparable => Verdict::Unaligned,
+            (Some(Fact::Known(a)), Some(Fact::Known(b))) if a == b => Verdict::Equal,
+            (Some(Fact::Known(_)), Some(Fact::Known(_))) => Verdict::Changed,
+            _ => Verdict::Unknown,
+        };
+        rows.push(RetainedRow {
+            key: key.clone(),
+            source: key.collector.evidence_source(),
+            field,
+            before: old,
+            after: new,
+            verdict,
+        });
+    }
+}
+
+impl RetainedReport {
+    pub(crate) fn render_text(&self) -> String {
+        fn value<T: Serialize>(fact: &T) -> String {
+            serde_json::to_string(fact).expect("screened retained facts serialize")
+        }
+
+        let mut text = format!("Observed diff (schema {})\n", self.schema_revision);
+        let _ = writeln!(
+            text,
+            "Before: id:{} ({})",
+            self.before.id, self.before.target
+        );
+        if let Some(after) = &self.after {
+            let _ = writeln!(text, "After: id:{} ({})", after.id, after.target);
+        }
+        for scope in &self.coverage {
+            let _ = writeln!(
+                text,
+                "Coverage {}/{} ({}): {} -> {}",
+                scope.at.collector.name(),
+                scope.at.scope.name(),
+                scope.source,
+                value(&scope.before),
+                value(&scope.after)
+            );
+            if let Some(gap) = scope.gap {
+                let _ = writeln!(text, "Gap: {}", gap.label());
+            }
+        }
+        for row in &self.rows {
+            let _ = writeln!(
+                text,
+                "{}/{}/{} slot {} {} ({}): {} | {} -> {}",
+                row.key.collector.name(),
+                row.key.scope.name(),
+                row.key.name.as_str(),
+                value(&row.key.slot),
+                value(&row.field),
+                row.source,
+                value(&row.verdict),
+                value(&row.before),
+                value(&row.after)
+            );
+        }
+        let counts = &self.counts;
+        let _ = writeln!(
+            text,
+            "Counts: {} equal, {} changed, {} unknown, {} unaligned",
+            counts.equal, counts.changed, counts.unknown, counts.unaligned
+        );
+        text
+    }
 }

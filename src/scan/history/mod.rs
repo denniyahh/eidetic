@@ -7,6 +7,8 @@ mod store;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use compare::RetainedReport;
+
 use super::coverage::scope::ScopeEvidence;
 use super::report::{Report, Summary};
 use super::{
@@ -268,22 +270,40 @@ pub(super) fn compare(
     format: ScanFormat,
     output: &mut dyn Write,
 ) -> Result<(), &'static str> {
-    let before_selector = Selector::parse(before)?;
-    let after_selector = Selector::parse(after)?;
-    let reader = store::Reader::open()?;
-    let before_id = before_selector.resolve(&reader.catalog)?;
-    let after_id = after_selector.resolve(&reader.catalog)?;
-    let before = reader.read_capture(before_id)?;
-    let after = if before_id == after_id {
-        None
-    } else {
-        Some(reader.read_capture(after_id)?)
-    };
+    let (before, after) = read_pair(before, Some(after))?;
     let rendered = compare::between(&before, after.as_ref().unwrap_or(&before))?.render(format)?;
     output
         .write_all(rendered.as_bytes())
         .and_then(|()| output.flush())
         .map_err(|_| "history.output-error")
+}
+
+pub(crate) fn read_observations(
+    before: &str,
+    after: Option<&str>,
+) -> Result<RetainedReport, &'static str> {
+    let (first, second) = read_pair(before, after)?;
+    let second = after.map(|_| second.as_ref().unwrap_or(&first));
+    compare::retained(&first, second)
+}
+
+fn read_pair(
+    before: &str,
+    after: Option<&str>,
+) -> Result<(codec::StoredSnapshot, Option<codec::StoredSnapshot>), &'static str> {
+    let before_selector = Selector::parse(before)?;
+    let after_selector = after.map(Selector::parse).transpose()?;
+    let reader = store::Reader::open()?;
+    let before_id = before_selector.resolve(&reader.catalog)?;
+    let after_id = after_selector
+        .map(|selector| selector.resolve(&reader.catalog))
+        .transpose()?;
+    let before = reader.read_capture(before_id)?;
+    let after = after_id
+        .filter(|id| *id != before_id)
+        .map(|id| reader.read_capture(id))
+        .transpose()?;
+    Ok((before, after))
 }
 
 pub(super) fn name_baseline(

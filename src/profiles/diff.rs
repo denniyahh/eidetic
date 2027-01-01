@@ -5,16 +5,31 @@ use super::resolve::{
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
-use std::path::Path;
+use std::path::PathBuf;
 
 const INVALID_SELECTOR: &str = "diff.invalid-selector";
 
 pub(super) fn compare(
-    path: &Path,
+    path: &Option<PathBuf>,
     before: &str,
     after: &str,
     screen: &impl Fn(&str) -> bool,
 ) -> Result<DiffReport, &'static str> {
+    match (saved_selector(before), saved_selector(after)) {
+        (true, true) => {
+            if path.is_some() {
+                return Err("diff.unexpected-input");
+            }
+            #[cfg(target_os = "linux")]
+            return crate::scan::history::read_observations(before, Some(after))
+                .map(DiffReport::Observed);
+            #[cfg(not(target_os = "linux"))]
+            return Err("history.unsupported");
+        }
+        (true, false) | (false, true) => return Err("diff.mixed-selectors"),
+        (false, false) => {}
+    }
+    let path = path.as_deref().ok_or("diff.input-required")?;
     let safe = |token: &str| validate_token(token).is_ok() && screen(token);
     let before = Selector::parse(before, &safe)?;
     let after = Selector::parse(after, &safe)?;
@@ -24,7 +39,29 @@ pub(super) fn compare(
     let catalog = Catalog::new(read_declaration(path)?)?;
     let before = before.resolve(&catalog, &safe)?;
     let after = after.resolve(&catalog, &safe)?;
-    DiffReport::new(&catalog, [before, after], &safe)
+    DeclaredReport::new(&catalog, [before, after], &safe).map(DiffReport::Declared)
+}
+
+fn saved_selector(selector: &str) -> bool {
+    selector.starts_with("id:") || selector.starts_with("baseline:")
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum DiffReport {
+    Declared(DeclaredReport),
+    #[cfg(target_os = "linux")]
+    Observed(crate::scan::history::RetainedReport),
+}
+
+impl DiffReport {
+    pub(super) fn render_text(&self) -> String {
+        match self {
+            Self::Declared(report) => report.render_text(),
+            #[cfg(target_os = "linux")]
+            Self::Observed(report) => report.render_text(),
+        }
+    }
 }
 
 enum Selector<'a> {
@@ -108,7 +145,7 @@ struct ResolvedSide {
 }
 
 #[derive(Serialize)]
-pub(super) struct DiffReport {
+pub(super) struct DeclaredReport {
     schema_revision: u32,
     before: Side,
     after: Side,
@@ -169,7 +206,7 @@ struct Detail {
     provenance: &'static str,
 }
 
-impl DiffReport {
+impl DeclaredReport {
     fn new(
         catalog: &Catalog,
         [before, after]: [ResolvedSide; 2],

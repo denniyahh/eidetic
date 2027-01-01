@@ -55,9 +55,10 @@ jobs:
       # The run below passes as long as any test runs, so check that no group is empty.
       - name: Check that every test group has tests
         run: |
-          for group in 'binary(naming)' 'binary(e2e_lifecycle)' 'test(/^sync::/)' \
-            'test(/^sanitizer::/)' 'test(/^audit::/)' 'test(/^init::/)' \
-            'test(/^template::/)' 'test(/^manifest::/)'; do
+          unit='binary(eidetic) and test'
+          for group in 'binary(naming)' 'binary(e2e_lifecycle)' "$unit(/^sync::/)" \
+            "$unit(/^sanitizer::/)" "$unit(/^audit::/)" "$unit(/^init::/)" \
+            "$unit(/^template::/)" "$unit(/^manifest::/)"; do
             tests=$(mise exec "$NEXTEST" -- cargo-nextest nextest list --locked -E "$group")
             if [ -z "$tests" ]; then
               echo "::error::No tests match $group"

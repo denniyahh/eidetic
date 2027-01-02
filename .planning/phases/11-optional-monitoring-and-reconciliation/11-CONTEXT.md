@@ -15,12 +15,12 @@ No new collectors, system-wide service, host repair, notifications or network ac
 <decisions>
 ## Implementation Decisions
 
-All choices below were selected by `--auto`. The operator has not reviewed them individually. D-02, D-10 and D-15 need the operator's answer before the code that implements them is written. Plan each as a `checkpoint:decision`.
+All choices below were selected by `--auto`. The operator approved D-02, D-10, D-15 and D-22 on 2027-01-02, so they need no further `checkpoint:decision`. The operator has not reviewed the others individually.
 
 ### How monitoring runs
 
 - **D-01:** [auto] Use systemd user units that start a short `eidetic` process and exit: a timer for regular observations and path units for events. Keep no resident process. A daemon would need its own supervision, memory budget and overflow handling, and the draft design excludes a continuous daemon.
-- **D-02:** [auto] **Operator approval required.** Add `eidetic monitor` with `enable`, `pause`, `resume`, `status`, `disable` and `run`, in text and versioned JSON. `run` performs one reconciliation by hand and works without any unit installed. Only `enable` writes unit files, after showing what it will install, and `disable` removes only files that Eidetic wrote. — **Reversibility:** costly — scripts and installed user units will depend on the command names and flags
+- **D-02:** Operator approved 2027-01-02. Add `eidetic monitor` with `enable`, `pause`, `resume`, `status`, `disable` and `run`, in text and versioned JSON. `run` performs one reconciliation by hand and works without any unit installed. Only `enable` writes unit files, after showing what it will install, and `disable` removes only files that Eidetic wrote. — **Reversibility:** costly — scripts and installed user units will depend on the command names and flags
 - **D-03:** [auto] Treat an event only as a reason to look again. Each trigger runs a full scan of the enabled scopes and never narrows it to the path that fired. A measured scan took 0.5 to 0.8 seconds on one workstation, and a full scan cannot miss a change because an event was lost or merged.
 - **D-04:** [auto] Record at `enable` the scan inputs the units will use: project roots, scope selection, target pin inputs and the host variables that a scan reads. Keep them in a private file outside the history store. A user unit gets a different `PATH` and working directory than a shell, which would change the observed population. Without an explicit `--root`, leave the projects scope out and say so, because a unit's working directory is the home directory.
 
@@ -35,9 +35,11 @@ All choices below were selected by `--auto`. The operator has not reviewed them 
 - **D-08:** [auto] Compare each scope with its own last complete observation for the same target and population, not simply with the newest capture. Reuse the Phase 9 comparison and absence rules. This is what lets a recovered collector report a real removal with no false one before it.
 - **D-09:** [auto] Report an unobserved interval by its two bounding observations. State that a change happened between them and never give an event time, order or author. Name a cause such as `paused` only when Eidetic recorded it, otherwise say unknown. State that an install and removal inside the interval leaves no evidence. Order observations by sequence, and mark the interval uncertain when the clock moved backwards.
 
+- **D-22:** Operator approved 2027-01-02. When two observations are compared, treat a directory as the same one if only its device number differs and its role, inode and a known creation time are equal. A different inode, a different creation time or an unknown creation time never matches. Stored evidence does not change. A changed device number hid a real removal in a test. That reboots cause the change is inferred, so the manual host check must compare captures from before and after a reboot.
+
 ### History growth and retention (#33)
 
-- **D-10:** [auto] **Operator approval required.** Never prune automatically. Add `eidetic history prune`, which previews by default and deletes only after confirmation of that exact preview. Always keep named baselines, every capture that a last-complete reference uses, and the newest capture. Warn in `status` and after a save at 80% of any store limit. At the limit, monitoring reports that it cannot save and keeps existing history. — **Reversibility:** one-way — a pruned capture cannot be recovered, and mapping files that name its ID stop resolving
+- **D-10:** Operator approved 2027-01-02. Never prune automatically. Add `eidetic history prune`, which previews by default and deletes only after confirmation of that exact preview. Always keep named baselines, every capture that a last-complete reference uses, and the newest capture. Warn in `status` and after a save at 80% of any store limit. At the limit, monitoring reports that it cannot save and keeps existing history. — **Reversibility:** one-way — a pruned capture cannot be recovered, and mapping files that name its ID stop resolving
 - **D-11:** [auto] Monitoring saves a new capture only when something differs from the latest one: items, coverage status or reasons, source population, versions or target pin. Equal item digests alone are not enough, because the digest leaves out coverage and population. For an unchanged observation, overwrite one small last-checked record, so that the next interval has a correct start.
 - **D-12:** [auto] Keep `eidetic scan --save` as it is: every explicit save creates a distinct capture. That is a documented contract. Do not change the catalog or body format to save space.
 
@@ -45,7 +47,7 @@ All choices below were selected by `--auto`. The operator has not reviewed them 
 
 - **D-13:** [auto] Report a gap when it appears, when its status or reasons change, and when it clears. Show a standing gap in `status` and do not repeat it as a change on each observation. Treat a renamed reason after an upgrade as a changed reason, not as a cleared gap.
 - **D-14:** [auto] Use `access-denied` for a directory that cannot be opened, as the specification already says. Every reason a user can act on gets a fixed hint. Hints and reasons never contain a name, path, link target or system message.
-- **D-15:** [auto] **Operator approval required.** Add two reason words, one for a link that leads elsewhere and one for a link to nothing. Existing captures stay readable. An older binary may refuse a capture that holds a new word, but only with a fixed diagnostic and without changing the store. Verify that behavior before shipping and document it. The alternative is one shared reason with a general hint and no stored change. — **Reversibility:** costly — the words are stored in saved captures, so they must stay readable after removal
+- **D-15:** Operator approved 2027-01-02. Add two reason words, one for a link that leads elsewhere and one for a link to nothing. Existing captures stay readable. An older binary may refuse a capture that holds a new word, but only with a fixed diagnostic and without changing the store. Verify that behavior before shipping and document it. — **Reversibility:** costly — the words are stored in saved captures, so they must stay readable after removal
 
 ### Diff reports (#45, #46)
 

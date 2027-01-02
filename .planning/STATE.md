@@ -6,10 +6,10 @@ current_phase: 11
 current_phase_name: Optional monitoring and reconciliation
 status: planning
 stopped_at: Phase 11 context gathered
-last_updated: "2027-01-02T15:13:09.804Z"
+last_updated: "2027-01-02T15:45:25.912Z"
 last_activity: 2027-01-01
 last_activity_desc: Phase 10 complete, transitioned to Phase 11
-state_head: aef53d3a3894299dfb2b59d6fc9cdeee09444a79
+state_head: 840455c46b1664be3904d5dec39540df899a8f85
 progress:
   total_phases: 9
   completed_phases: 6
@@ -171,6 +171,8 @@ Progress: [███████░░░] 67%
 - [Phase 11]: Operator denniyahh put issue #47 in Phase 11 scope after a design check — A standing partial scope hides every install and removal in it, which monitoring must report.
 - [Phase 11]: Operator denniyahh narrowed issue #47 to clearer reasons, hints and gap reporting — The linked-install case came from one older mise install, now replaced by Homebrew, so provider-specific support and a saved-format change are not justified.
 - [Phase 11]: [auto] D-01 to D-21 use systemd user units, full scans per event, per-scope reconciliation and no automatic pruning — The full list is in 11-CONTEXT.md. D-02, D-10 and D-15 wait for operator approval before implementation.
+- [Phase 11]: Operator denniyahh approved the six eidetic monitor commands, confirmed history pruning and two new coverage reasons — D-02, D-10 and D-15. Prune never runs automatically and an older binary refuses only captures with a new reason.
+- [Phase 11]: Operator denniyahh approved matching a directory across a changed device number when inode and a known creation time are equal — D-22. A changed device number hid a real removal in a test, and monitoring must work across reboots.
 
 ### Quick Tasks Completed
 

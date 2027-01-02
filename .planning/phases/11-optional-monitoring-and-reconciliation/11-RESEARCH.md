@@ -672,7 +672,9 @@ Yes, do the issues before monitoring, mostly in sequence because they share file
 | A7 | I/O priority has no effect on this host | Code Examples | None: the setting is harmless |
 | A8 | Release builds cost no more than the measured debug build | Measured Cost | The worst case could exceed 0.5% |
 
-## Open Questions
+## Open Questions (RESOLVED)
+
+The operator chose the recommended option for all four on 2027-01-02. See D-22, D-02, D-10 and D-15 in 11-CONTEXT.md.
 
 1. **Should comparison tolerate a changed device number?**
    - What we know: changing only the device number suppresses a real removal. The numbers do change on this host. CONTEXT.md defers #32, which covers only user services.

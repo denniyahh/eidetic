@@ -181,7 +181,53 @@ PRD acceptance coverage — A2, A3, A4.
 - #46 — Compare version sets in `eidetic diff` for tools with several versions.
 - #47 — Explain partial coverage with specific reasons and hints, and report when a gap appears or clears.
 
-**Plans**: TBD
+**Plans**: 15 plans
+
+Plans:
+**Wave 1**
+- [ ] 11-01-PLAN.md — Compare version sets in diff (#46) and list differences before equal rows (#45)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 11-02-PLAN.md — Explain denied directories and links of Homebrew and mise, with hints in JSON (#47)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 11-03-PLAN.md — Name the cause of a gap at every scan source (#47)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 11-04-PLAN.md — Show a hint for every reason and verify what an older binary does with the new words (#47)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 11-05-PLAN.md — Preview and confirm the removal of old captures and warn at 80% of a limit (#33)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 11-06-PLAN.md — Compare observations across a changed device number
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [ ] 11-07-PLAN.md — Choose a reference per scope, compare an unsaved observation and share the private-file helpers
+
+**Wave 8** *(blocked on Wave 7 completion)*
+- [ ] 11-08-PLAN.md — Observe by hand with `eidetic monitor run` and report the net change per scope
+
+**Wave 9** *(blocked on Wave 8 completion)*
+- [ ] 11-09-PLAN.md — Recover from a gap with the exact net change, also for what was added during it
+
+**Wave 10** *(blocked on Wave 9 completion)*
+- [ ] 11-10-PLAN.md — Skip unchanged saves (#33) and report each gap once (#47)
+
+**Wave 11** *(blocked on Wave 10 completion)*
+- [ ] 11-11-PLAN.md — State unobserved intervals and recover from missed and interrupted runs
+
+**Wave 12** *(blocked on Wave 11 completion)*
+- [ ] 11-12-PLAN.md — Enable and disable the user units with recorded inputs and fixed limits
+
+**Wave 13** *(blocked on Wave 12 completion)*
+- [ ] 11-13-PLAN.md — Pause, resume and inspect monitoring
+
+**Wave 14** *(blocked on Wave 13 completion)*
+- [ ] 11-14-PLAN.md — Exercise the documented journey and require the evidence in CI
+
+**Wave 15** *(blocked on Wave 14 completion)*
+- [ ] 11-15-PLAN.md — Check the real units on the Fedora host and publish the measured budget *(has an operator checkpoint)*
 
 ### Phase 12: Platform resolution and clone previews
 

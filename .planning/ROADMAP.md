@@ -174,6 +174,12 @@ Plans:
 2. Report net differences and unknown intervals without inventing event times. Missing coverage cannot establish deletion.
 
 PRD acceptance coverage — A2, A3, A4.
+
+**Issues in scope** (operator decision, 2027-01-02):
+- #33 — History capacity. Monitoring saves repeatedly, so decide how unchanged saves are skipped or deduplicated and how old captures are pruned. The issue holds measured growth.
+- #45 — Lead `eidetic diff` output with changes for saved observations.
+- #46 — Compare version sets in `eidetic diff` for tools with several versions.
+
 **Plans**: TBD
 
 ### Phase 12: Platform resolution and clone previews

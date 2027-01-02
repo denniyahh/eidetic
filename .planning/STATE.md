@@ -6,10 +6,10 @@ current_phase: 11
 current_phase_name: Optional monitoring and reconciliation
 status: planning
 stopped_at: Phase 10 merged in PR 34, ready for Phase 11 discussion
-last_updated: "2027-01-02T13:41:52.820Z"
+last_updated: "2027-01-02T14:05:43.632Z"
 last_activity: 2027-01-01
 last_activity_desc: Phase 10 complete, transitioned to Phase 11
-state_head: 41cb5f9128372747b81bb3c6f46551cab05e1b20
+state_head: 5eafc75d03c1ab00a485191b6666d6c714ff82f5
 progress:
   total_phases: 9
   completed_phases: 6
@@ -168,6 +168,7 @@ Progress: [███████░░░] 67%
 - [Phase 10]: [auto] Bind the resolved capture to keep baseline aliases equivalent. Recheck after staging and before installation without implying a lock on external inputs.
 - [Phase 10]: [auto] Run seven CI selections in parallel with the wildcard job to preserve case counts and timeout.
 - [Phase 11]: Operator denniyahh put issues #33, #45 and #46 in Phase 11 scope — A trial on a real workstation showed that repeated saves fill the history catalog and that eidetic diff hides changes monitoring must report.
+- [Phase 11]: Operator denniyahh put issue #47 in Phase 11 scope after a design check — A standing partial scope hides every install and removal in it, which monitoring must report.
 
 ### Quick Tasks Completed
 

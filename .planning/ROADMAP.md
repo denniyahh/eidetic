@@ -179,6 +179,7 @@ PRD acceptance coverage — A2, A3, A4.
 - #33 — History capacity. Monitoring saves repeatedly, so decide how unchanged saves are skipped or deduplicated and how old captures are pruned. The issue holds measured growth.
 - #45 — Lead `eidetic diff` output with changes for saved observations.
 - #46 — Compare version sets in `eidetic diff` for tools with several versions.
+- #47 — Narrow and explain partial coverage. One linked tool entry makes every install and removal in its scope uncertain.
 
 **Plans**: TBD
 

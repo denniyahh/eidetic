@@ -5,11 +5,11 @@ milestone_name: Discovery and Version Control
 current_phase: 11
 current_phase_name: Optional monitoring and reconciliation
 status: planning
-stopped_at: Phase 10 merged in PR 34, ready for Phase 11 discussion
-last_updated: "2027-01-02T14:44:38.439Z"
+stopped_at: Phase 11 context gathered
+last_updated: "2027-01-02T15:13:09.804Z"
 last_activity: 2027-01-01
 last_activity_desc: Phase 10 complete, transitioned to Phase 11
-state_head: edc5ea7aae9c11558a06c8832828598883cad515
+state_head: aef53d3a3894299dfb2b59d6fc9cdeee09444a79
 progress:
   total_phases: 9
   completed_phases: 6
@@ -170,6 +170,7 @@ Progress: [███████░░░] 67%
 - [Phase 11]: Operator denniyahh put issues #33, #45 and #46 in Phase 11 scope — A trial on a real workstation showed that repeated saves fill the history catalog and that eidetic diff hides changes monitoring must report.
 - [Phase 11]: Operator denniyahh put issue #47 in Phase 11 scope after a design check — A standing partial scope hides every install and removal in it, which monitoring must report.
 - [Phase 11]: Operator denniyahh narrowed issue #47 to clearer reasons, hints and gap reporting — The linked-install case came from one older mise install, now replaced by Homebrew, so provider-specific support and a saved-format change are not justified.
+- [Phase 11]: [auto] D-01 to D-21 use systemd user units, full scans per event, per-scope reconciliation and no automatic pruning — The full list is in 11-CONTEXT.md. D-02, D-10 and D-15 wait for operator approval before implementation.
 
 ### Quick Tasks Completed
 
@@ -179,9 +180,9 @@ Progress: [███████░░░] 67%
 
 ## Session Continuity
 
-Last session: 2027-01-01T18:56:14.011Z
-Stopped at: Phase 10 merged in PR 34, ready for Phase 11 discussion
-Resume file: .planning/.continue-here.md
+Last session: 2027-01-02T15:13:04.203Z
+Stopped at: Phase 11 context gathered
+Resume file: .planning/phases/11-optional-monitoring-and-reconciliation/11-CONTEXT.md
 
 PR #21 prepared the TypeSafe fixtures before Phase 09. [Phase 09 verification](phases/09-snapshots-and-history/09-VERIFICATION.md) records all eight plans at the verified implementation head.
 

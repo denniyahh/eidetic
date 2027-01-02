@@ -36,7 +36,7 @@ last_mapped_at: 2027-01-01
 - `cargo fmt` defaults; no `rustfmt.toml`. Edition 2024 (`Cargo.toml`), so let-chains are used (`src/main.rs`, `parse_cli`).
 
 **Linting:**
-- No `clippy.toml`. Run `cargo clippy --workspace --all-targets -- -D warnings` locally; no workflow in `.github/workflows/` runs clippy or rustfmt.
+- No `clippy.toml`. Run `cargo clippy --locked --all-targets -- -D warnings` and `cargo fmt --check` before pushing; the `lint` job in `.github/workflows/full-suite.yml` enforces both.
 - Suppressions are narrow, per item. Give a reason with `reason = "..."` or a trailing comment (`tests/phase10_properties.rs`, `src/records/live.rs`).
 - Dependency policy is `deny.toml` (`mise run supply-chain`). Dependencies disable default features where possible and pin exactly when behaviour matters (`diffy = "=0.5.2"`, `process-wrap = "=10.0.1"` in `Cargo.toml`).
 - Shell: `#!/usr/bin/env bash`, `set -euo pipefail`, a header comment, fail loudly on a missing tool (`scripts/hooks/pre-commit`). Resolve pinned tools with `mise which`, never `mise exec`.

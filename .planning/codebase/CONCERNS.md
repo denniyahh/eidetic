@@ -8,13 +8,9 @@ last_mapped_at: 2027-01-01
 
 Method: static reading of the tree at `e7b959b` plus open GitHub issues. Nothing was built or run. "Confirmed in source" means the code path was read, not reproduced.
 
-## Tech Debt
+Updated after PR #43 (merged as `cf8a735`): the CI entries below describe `develop` after that merge. Nothing else was re-audited.
 
-**CI runs only a selection of the tests (issue #41, highest priority):**
-- Issue: `.github/workflows/property-tests.yml` runs the `*_properties` targets, `naming`, a few `--bin eidetic` filters (`records::fixtures::`, `scan::`, `records::live_tests::`, `process::tests::test_capped_`, Phase 10 guards) and four prefixes of `tests/e2e_lifecycle.rs`. No workflow runs the full suite, `cargo clippy` or `cargo fmt --check`.
-- Files: `.github/workflows/property-tests.yml`, `src/sync/`, `src/sanitizer/`, `src/audit/`, `src/init.rs`, `tests/e2e_lifecycle.rs`
-- Impact: The sync, sanitizer, audit, init, template, manifest and TypeSafe unit tests (about 430 `#[test]` in `src/sync/` alone) and about 207 of the 259 top-level `test_` functions in `tests/e2e_lifecycle.rs` can regress with green checks. `scripts/hooks/pre-push` runs cargo-deny only, so they depend on manual runs.
-- Fix approach: Add a Linux job running `cargo test --locked` and `cargo clippy --all-targets -- -D warnings`, with its own time budget (the property jobs already sit near their 10 minute limit, see issue #35). Settle issue #38 first or run history tests single-threaded.
+## Tech Debt
 
 **Very large files:**
 - Issue: `src/sync/mod.rs` is 22,177 lines, of which the inline `mod tests` starts at line 5153. `tests/e2e_lifecycle.rs` is 19,327 lines. `src/main.rs` is 2,932 lines and holds command dispatch and the TypeSafe approval flow.
@@ -43,7 +39,7 @@ Method: static reading of the tree at `e7b959b` plus open GitHub issues. Nothing
 **Two template trees:**
 - Issue: The legacy `template/` tree mirrors parts of `templates/projects/`. `test_legacy_template_mirror_matches_shipped` in `src/template/mod.rs` pins four files byte for byte (`LEGACY_MIRROR`). The hook copies under `template/scripts/hooks/` are outside that list. `template/scratch/ci-mac.sh` and `check-workflow-budgets.sh` exist only in the legacy tree.
 - Files: `template/`, `templates/projects/`, `src/template/mod.rs`
-- Impact: Edits can land in one copy. That unpinned test is also outside CI.
+- Impact: Edits can land in one copy. The test does not compare the hook copies.
 - Fix approach: Retire `template/`, or add the hooks to `LEGACY_MIRROR`.
 
 **Stale backlog and docs:**
@@ -129,7 +125,7 @@ Method: static reading of the tree at `e7b959b` plus open GitHub issues. Nothing
 No bottleneck has been measured. Candidates:
 
 **Repeated CLI launches in property tests:**
-- Problem: CI property jobs run near their 10 minute limit (issue #35).
+- Problem: The `property-tests` job takes 8 to 10 minutes of its 20 minute limit. The nightly run uses 1,024 cases instead of 128, may not fit, and has never run because `main` has no workflows yet (issue #35).
 - Files: `tests/phase10_properties.rs`, `.github/workflows/property-tests.yml`
 - Cause: Properties launch the binary repeatedly.
 - Improvement path: Call a library target directly for pure invariants; keep a smaller CLI set.
@@ -145,7 +141,7 @@ No bottleneck has been measured. Candidates:
 **Push path validation:**
 - Files: `src/sync/mod.rs` (`push_updates`, `stage_publication`, `validate_committed_tree`, `push_direct`, `push_pr_branch`), `src/sync/staging.rs`
 - Why fragile: Many guards against hooks and config in the cache checkout must agree.
-- Safe modification: Reproduce with a failing control first, then run the full suite locally (CI does not run these tests).
+- Safe modification: Reproduce with a failing control first, then run the full suite locally. CI runs these tests in the `tests` job of `.github/workflows/full-suite.yml`.
 - Test coverage: Large inline suite in `src/sync/mod.rs`.
 
 **History store and comparison:**
@@ -165,8 +161,8 @@ No bottleneck has been measured. Candidates:
 
 **Text-matched CI selections:**
 - Files: `.github/workflows/property-tests.yml`, `src/profiles/tests.rs`
-- Why fragile: Renaming a test or module can drop it from a prefix filter while other matches keep the step green.
-- Safe modification: A full-suite job removes the dependency.
+- Why fragile: Renaming a test or module can drop it from a prefix filter while other matches keep the step green. For tests outside the `*_properties` targets, `full-suite.yml` still runs the renamed test.
+- Safe modification: Update the filters in the same change. `full-suite.yml` also names its test groups and fails if one is empty, so renaming `sync`, `sanitizer`, `audit`, `init`, `template` or `manifest` means updating that list.
 
 ## Scaling Limits
 
@@ -207,11 +203,11 @@ No other at-risk dependency was identified; advisories are checked weekly by `.g
 
 ## Test Coverage Gaps
 
-**Tests outside CI:**
-- What's not tested: Sync, sanitizer, audit, init and TypeSafe behaviour on PRs.
-- Files: `src/sync/mod.rs`, `src/sanitizer/`, `src/audit/`, `src/init.rs`, `tests/e2e_lifecycle.rs`
-- Risk: Data-publishing and security regressions merge unnoticed.
-- Priority: High
+**Gitleaks parity:**
+- What's not tested: The ignored test that writes the parity corpus runs in no workflow, so parity is checked only by hand.
+- Files: `src/sanitizer/gitleaks.rs`
+- Risk: Sanitizer rules can drift from gitleaks unnoticed.
+- Priority: Low
 
 **Generated hook behaviour:**
 - What's not tested: No dedicated suite for commit-msg, branch protection and pre-push scrubbing (`docs/BACKLOG.md` item 2; `tests/hooks_chaining.rs` does not exist).

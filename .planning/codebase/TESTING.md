@@ -137,7 +137,11 @@ cargo llvm-cov --html   # if installed locally
 - `phase10-tests` job: seven filtered selections.
 - Every step fails when zero tests pass, so a renamed filter is caught.
 
-**CI does not run the full suite.** Most unit tests (sync, sanitizer, audit, init, template) and most of `tests/e2e_lifecycle.rs` run only locally. Run `cargo test --locked` before pushing. The hooks in `scripts/hooks/` run secret and dependency checks, not tests.
+`.github/workflows/full-suite.yml` (pull requests and pushes to `main`/`develop`):
+- `tests` job: every non-ignored test outside the `*_properties` targets, with cargo-nextest and 256 property cases. It first checks that each named test group is not empty.
+- `lint` job: `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings`.
+
+Together the two workflows run every non-ignored test on Linux. `develop` requires both, plus the hygiene and supply-chain checks, before a merge. Still run the full suite before pushing.
 
 **Changing the Phase 10 step:** update `SELECTIONS` in `src/profiles/tests.rs` too. `phase10_ci_guards` (`src/profiles/mod.rs`) executes the workflow script against a fake `cargo` and mutates its guards to show each one matters.
 
@@ -153,7 +157,7 @@ cargo llvm-cov --html   # if installed locally
 - Same binary-level tests; no separate framework.
 
 **Property Tests:**
-- Put invariants (parsing, privacy, publication, ordering, bounds) in `tests/phase<NN>_properties.rs` or another `*_properties.rs` target so the required CI glob runs them. Module-local `proptest!` also exists (`src/sync/mod.rs`, `src/sync/merge.rs`, `src/scan/history/tests.rs`) but CI runs it only when a filter selects it.
+- Put invariants (parsing, privacy, publication, ordering, bounds) in `tests/phase<NN>_properties.rs` or another `*_properties.rs` target so the required CI glob runs them. Module-local `proptest!` also exists (`src/sync/mod.rs`, `src/sync/merge.rs`, `src/scan/history/tests.rs`) and runs in the `tests` job of `full-suite.yml`.
 
 ```rust
 proptest! {

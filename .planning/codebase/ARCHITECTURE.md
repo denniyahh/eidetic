@@ -142,7 +142,7 @@ last_mapped_at: 2027-01-01
 
 **`eidetic` binary:** `src/main.rs:101`, triggered by the CLI; all commands.
 **Copier template:** `copier.yaml` with `template/`, run with Copier; separate from the `templates/` tree the binary reads.
-**Repo hooks and CI:** `scripts/hooks/`, `.github/workflows/{hygiene,property-tests,supply-chain}.yml`.
+**Repo hooks and CI:** `scripts/hooks/`, `.github/workflows/{full-suite,hygiene,property-tests,supply-chain}.yml`.
 
 ## Architectural Constraints
 

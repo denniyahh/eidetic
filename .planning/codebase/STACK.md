@@ -20,7 +20,7 @@ last_mapped_at: 2027-01-01
 
 **Environment:**
 - One native binary, `eidetic` (package `eidetic` 0.1.0, `Cargo.toml`, license `MIT OR Apache-2.0`). There is no library crate: `src/main.rs` declares every module
-- No `rust-toolchain` file: any stable toolchain that supports edition 2024 (1.85 or later)
+- `rust-toolchain.toml` pins Rust 1.101.0 for CI and local builds
 - No async runtime. Concurrency is std threads and channels (`src/scan/engine.rs`, `src/scan/mod.rs`, `src/process.rs`)
 - Host programs run as child processes: `git`, `gh`, `curl`, and the tools `eidetic scan` queries (see `INTEGRATIONS.md`)
 
@@ -37,7 +37,7 @@ last_mapped_at: 2027-01-01
 **Testing:**
 - Built-in `cargo test` harness. Unit tests are inline or in `tests` submodules (`src/scan/tests/`, `src/scan/history/tests/`, `src/records/tests/`, `src/profiles/tests.rs`)
 - proptest 1.11.0 (dev-dependency) - `tests/*_properties.rs` and generated cases inside `src/`
-- cargo-nextest - JUnit XML output configured in `.config/nextest.toml`, used as TDD RED evidence
+- cargo-nextest - JUnit XML output configured in `.config/nextest.toml`, used as TDD RED evidence; CI runs 0.9.155, pinned in `.github/workflows/full-suite.yml`
 
 **Build/Dev:**
 - cargo-deny 0.20.2 - dependency policy `deny.toml`, run with `mise run supply-chain`
@@ -81,7 +81,7 @@ Versions are the ones locked in `Cargo.lock`.
 - No `.env` files are tracked
 
 **Build:**
-- `Cargo.toml`, `Cargo.lock`, `deny.toml`, `mise.toml`, `.config/nextest.toml`, `devflow.toml` (DevFlow base branch)
+- `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `deny.toml`, `mise.toml`, `.config/nextest.toml`, `devflow.toml` (DevFlow base branch)
 - Enable hooks with `mise run install-hooks` (sets `core.hooksPath scripts/hooks`)
 - `src/sanitizer/rules/gitleaks.toml` is compiled in with `include_str!`
 - `env!("CARGO_MANIFEST_DIR")/templates` is one of the runtime template search paths (`template_candidates` in `src/main.rs`). The order is `./templates`, the build checkout, paths next to the executable, then `share/` and user data directories

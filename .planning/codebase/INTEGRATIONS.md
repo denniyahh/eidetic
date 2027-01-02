@@ -86,7 +86,8 @@ The binary has no HTTP client library. Every network or tool integration is a ch
 - GitHub repository; no deployment target
 
 **CI Pipeline:** GitHub Actions on `ubuntu-24.04`, actions pinned by commit SHA
-- `.github/workflows/property-tests.yml` - property targets (128 cases; 1024 nightly against `develop`) and named test selections for phases 7-10; PR and push to `main`/`develop`, cron `17 3 * * *`. It is a filtered set, not the full `cargo test`, and runs no clippy or fmt step
+- `.github/workflows/property-tests.yml` - property targets (128 cases; 1024 nightly against `develop`) and named test selections for phases 7-10; PR and push to `main`/`develop`, cron `17 3 * * *`. It is a filtered set
+- `.github/workflows/full-suite.yml` - every non-ignored test outside the property targets (cargo-nextest), plus clippy and rustfmt; PR and push to `main`/`develop`
 - `.github/workflows/supply-chain.yml` - gitleaks over full history and cargo-deny; push, PR, weekly cron, manual
 - `.github/workflows/hygiene.yml` - `scripts/check-personal-artifacts.sh` on PR and push to `main`/`develop`
 - `.github/dependabot.yml` - weekly grouped GitHub Actions updates to `develop`; no Cargo updates

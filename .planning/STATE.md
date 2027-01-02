@@ -6,10 +6,10 @@ current_phase: 11
 current_phase_name: Optional monitoring and reconciliation
 status: planning
 stopped_at: Phase 10 merged in PR 34, ready for Phase 11 discussion
-last_updated: "2027-01-02T14:05:43.632Z"
+last_updated: "2027-01-02T14:44:38.439Z"
 last_activity: 2027-01-01
 last_activity_desc: Phase 10 complete, transitioned to Phase 11
-state_head: 5eafc75d03c1ab00a485191b6666d6c714ff82f5
+state_head: edc5ea7aae9c11558a06c8832828598883cad515
 progress:
   total_phases: 9
   completed_phases: 6
@@ -169,6 +169,7 @@ Progress: [███████░░░] 67%
 - [Phase 10]: [auto] Run seven CI selections in parallel with the wildcard job to preserve case counts and timeout.
 - [Phase 11]: Operator denniyahh put issues #33, #45 and #46 in Phase 11 scope — A trial on a real workstation showed that repeated saves fill the history catalog and that eidetic diff hides changes monitoring must report.
 - [Phase 11]: Operator denniyahh put issue #47 in Phase 11 scope after a design check — A standing partial scope hides every install and removal in it, which monitoring must report.
+- [Phase 11]: Operator denniyahh narrowed issue #47 to clearer reasons, hints and gap reporting — The linked-install case came from one older mise install, now replaced by Homebrew, so provider-specific support and a saved-format change are not justified.
 
 ### Quick Tasks Completed
 
